@@ -6,6 +6,8 @@
 
 <!-- Dorico version, how it was observed or tested (fixture, log, exported PDF). -->
 
+Made with: <!-- you, by hand / the AI agent and model -->
+
 ## Checklist
 
 - [ ] Only the format / Dorico behaviour is described: no real titles, names, lyrics, passages or projects

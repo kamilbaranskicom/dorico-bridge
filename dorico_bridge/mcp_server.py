@@ -633,16 +633,19 @@ def learn_end(name: str, description: str = "") -> str:
 
 
 @mcp.tool()
-def contribute(name: str = "", repo: str = "", title: str = "", only: list[str] = [], send: bool = False) -> str:
+def contribute(name: str = "", repo: str = "", title: str = "", only: list[str] = [], send: bool = False,
+               made_with: str = "") -> str:
     """
     Share what was learned (optional for the user). Checks the changed files of `repo` (default: this
     dorico-bridge checkout; use the dorico-file-format checkout for spec changes): tests, English only, no
     .dorico projects outside fixtures/, no tokens/sessions/personal paths, size limits. Title and description
     come from learning session `name` (FINDING.md). send=False shows the plan; call with send=True only
     after the user agreed to publish: branch learn/<name>, commit, push (fork if needed), pull request.
+    made_with: who made the change, e.g. your agent name and model (required to send).
     """
     from . import contribute as C
-    r = C.contribute(name or None, repo or None, title or None, only, False, send=send, knowledge=_knowledge())
+    r = C.contribute(name or None, repo or None, title or None, only, False, send=send, knowledge=_knowledge(),
+                     made_with=made_with or None)
     return C.format_report(r)
 
 

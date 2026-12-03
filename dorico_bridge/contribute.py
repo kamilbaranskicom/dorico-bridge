@@ -321,7 +321,7 @@ def _origin(repo):
 
 
 def contribute(name=None, repo=None, title=None, only=(), include_diff=False, send=False, knowledge=None, trailers=(),
-               agent_instructions=False):
+               agent_instructions=False, made_with=None):
     """
     Check the changes and, with send=True, open a pull request. Returns a report dict; nothing is sent
     when a check fails or send is False (then 'result' says what would happen). trailers: lines added at
@@ -345,6 +345,11 @@ def contribute(name=None, repo=None, title=None, only=(), include_diff=False, se
             rep["errors"].append(("error", "--include-diff", "the session used a project that is not anonymous; the diff "
                                   "can hold its music and text. Repeat the session on a fixture or an anonymized copy"))
     t, body = describe(finding, files, rep, title, include_diff)
+    if made_with:
+        body = body.replace("Sent with `dorico-bridge contribute`.", "Made with: %s. Sent with `dorico-bridge contribute`." % made_with)
+    elif not any(x.lower().startswith("co-authored-by:") for x in trailers):
+        rep["errors"].append(("error", "--made-with", "say who made the change: --made-with \"<person>, by hand\" or "
+                              "--made-with \"<agent name and model>\" (AGENTS.md, Rules for changes)"))
     if looks_non_english(t) or (finding and looks_non_english(finding["what"])):
         rep["errors"].append(("error", "title", "write the title and the description in English (--title)"))
     for where, text in (("title", t), ("description", body)):

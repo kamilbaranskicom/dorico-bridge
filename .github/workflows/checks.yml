@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Fixtures for the tests (dorico-file-format next to this checkout)
+        run: git clone --depth 1 https://github.com/kamilbaranskicom/dorico-file-format ../dorico-file-format
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
       - name: Contribution checks (English, projects, private data, size)

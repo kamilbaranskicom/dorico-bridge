@@ -143,6 +143,7 @@ def main(argv=None):
     s.add_argument("--include-diff", action="store_true", help="put the file-tree diff from FINDING.md in the description")
     s.add_argument("--yes", action="store_true", help="send: branch, commit, push, pull request")
     s.add_argument("--check-only", action="store_true"); s.add_argument("--base", help="with --check-only: check commits since REF")
+    s.add_argument("--made-with", help="who made the change: a person (by hand) or the AI agent and model")
     s.add_argument("--agent-instructions", action="store_true",
                    help="the change edits AGENTS.md, CLAUDE.md or .claude/ because the owner asked for it")
     s.add_argument("--trailer", action="append", default=[], help="line added to the commit message, e.g. 'Signed-off-by: ...'")
@@ -469,7 +470,7 @@ def main(argv=None):
             r = C.check(a.repo, a.base, a.only)
         else:
             r = C.contribute(a.name, a.repo, a.title, a.only, a.include_diff, send=a.yes, trailers=a.trailer,
-                             agent_instructions=a.agent_instructions)
+                             agent_instructions=a.agent_instructions, made_with=a.made_with)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else C.format_report(r))
         sys.exit(0 if r["ok"] else 1)
     elif a.cmd == "setup":

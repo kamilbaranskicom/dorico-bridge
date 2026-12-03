@@ -278,9 +278,10 @@ def set_syllable(project, event_id, text=None, syllable_type=None, duration=None
         raise KeyError("no lyric event %s" % event_id)
     el = _elements(project).get(d.get(ev, "lyricElementID"))
     if text is not None:
+        old = d.get(el, "text") or ""
         d.set(el, "text", text)
-        for x in d.walk(el):
-            if x[0] == "a" and d.name(x) == "content":
+        for x in d.walk(el):    # rich text fragments hold the same text; the paragraph's own content stays as it is
+            if x[0] == "a" and d.name(x) == "content" and d.V[x[2]] == old:
                 x[2] = d.value(text)
     if syllable_type is not None:
         d.set(el, "syllableType", syllable_type)

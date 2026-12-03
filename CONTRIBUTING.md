@@ -34,7 +34,7 @@ teach it something, and an AI agent can do the coding part with you.
 - **Status follows the evidence.** Confirmed / verified only when Dorico shows, plays or exports exactly
   the predicted result. A file that opens without errors and keeps the values on saving is Observed /
   implemented. The entry says what was checked.
-- **Name the agent.** A change made with an AI agent says so (a `Co-Authored-By:` trailer or a line in the
-  pull request).
+- **Name the agent.** Every change says who made it: `dorico-bridge contribute --made-with "<agent and model>"`
+  (or "<name>, by hand"); commits made without `contribute` carry a `Co-Authored-By:` trailer.
 - **Code:** Python 3.10 or newer (GitHub tests 3.10 and 3.12); file edits never write over their input;
   every capability in both the CLI and the MCP server.

@@ -389,6 +389,49 @@ class Hammerspoon:
         """All commands with display names and required/optional parameter names (official list)."""
         return self.remote([{"message": "getcommands"}])[0].get("commands", [])
 
+    def steps(self, cmds, delay=1.0):
+        """Send commands one by one through the Remote Control API (Dorico activated once), `delay` s apart.
+        Returns [(command, code, detail)]. For sequences where Dorico must finish one step before the next."""
+        self.run("DB.activate(); return 1", 20)
+        out = []
+        for c in cmds:
+            r = self.remote([{"command": c}])[0] or {}
+            out.append((c, r.get("code"), r.get("detail")))
+            time.sleep(delay)
+        return out
+
+    def set_property(self, filter_name, prop_type, value="null: ", scope="global", layout=None):
+        """
+        Set a property on every item of one kind, like Properties panel + Select All + Filter:
+          filter_name  Filter.<name> command, e.g. "ChordSymbols", "Dynamics", "Slurs"
+          prop_type    property id as in the file, e.g. "kChordSymbolEraseBackground"
+          value        typed value as in the file ("null: " switches a flag property on; "int: 2", 'string: "x"')
+          scope        "global" (all layouts) or "local" (only `layout`, which is then shown first)
+        Learned from a demonstration (KNOWLEDGE LIVE-21): needs Engrave mode with the Properties panel shown.
+        """
+        cmds = []
+        if layout:
+            st, lay = self.remote([{"message": "getstatus"}, {"message": "getlayouts"}])
+            ids = [l["layoutID"] for l in lay.get("layouts", []) if l.get("layoutName") == layout]
+            if not ids:
+                return {"ok": False, "error": "no layout named %r" % layout}
+            cmds.append("Window.SwitchToLayout?OpenScoreID=%s&ScoreLayoutViewContainerID=%s&LayoutID=%s"
+                        % (st["activeOpenScoreID"], st["activeViewContainerID"], ids[0]))
+        elif scope == "local":
+            return {"ok": False, "error": "scope 'local' needs a layout"}
+        cmds += ["Window.SwitchMode?WindowMode=kWriteMode", "Edit.SelectAll", "Filter.%s" % filter_name,
+                 "Window.SwitchMode?WindowMode=kEngraveMode", "Window.ShowBottomPanel?Set=true",
+                 "Edit.PropertiesSetGlobal" if scope == "global" else "Edit.PropertiesSetLocal",
+                 "UI.InvokePropertyChangeValue?Type=%s&Value=%s" % (prop_type, value),
+                 "Edit.PropertiesSetLocal", "Edit.SelectNone", "Window.SwitchMode?WindowMode=kWriteMode"]
+        res = self.steps(cmds)
+        bad = [r for r in res if r[1] != "kOK"]
+        return {"ok": not bad, "steps": res, "refused": bad}
+
+    def chords_erase_background(self, scope="global", layout=None):
+        """All chord symbols: Erase background on (global, or local to one layout)."""
+        return self.set_property("ChordSymbols", "kChordSymbolEraseBackground", "null: ", scope, layout)
+
     def app_command_names(self):
         """
         Command names that ship as text in the Dorico application file on the Mac (read with `strings`,

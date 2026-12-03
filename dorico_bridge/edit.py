@@ -114,3 +114,35 @@ def shift_notes(p: Project, instrument_id, first_bar, last_bar, semitones, only_
             d.set(e, "pitch", pitch + semitones)
             n += 1
     return n
+
+
+# ------------------------------------------------------------------ chord symbols (SPEC CHORD-1, CHORD-2, TREE-3)
+
+def _context(d, layout_id, offset):
+    lay = "steamVariantList:list: {int: -1}, {int: -1}, {bool: false}" if layout_id is None else \
+          "steamVariantList:list: {int: %s}, {int: 0}, {bool: false}" % layout_id
+    return d.Node("context", [d.A("layoutIDWithFrameChainID", lay), d.A("blockInstanceID", "-1"),
+                              d.A("propertyOffset", 'string: "%s"' % offset), d.A("assignedStaveType", "kNormal")])
+
+
+def chords_erase_background(p, layout=None):
+    """
+    Switch Erase background on for every chord symbol, globally (layout=None) or locally in the layout with
+    that name. Writes the same records Dorico writes from the Properties panel (global: two entries per
+    chord symbol, propertyOffset 2:0:0:0 and 2:2:0:0; local: one, 2:2:0:0). Returns the number changed.
+    """
+    d = p.doc
+    lid = layout_id(p, layout) if layout else None
+    want = "steamVariantList:list: {int: -1}" if lid is None else "steamVariantList:list: {int: %s}" % lid
+    n = 0
+    for e in d.find("ChordSymbolEventDefinition"):
+        ent = d.list_of(d.child(e, "propertyTable"), "entries")
+        have = [x for x in ent if d.get(x, "propertyType") == "kChordSymbolEraseBackground"
+                and (d.get(d.child(x, "context"), "layoutIDWithFrameChainID") or "").startswith(want)]
+        if have:
+            continue
+        for off in (("2:0:0:0", "2:2:0:0") if lid is None else ("2:2:0:0",)):
+            ent.append(d.Node("entry", [d.A("propertyType", "kChordSymbolEraseBackground"), d.A("value", "null: "),
+                                        _context(d, lid, off)]))
+        n += 1
+    return n

@@ -12,6 +12,7 @@ dorico-bridge command line.
     dorico-bridge breaks   PROJECT OUT --layout NAME --bars 1,5,9 [--frame]
     dorico-bridge chords   PROJECT OUT --player NAME --mode show|hide|default
 
+    dorico-bridge chords-erase-background PROJECT OUT [--layout NAME]    Erase background on all chord symbols
     dorico-bridge lyrics   PROJECT show|compare|hyphenation|typos|reference|set [--players A,B]
                            reference: --reference FILE (a published version; only differences are printed) [--wordlist F] [--json]
                            set: --event ID [--text T] [--type kStart|kMiddle|kEnd|kWholeWord] [--duration 0] --out NEW
@@ -22,7 +23,8 @@ dorico-bridge command line.
     dorico-bridge live --via remote      command CMD [CMD ...]
     dorico-bridge live --via hammerspoon ... command|open|close [discard]|save|export-pdf|windows|layout|
                                              transpose INTERVAL up|down|menu-tree|dialog MENU>PATH TITLE|
-                                             mark|since MARK|command-names|
+                                             mark|since MARK|command-names|set-property FILTER TYPE [VALUE] [global|local] [LAYOUT]|
+                                             chords-erase-background [global|local LAYOUT]|
                                              remote MESSAGE|JSON ... [ARGS]
     dorico-bridge transpose-score PROJECT INTERVAL up|down --base DIR [--mac-path PATH] [--layout NAME]
                                   [--editable galley|condensing]
@@ -69,6 +71,8 @@ def main(argv=None):
     s.add_argument("--bars", required=True); s.add_argument("--frame", action="store_true")
     s = sub.add_parser("chords"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--player", required=True)
     s.add_argument("--mode", choices=["show", "hide", "default"], required=True)
+    s = sub.add_parser("chords-erase-background"); s.add_argument("project"); s.add_argument("out")
+    s.add_argument("--layout", help="local to this layout (default: global)")
     s = sub.add_parser("lyrics"); s.add_argument("project")
     s.add_argument("action", choices=["show", "compare", "hyphenation", "typos", "reference", "set"])
     s.add_argument("--reference", help="text file with a reference version of the lyrics, for 'reference'")
@@ -186,6 +190,9 @@ def main(argv=None):
                    "menu-tree": lambda: (True, learn(lambda kk: "%d items stored in %s" % (kk.store_menus(hs.menu_tree()), kk.folder))),
                    "dialog": lambda: (True, learn(lambda kk: kk.store_dialog(a.args[1], hs.inspect_dialog(a.args[0].split(">"), a.args[1])))),
                    "mark": lambda: (True, hs.log_mark()),
+                   "set-property": lambda: (True, hs.set_property(a.args[0], a.args[1], a.args[2] if len(a.args) > 2 else "null: ",
+                                                                  a.args[3] if len(a.args) > 3 else "global", a.args[4] if len(a.args) > 4 else None)),
+                   "chords-erase-background": lambda: (True, hs.chords_erase_background(*(a.args[:2] or ["global"]))),
                    "since": lambda: (True, learn(lambda kk: (kk.add_commands(hs.commands_since(int(a.args[0])), "observed"),
                                                              hs.commands_since(int(a.args[0])))[1])),
                    "command-names": lambda: (True, learn(lambda kk: "%d commands from the Remote Control API" % kk.add_command_list(hs.remote_commands()))),
@@ -218,6 +225,13 @@ def main(argv=None):
             r = k.load("sessions.json", {})
         print(json.dumps(r, indent=1, ensure_ascii=False))
         sys.exit(0 if r.get("ok", True) else 1)
+    elif a.cmd == "chords-erase-background":
+        if a.out == a.project:
+            raise SystemExit("out must be a new file")
+        p = Project(a.project)
+        n = edit.chords_erase_background(p, a.layout)
+        p.doc.save(a.out)
+        print("%d chord symbol(s) changed (%s) -> %s" % (n, "local: " + a.layout if a.layout else "global", a.out))
     elif a.cmd == "lyrics":
         from . import lyrics as L
         p = Project(a.project)

@@ -140,6 +140,17 @@ def set_chord_symbols(path: str, out_path: str, player: str, mode: str) -> str:
     p.doc.save(out_path)
     return "written %s" % out_path
 
+@mcp.tool()
+def chords_erase_background(path: str, out_path: str, layout: str = "") -> str:
+    """File edit (Dorico not needed): Erase background on every chord symbol, globally or locally in one
+    layout (by name). Writes the same records Dorico writes. Use for many files at once."""
+    _guard(out_path, path)
+    p = Project(path)
+    n = _edit.chords_erase_background(p, layout or None)
+    p.doc.save(out_path)
+    return "%d chord symbol(s) changed -> %s" % (n, out_path)
+
+
 # ------------------------------------------------------------------ lyrics
 
 @mcp.tool()
@@ -312,6 +323,18 @@ def transpose_score(path: str, interval: str, direction: str, layout: str = "Ful
     from .workflows import transpose_score as ts
     r = ts(_hs(), path, interval, direction, mac_path=_mac_path(path), layout=layout)
     return json.dumps(r, ensure_ascii=False, default=str)
+
+
+@mcp.tool()
+def dorico_set_property(filter_name: str, property_type: str, value: str = "null: ", scope: str = "global",
+                        layout: str = "") -> str:
+    """
+    In the open project: select every item of one kind (Filter.<filter_name>, e.g. "ChordSymbols") and set
+    a property (id as stored in the file, e.g. "kChordSymbolEraseBackground"; value "null: " switches a
+    flag on) globally or locally in one layout. Save with dorico_save. Example: all chord symbols erase
+    background -> filter_name="ChordSymbols", property_type="kChordSymbolEraseBackground".
+    """
+    return json.dumps(_hs().set_property(filter_name, property_type, value, scope, layout or None), ensure_ascii=False)
 
 
 # ------------------------------------------------------------------ learning

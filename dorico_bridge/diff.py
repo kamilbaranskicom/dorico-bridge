@@ -17,6 +17,7 @@ Output lines:
     ~ path: old -> new  changed
 """
 import argparse
+import collections
 
 from .dtn import Doc
 
@@ -30,6 +31,7 @@ def flatten_named(d, n, here, out):
         return
     sub = {}
     seen = {}
+    labels = collections.Counter()
     for i, c in enumerate(n[3]):
         cname = d.name(c)
         label = cname
@@ -42,6 +44,9 @@ def flatten_named(d, n, here, out):
                         ident = "%s=%s" % (k, v)
                         break
             label = "%s[%s]" % (cname, ident or i)
+        labels[label] += 1
+        if labels[label] > 1:                       # same id twice (e.g. one property in two contexts)
+            label = "%s#%d" % (label, labels[label])
         seen[cname] = True
         if c[0] == "a":
             sub[here + "/" + label] = d.val(c)

@@ -262,7 +262,8 @@ def lyrics_delete_syllable(path: str, out_path: str, event_ids: list[str]) -> st
 
 @mcp.tool()
 def layout_list(path: str) -> str:
-    """Layouts with type, page size, bar-number frequency and page template set."""
+    """Start here for layout questions: every layout with its type, page size (A4, A3, Letter, ... with points),
+    bar-number frequency and page template set."""
     from . import layout as LY
     from .dtn import Doc
     return json.dumps(LY.layouts(Doc(path)), ensure_ascii=False)
@@ -270,8 +271,10 @@ def layout_list(path: str) -> str:
 
 @mcp.tool()
 def layout_get_option(path: str, layout: str, option: str = "") -> str:
-    """A Layout Options value or group, e.g. option="barNumberLayoutOptions" or
-    "pageSizeAndMarginOptions/pageWidth" ('' = every option of the layout). Names as in the dialog (SPEC LAY-3)."""
+    """A Layout Options value or group by path ('' = every option of the layout). Common paths:
+    barNumberLayoutOptions/barNumberFrequency (kEverySystem | kEveryBar | kEveryNBars), barNumberLayoutOptions/
+    barNumberInterval, pageSizeAndMarginOptions/pageWidth and /pageHeight (points), pageNumberOptions,
+    defaultSpaceSize, showMultiRests, hideEmptyStavesPolicy. A wrong name returns the names that exist there."""
     from . import layout as LY
     from .dtn import Doc
     return json.dumps(LY.get_option(Doc(path), layout, option), ensure_ascii=False)
@@ -310,6 +313,17 @@ def layout_headers(path: str, layout: str, flow: int = 1) -> str:
     from . import layout as LY
     from .dtn import Doc
     return json.dumps(LY.headers(Doc(path), layout, flow), ensure_ascii=False)
+
+
+@mcp.tool()
+def anonymize_project(path: str, out_path: str) -> str:
+    """Copy a project without Project Info, user paths, export folders and preview images, and list what still
+    looks personal (names, titles or lyrics remembered as private). Use before attaching a project anywhere."""
+    from .privacy import anonymize, fixture_problems
+    from .contribute import private_terms
+    _guard(out_path, path)
+    anonymize(path, out_path)
+    return json.dumps({"written": out_path, "still_personal": fixture_problems(out_path, private_terms())}, ensure_ascii=False)
 
 
 @mcp.tool()

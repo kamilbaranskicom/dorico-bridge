@@ -15,8 +15,11 @@ changes themselves are the files changed in the repository (spec entry, check, b
 Before anything is sent the changes must pass these checks:
   tests        experiments/run.py --fixtures (dorico-file-format), unittest in tests/, every module compiles
   english      messages and documentation in English (lines that read like another language are listed)
-  projects     no Dorico projects (.dorico) except new fixtures in fixtures/
-  private      no tokens, keys, session files or personal paths (/Users/<name>/...)
+  projects     no Dorico projects (.dorico) except new, anonymous fixtures in fixtures/ (dorico-bridge anonymize)
+  private      no tokens, keys, session files or personal paths (/Users/<name>/...), and none of the names,
+               titles or lyric phrases of the projects used in learning sessions or listed with
+               `dorico-bridge private-terms add PROJECT` (privacy.PrivateTerms). Examples in a shared change
+               describe the format with made-up values.
   size         at most 3 MB per file and 10 MB in total
 Then: branch learn/<name>, commit, push (to a fork when there is no write access), pull request (gh).
 """
@@ -140,10 +143,14 @@ def looks_non_english(line):
     return len(foreign) >= 2 and len(foreign) / len(ws) >= 0.3
 
 
-def scan_lines(path, lines):
-    """Problems in added lines of one file: [(level, path, message)]."""
+def scan_lines(path, lines, private=None):
+    """Problems in added lines of one file: [(level, path, message)]. private: a privacy.PrivateTerms."""
     probs = []
+    is_license = os.path.basename(path).upper().startswith(("LICENSE", "COPYING", "NOTICE"))
     for n, line in enumerate(lines, 1):
+        hit = private.find(line) if private is not None and not is_license else None
+        if hit:
+            probs.append(("error", path, "line %d: contains private content (%s); use a made-up example" % (n, hit)))
         for pat, what in SECRET_PATTERNS:
             if re.search(pat, line):
                 probs.append(("error", path, "line %d: looks like a %s" % (n, what)))
@@ -156,7 +163,7 @@ def scan_lines(path, lines):
     return probs
 
 
-def check_files(repo, files, base=None):
+def check_files(repo, files, base=None, private=None):
     probs, total = [], 0
     if not files:
         return [("error", "", "nothing to send: no changed files")]
@@ -173,9 +180,13 @@ def check_files(repo, files, base=None):
             probs.append(("error", path, "Dorico project outside fixtures/ (projects may hold someone's music or personal data)"))
         if low.endswith(".dorico") and low.startswith("fixtures/") and st != "A":
             probs.append(("warning", path, "an existing fixture changed; fixtures are saved once (see CONTRIBUTING.md)"))
+        if low.endswith(".dorico") and low.startswith("fixtures/") and os.path.isfile(full):
+            from .privacy import fixture_problems
+            for m in fixture_problems(full):
+                probs.append(("error", path, "not anonymous: %s (dorico-bridge anonymize)" % m))
         if SECRET_FILES.search(path):
             probs.append(("error", path, "file that usually holds credentials or sessions"))
-        probs += scan_lines(path, added_lines(repo, path, st, base))
+        probs += scan_lines(path, added_lines(repo, path, st, base), private)
     if total > MAX_TOTAL:
         probs.append(("error", "", "%.1f MB in total; at most %d MB" % (total / 1048576, MAX_TOTAL // 1048576)))
     return probs
@@ -198,16 +209,34 @@ def run_tests(repo):
     return res
 
 
-def check(repo=None, base=None, only=()):
+def private_terms(knowledge=None):
+    """Remembered private terms plus the names, titles and lyric phrases of every learning session's project."""
+    from .privacy import PrivateTerms, project_terms
+    pt = PrivateTerms()
+    try:
+        if knowledge is None:
+            from .knowledge import Knowledge
+            knowledge = Knowledge()
+        for sess in knowledge.load("sessions.json", {}).values():
+            src = sess.get("source")
+            if src and os.path.exists(src):
+                pt.update(*project_terms(src))
+    except Exception:  # noqa: BLE001 - no knowledge folder (e.g. on GitHub): remembered terms only
+        pass
+    return pt
+
+
+def check(repo=None, base=None, only=(), knowledge=None):
     """All checks for the changes in `repo` (uncommitted, or commits since `base`). Returns a report dict."""
     repo = os.path.abspath(repo or default_repo() or ".")
     files = changed_files(repo, base, only)
-    probs = check_files(repo, files, base)
+    private = private_terms(knowledge)
+    probs = check_files(repo, files, base, private)
     tests = run_tests(repo)
     probs += [("error", name, "tests failed:\n" + out) for name, ok, out in tests if not ok]
     return {"repo": repo, "files": files, "tests": [(n, ok) for n, ok, _ in tests],
             "errors": [p for p in probs if p[0] == "error"], "warnings": [p for p in probs if p[0] == "warning"],
-            "ok": not any(p[0] == "error" for p in probs)}
+            "ok": not any(p[0] == "error" for p in probs), "_private": private}
 
 
 # ---------------------------------------------------------------------- finding -> title and description
@@ -287,12 +316,26 @@ def contribute(name=None, repo=None, title=None, only=(), include_diff=False, se
             from .knowledge import Knowledge
             knowledge = Knowledge()
         finding = read_finding(knowledge, name)
-    rep = check(repo, None, only)
+    rep = check(repo, None, only, knowledge)
+    private = rep.pop("_private")
     files = rep["files"]
+    if include_diff and finding:
+        from .privacy import fixture_problems
+        sess = (knowledge.load("sessions.json", {}) if knowledge else {}).get(name, {})
+        src = sess.get("source")
+        if not src or not os.path.exists(src) or fixture_problems(src):
+            rep["errors"].append(("error", "--include-diff", "the session used a project that is not anonymous; the diff "
+                                  "can hold its music and text. Repeat the session on a fixture or an anonymized copy"))
     t, body = describe(finding, files, rep, title, include_diff)
     if looks_non_english(t) or (finding and looks_non_english(finding["what"])):
         rep["errors"].append(("error", "title", "write the title and the description in English (--title)"))
-        rep["ok"] = False
+    for where, text in (("title", t), ("description", body)):
+        for line in text.splitlines():
+            hit = private.find(line)
+            if hit:
+                rep["errors"].append(("error", where, "contains private content (%s)" % hit))
+                break
+    rep["ok"] = not rep["errors"]
     owner, name_ = _origin(repo)
     branch = "learn/" + _slug(name or t)
     rep.update({"title": t, "body": body, "branch": branch, "target": "%s/%s" % (owner, name_)})

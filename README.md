@@ -6,6 +6,20 @@ them safely, drive a running Dorico, and learn new parts of Dorico as they go.
 The file-format knowledge comes from the separate specification
 [**dorico-file-format**](../dorico-file-format) (SPEC.md). Capabilities here cite its property ids.
 
+## How it works
+
+Three layers, from safest to most powerful:
+
+1. **File layer** (Python only, any OS): reads and edits `.dorico` files directly, using the published
+   format specification. Edits always go to a new file; you open it in Dorico and check the result.
+2. **Live layer**: drives a running Dorico through its Remote Control API (a local WebSocket, any OS) and,
+   on macOS, through menus and dialogs with Hammerspoon. Every step is confirmed in Dorico's log.
+3. **Learning**: when the bridge cannot do something, you show it once in Dorico; it records the commands
+   and the file changes and drafts a new capability. Sharing what it learned is optional.
+
+The same functions are available as a command line (`dorico-bridge ...`), a Python library and an MCP
+server, so AI agents (Claude, other assistants, local models) can use them.
+
 ## What it can do
 
 `dorico-bridge caps` (CLI) or the `capabilities` MCP tool lists everything, with status and the Dorico
@@ -74,9 +88,24 @@ with `--ignore`. Rules live in `lyrics.HYPHENATION_RULES`: add a language there,
 ## Install
 
 ```sh
-pip install -e .            # Python 3.9+, no dependencies for the library and CLI
-pip install mcp             # only for the MCP server
+pipx install git+https://github.com/kamilbaranskicom/dorico-bridge   # or: git clone ... && pip install -e .
+dorico-bridge setup --check     # what is ready and what is missing (changes nothing)
+dorico-bridge setup             # folders, Hammerspoon hook on macOS (backup of init.lua), Dorico script file
+dorico-bridge setup --mcp .     # also .mcp.json for MCP clients in this folder
 ```
+
+Then, once: turn on Remote Control in Dorico's Preferences and click "Allow" when the bridge first connects;
+on macOS install [Hammerspoon](https://www.hammerspoon.org/) and allow it Accessibility. The file layer
+needs none of this.
+
+**Updates:** `dorico-bridge update --check` lists new changes; `dorico-bridge update` installs them (a git
+checkout is fast-forwarded, together with a dorico-file-format checkout next to it; a pip install is
+upgraded). Nothing updates by itself.
+
+**Windows:** the file layer and the Remote Control API work; menus and dialogs (Hammerspoon on macOS) are
+not available yet. The likely route is Windows UI Automation (e.g. pywinauto, or AutoHotkey). Help welcome.
+
+### Manual setup (macOS)
 
 **Live control** uses [Hammerspoon](https://www.hammerspoon.org/) on the Mac that runs Dorico:
 
@@ -117,7 +146,15 @@ Tools: `capabilities`, file tools (`project_summary`, `list_notes`, `check_range
 `record_stop`, `learn_begin`, `learn_end`, `add_note`, `contribute`), lyrics tools (`lyrics_check`,
 `lyrics_compare_reference`, `lyrics_set_syllable`, `lyrics_move_syllable`, `lyrics_delete_syllable`).
 
-## Using it with Claude Code
+## Using it with AI agents
+
+Any MCP client can use the bridge (`dorico-bridge setup --mcp DIR` writes the configuration). Agent
+instructions are in [AGENTS.md](AGENTS.md); step-by-step procedures in `.claude/skills/*/SKILL.md` are plain
+Markdown. Without an MCP client, `examples/ollama_agent.py` lets a local model (Ollama) call the same tools;
+qwen3:30b answered layout questions and changed a layout option correctly with all 46 tools offered.
+
+### Claude Code
+
 
 Both repositories carry a `CLAUDE.md` (principles, map, common tasks) and project skills in
 `.claude/skills/`: `dorico-task` (do a task safely and verify it), `learn-dorico-feature` (teach the
@@ -159,6 +196,13 @@ description come from the session's FINDING.md (the score.dtn diff only with `--
 can contain the music of the project you used). Without write access the bridge forks the repository
 with the GitHub CLI (`gh auth login` once). Pull requests run the same checks on GitHub
 (`.github/workflows/checks.yml`). Claude Code: skill `/contribute`.
+
+## Contributing
+
+The bridge and the format specification grow with every Dorico user who teaches them something. See
+[CONTRIBUTING.md](CONTRIBUTING.md). In short: `learn begin` / `learn end`, turn the finding into a function
+and a test, `dorico-bridge contribute NAME --yes`. Shared changes describe Dorico and its format, never
+your music: `contribute` refuses titles, names, lyrics and projects (see `dorico-bridge private-terms`).
 
 ## Safety rules (built in)
 

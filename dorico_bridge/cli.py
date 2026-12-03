@@ -1,6 +1,10 @@
 """
 dorico-bridge command line.
 
+  Install:
+    dorico-bridge setup [--check] [--mcp DIR]     what is ready / missing; creates folders and the Hammerspoon hook
+    dorico-bridge update [--check]                newer version from GitHub
+
   File (no Dorico needed):
     dorico-bridge info     PROJECT [--json]
     dorico-bridge notes    PROJECT [--instrument NAME] [--bars A-B]
@@ -52,6 +56,9 @@ dorico-bridge command line.
                            checks the changes (tests, English, no projects or private data, size); with --yes
                            commits them on branch learn/NAME, pushes (to a fork if needed) and opens a pull request
     dorico-bridge contribute --check-only [--repo DIR] [--base REF]      checks only (GitHub Actions run this)
+    dorico-bridge anonymize SRC DST [--title T]       copy without Project Info, user paths and previews
+    dorico-bridge private-terms add PROJECT ... | list | path
+                           names, titles and lyric phrases contribute must never send (kept on this computer)
 """
 import argparse
 import json
@@ -126,6 +133,11 @@ def main(argv=None):
     s.add_argument("--check-only", action="store_true"); s.add_argument("--base", help="with --check-only: check commits since REF")
     s.add_argument("--trailer", action="append", default=[], help="line added to the commit message, e.g. 'Signed-off-by: ...'")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("setup"); s.add_argument("--check", action="store_true"); s.add_argument("--mcp")
+    s.add_argument("--hs-dir", help="Hammerspoon job folder (default ~/.dorico-bridge/hs)")
+    s = sub.add_parser("update"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("anonymize"); s.add_argument("src"); s.add_argument("dst"); s.add_argument("--title", default="Untitled Project")
+    s = sub.add_parser("private-terms"); s.add_argument("action", choices=["add", "list", "path"]); s.add_argument("projects", nargs="*")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn", "export-pdfs"):
         s = sub.add_parser(name)
@@ -409,6 +421,33 @@ def main(argv=None):
             r = C.contribute(a.name, a.repo, a.title, a.only, a.include_diff, send=a.yes, trailers=a.trailer)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else C.format_report(r))
         sys.exit(0 if r["ok"] else 1)
+    elif a.cmd == "setup":
+        from . import setup as S
+        rows = S.setup(a.check, a.hs_dir or S.HS_DIR, a.mcp)
+        print(S.format_rows(rows))
+        sys.exit(0 if all(r["ok"] for r in rows) else 1)
+    elif a.cmd == "update":
+        from . import setup as S
+        print("\n".join(S.update(a.check)))
+    elif a.cmd == "anonymize":
+        from .privacy import anonymize
+        if a.dst == a.src:
+            raise SystemExit("DST must be a new file")
+        left = anonymize(a.src, a.dst, a.title)
+        print("-> %s%s" % (a.dst, "" if not left else "\nstill not anonymous:\n  " + "\n  ".join(left)))
+        sys.exit(1 if left else 0)
+    elif a.cmd == "private-terms":
+        from .privacy import PrivateTerms
+        pt = PrivateTerms()
+        if a.action == "path":
+            print(pt.path)
+        elif a.action == "list":
+            print("%d terms, %d lyric phrases in %s" % (len(pt.terms), len(pt.phrases), pt.path))
+            for t in sorted(pt.terms):
+                print("  " + t)
+        else:
+            for pr in a.projects:
+                print("%s: %d new" % (pr, pt.add_project(pr)))
     elif a.cmd == "caps":
         from .catalog import catalog
         from .knowledge import Knowledge

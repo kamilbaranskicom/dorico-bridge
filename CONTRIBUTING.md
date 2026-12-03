@@ -1,0 +1,24 @@
+# Contributing to dorico-bridge
+
+Thank you for helping. The bridge learns from people who use Dorico; you do not need to be a programmer to
+teach it something, and an AI agent can do the coding part with you.
+
+## Teach it something new
+
+1. `dorico-bridge learn begin SOME.dorico short-name` (use a fixture or a scratch project, not your work).
+2. Do the one thing in Dorico, then `dorico-bridge learn end short-name --describe "what I did"`.
+3. Turn `FINDING.md` into a function, a catalog entry and a test (skill `learn-dorico-feature`; any agent
+   can follow `.claude/skills/learn-dorico-feature/SKILL.md`). Format findings go to dorico-file-format.
+4. `dorico-bridge contribute short-name` checks everything; add `--yes` to open the pull request.
+
+## Rules
+
+- Observation only: Dorico's files, UI, log, scripting and Remote Control. Never decompile, disassemble,
+  debug or patch Dorico.
+- Messages, code and documentation in English.
+- Privacy: shared changes describe Dorico, never your music. No real titles, names, lyrics or passages, not
+  even as examples; no projects except anonymized fixtures. `contribute` checks Project Info, paths, the
+  projects of your learning sessions and the terms you add with `dorico-bridge private-terms add PROJECT`.
+- Every capability has a status (`implemented` until tested end to end, then `verified` with the Dorico
+  version) and is exposed in both the CLI and the MCP server.
+- `python3 -m unittest discover -s tests` must pass (GitHub runs it on every pull request).

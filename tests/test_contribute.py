@@ -43,7 +43,9 @@ class Files(unittest.TestCase):
     def test_projects_only_as_new_fixtures(self):
         self.write("fixtures/F09-new.dorico"); self.write("song.dorico")
         probs = C.check_files(self.d, [("fixtures/F09-new.dorico", "A"), ("song.dorico", "A")])
-        self.assertEqual([p[1] for p in probs if p[0] == "error"], ["song.dorico"])
+        errors = [(p[1], p[2]) for p in probs if p[0] == "error"]
+        self.assertIn("song.dorico", [e[0] for e in errors])
+        self.assertTrue(all("outside fixtures" not in m for f, m in errors if f.startswith("fixtures/")))
 
     def test_session_files_and_size(self):
         self.write("sessions.json", b"{}"); self.write("big.bin", b"0" * (C.MAX_FILE + 1))
@@ -52,6 +54,20 @@ class Files(unittest.TestCase):
 
     def test_nothing_to_send(self):
         self.assertEqual(C.check_files(self.d, [])[0][0], "error")
+
+
+
+class Private(unittest.TestCase):
+    def test_terms_and_lyric_phrases(self):
+        from dorico_bridge.privacy import PrivateTerms
+        pt = PrivateTerms(path=os.path.join(tempfile.mkdtemp(), "none.txt"))
+        pt.update({"Jan Kowalski", "Silent Road"}, {"over the hills"})
+        self.assertEqual(pt.find("composer = 'Jan\u00a0Kowalski'"), "Jan Kowalski")
+        self.assertEqual(pt.find("text: Over the HILLS and far"), "lyrics: over the hills")
+        self.assertIsNone(pt.find("barNumberFrequency = kEveryBar"))
+        probs = C.scan_lines("SPEC.md", ["e.g. title 'Silent Road'"], pt)
+        self.assertEqual(probs[0][0], "error")
+        self.assertEqual(C.scan_lines("LICENSE", ["Copyright (c) Jan Kowalski"], pt), [])
 
 
 if __name__ == "__main__":

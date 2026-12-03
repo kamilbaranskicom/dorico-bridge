@@ -119,6 +119,10 @@ BUILTIN = [
     C("learn.contribute", "Share what was learned: checks (tests, English, no projects or private data, size), "
       "then branch, commit, push (fork if needed) and pull request on GitHub; optional", "learn", "implemented", "", [],
       "contribute.contribute / contribute.check"),
+    C("learn.anonymize", "Anonymize a project (Project Info, user paths, export folders, previews); private-terms "
+      "list that contribute refuses", "learn", "verified", "6.2.40", [], "privacy.anonymize / PrivateTerms"),
+    C("setup.setup", "Check and set up this computer (Dorico, Remote Control, Hammerspoon hook, MCP config); update",
+      "learn", "implemented", "", [], "setup.setup / setup.update"),
     C("learn.menu_tree", "All menu items with enabled state and shortcuts", "learn", "verified", "6.2.40", [], "live.Hammerspoon.menu_tree"),
     C("learn.dialog", "Describe a dialog's controls and the options of each menu button", "learn", "verified", "6.2.40", [],
       "live.Hammerspoon.inspect_dialog"),

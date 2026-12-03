@@ -581,8 +581,9 @@ def learn_end(name: str, description: str = "") -> str:
     Finish a learning session: the commands Dorico executed (with parameters), save, tree diff before/after,
     and a draft FINDING.md (spec entry as Hypothesis, catalog/KNOWLEDGE drafts, checklist). Read the finding,
     then turn it into a spec property, a check, or a bridge function.
-    Afterwards tell the user, in one line, that they may share it with `contribute` (the result's "share"
-    text) and that this is optional: what was learned already works on their computer.
+    Then invite the user to share it so they cannot miss it: end the reply with a short block of its own
+    (bold line or small heading) saying what would be shared, that it is optional, and that `contribute`
+    does it (the result's "share" text). Once per finding; send nothing without their yes.
     """
     from .workflows import learn_end as le
     return json.dumps(le(_hs(), _knowledge(), name, description), ensure_ascii=False)

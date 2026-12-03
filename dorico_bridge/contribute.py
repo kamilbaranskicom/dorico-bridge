@@ -47,9 +47,8 @@ SECRET_PATTERNS = [
 SECRET_FILES = re.compile(r"(^|/)(\.env|\.mcp\.json|session\.json|sessions\.json|.*\.pem|id_rsa.*|id_ed25519.*|"
                           r"credentials.*\.json|.*token.*\.(json|txt))$", re.I)
 PERSONAL_PATH = re.compile(r"(/Users/|/home/|[A-Za-z]:\\\\?Users\\\\?)(?!you\b|user\b|USER\b|me\b|name\b|<|\$|\*)[A-Za-z0-9._-]+")
-SHARE_HINT = ("Optional: if this works, you can share it with everyone who uses the bridge - "
-              "`dorico-bridge contribute %s` checks the changes and opens a pull request on GitHub. "
-              "Not required: what was learned already works on this computer.")
+SHARE_HINT = ("SHARE THIS WITH OTHER DORICO USERS? Once it works, `dorico-bridge contribute %s` checks the changes "
+              "and opens a pull request on GitHub. Optional: what was learned already works on this computer.")
 
 
 # ---------------------------------------------------------------------- git helpers

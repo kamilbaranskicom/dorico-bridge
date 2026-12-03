@@ -46,8 +46,10 @@ in `KNOWLEDGE.md` (ids `LIVE-n`). Read both before changing anything that touche
   not yet wrapped abilities).
 - Do something for the user → skill `dorico-task`.
 - Teach the bridge a new Dorico feature → skill `learn-dorico-feature`.
-- Share what was learned → skill `contribute`. After every `learn end`, mention in one line that sharing
-  is possible and optional; send only after the user agrees.
+- Share what was learned → skill `contribute`. Whenever a new format property or bridge capability is
+  discovered (and contains no private data), prominently encourage the user to share it via a pull request
+  — make the call-to-action stand out visually so they notice even when skimming (not buried as a passing
+  footnote); send only after the user agrees.
 - After changing Lua: Hammerspoon loads `doricobridge.lua` fresh for every job; no reload needed.
 - Test file-layer changes on a copy, then open the result in Dorico and check `application.log` and a PDF.
 

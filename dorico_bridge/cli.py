@@ -13,6 +13,7 @@ dorico-bridge command line.
     dorico-bridge check    PROJECT                      parse + byte-identical round trip
     dorico-bridge dump     PROJECT [PATH-PREFIX] [DEPTH]
     dorico-bridge shift    PROJECT OUT --instrument NAME --bars A-B --semitones +-12 [--only-outside]
+    dorico-bridge velocity PROJECT OUT (--instrument NAME [--bars A-B] (--value 1..127 | --clear) | --map FILE.json)
     dorico-bridge breaks   PROJECT OUT --layout NAME --bars 1,5,9 [--frame]
     dorico-bridge chords   PROJECT OUT --player NAME --mode show|hide|default
 
@@ -96,6 +97,11 @@ def main(argv=None):
     s = sub.add_parser("shift"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--instrument", required=True)
     s.add_argument("--bars", required=True); s.add_argument("--semitones", type=int, required=True)
     s.add_argument("--only-outside", action="store_true")
+    s = sub.add_parser("velocity"); s.add_argument("project"); s.add_argument("out")
+    s.add_argument("--instrument"); s.add_argument("--bars")
+    s.add_argument("--value", type=int, help="MIDI velocity 1..127")
+    s.add_argument("--clear", action="store_true", help="remove velocity overrides")
+    s.add_argument("--map", help="JSON file mapping eventID -> velocity (1..127 or null)")
     s = sub.add_parser("breaks"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--layout", required=True)
     s.add_argument("--bars", required=True); s.add_argument("--frame", action="store_true")
     s = sub.add_parser("chords"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--player", required=True)
@@ -179,8 +185,9 @@ def main(argv=None):
         for n in p.notes(iid):
             if lo is not None and not (lo <= n.position < hi):
                 continue
-            print("%-24s %-8s %-6s dur %-5s" % (p.instruments[n.instrument_id].player_name, p.where(n.position),
-                                               pitch_name(n.pitch, n.spelling), n.duration))
+            vel_s = "  vel %d" % n.velocity if n.velocity is not None else ""
+            print("%-24s %-8s %-6s dur %-5s%s" % (p.instruments[n.instrument_id].player_name, p.where(n.position),
+                                                  pitch_name(n.pitch, n.spelling), n.duration, vel_s))
     elif a.cmd == "ranges":
         p = Project(a.project)
         r = ranges.check_ranges(p, transpose=a.transpose, include_warnings=not a.errors_only)
@@ -213,6 +220,18 @@ def main(argv=None):
         n = edit.shift_notes(p, _instrument(p, a.instrument).id, b0, b1, a.semitones, a.only_outside)
         p.doc.save(a.out)
         print("%d note(s) moved %+d semitones -> %s" % (n, a.semitones, a.out))
+    elif a.cmd == "velocity":
+        p = Project(a.project)
+        if a.map:
+            with open(a.map, encoding="utf-8") as fh:
+                n = edit.set_note_velocity(p, json.load(fh))
+        else:
+            if not a.instrument or (a.value is None and not a.clear):
+                raise SystemExit("pass --map FILE.json, or --instrument with --value N / --clear")
+            b0, b1 = _bars(a.bars) if a.bars else (None, None)
+            n = edit.set_velocities(p, _instrument(p, a.instrument).id, None if a.clear else a.value, b0, b1)
+        p.doc.save(a.out)
+        print("%d note(s) velocity updated -> %s" % (n, a.out))
     elif a.cmd == "breaks":
         p = Project(a.project)
         added = edit.add_system_breaks(p, a.layout, a.bars.split(","), "kFrameBreak" if a.frame else "kSystemBreak")

@@ -74,8 +74,8 @@ BUILTIN = [
       "file", "verified", "6.2.40", ["LYR-1"], "lyrics.orphan_syllables"),
     C("file.lyrics.move_delete", "Move a syllable to a position or to the next note; delete a syllable", "file", "verified",
       "6.2.40", ["LYR-1", "LYR-2"], "lyrics.move_syllable / next_note_position / delete_syllable"),
-    C("file.lyrics.hyphenation_style", "Language-dependent division of sung words (pl: divide after a vowel); "
-      "suggestions only", "file", "implemented", "6.2.40", ["LYR-2"], "lyrics.hyphenation_style / HYPHENATION_RULES"),
+    C("file.lyrics.hyphenation_style", "Language-dependent division of sung words: divisions wrong in the language; "
+      "optionally a stricter convention as suggestions (pl: divide after a vowel)", "file", "implemented", "6.2.40", ["LYR-2"], "lyrics.hyphenation_style / HYPHENATION_RULES"),
     C("file.players.rename", "Player/instrument names; keep names fixed (automaticBaseName)", "file", "recipe", "6.2.31",
       ["PLY-1", "PLY-3"], None, "Double Bass naming"),
     C("file.players.copy", "Copy a player with its music from another project (all ids remapped)", "file", "recipe", "6.2.40",

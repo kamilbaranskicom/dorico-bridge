@@ -124,11 +124,17 @@ def added_lines(repo, path, status, base=None):
 
 # ---------------------------------------------------------------------- checks
 
+ENGLISH_WORDS = {"the", "a", "an", "of", "to", "and", "or", "is", "are", "in", "on", "for", "with", "not", "no",
+                 "also", "after", "before", "from", "by", "as", "it", "this", "that", "be", "at", "if", "when"}
+
+
 def looks_non_english(line):
     """True for a line whose words are largely written with letters outside English (e.g. a Polish sentence).
-    Single words with accents (names, lyrics in examples, letter tables) pass."""
-    ws = re.findall(r"[^\W\d_]+", line)
-    if len(ws) < 3:
+    Single accented words, hyphenated examples (syllables of lyrics) and English sentences that quote
+    such words pass."""
+    tokens = [t.strip(".,;:!?'\"()[]{}<>*`") for t in line.split()]
+    ws = [w for t in tokens if "-" not in t and "_" not in t for w in re.findall(r"[^\W\d_]+", t)]
+    if len(ws) < 3 or sum(w.lower() in ENGLISH_WORDS for w in ws) >= 2:
         return False
     foreign = [w for w in ws if any(ord(c) > 127 for c in w)]
     return len(foreign) >= 2 and len(foreign) / len(ws) >= 0.3
@@ -257,7 +263,7 @@ def describe(finding, files, report, title=None, include_diff=False):
 # ---------------------------------------------------------------------- sending
 
 def _slug(s):
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:40] or time.strftime("%Y%m%d-%H%M")
+    return re.sub(r"[^a-z0-9]+", "-", s.lower())[:40].strip("-") or time.strftime("%Y%m%d-%H%M")
 
 
 def _origin(repo):
@@ -268,10 +274,11 @@ def _origin(repo):
     return m.group(1), m.group(2)
 
 
-def contribute(name=None, repo=None, title=None, only=(), include_diff=False, send=False, knowledge=None):
+def contribute(name=None, repo=None, title=None, only=(), include_diff=False, send=False, knowledge=None, trailers=()):
     """
     Check the changes and, with send=True, open a pull request. Returns a report dict; nothing is sent
-    when a check fails or send is False (then 'plan' says what would happen).
+    when a check fails or send is False (then 'result' says what would happen). trailers: lines added at
+    the end of the commit message (e.g. "Signed-off-by: ..."), not to the pull request description.
     """
     repo = os.path.abspath(repo or default_repo() or ".")
     finding = None
@@ -312,7 +319,8 @@ def contribute(name=None, repo=None, title=None, only=(), include_diff=False, se
     _git(repo, "switch", "-c", branch)
     paths = [p for p, _ in files]
     _git(repo, "add", "-A", "--", *paths)
-    _git(repo, "commit", "-q", "-F", "-", input=t + "\n\n" + body)
+    msg = t + "\n\n" + body + ("\n" + "\n".join(trailers) + "\n" if trailers else "")
+    _git(repo, "commit", "-q", "-F", "-", input=msg)
     if can_push:
         remote, head = "origin", branch
     else:

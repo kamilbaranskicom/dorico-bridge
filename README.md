@@ -48,11 +48,12 @@ dorico-bridge lyrics Song.dorico hyphenation --language pl --ignore excelsis
 ```
 
 `hyphenation` always reports words whose syllable types are broken. With `--language` it also lists
-divisions that do not follow that language's convention for sung text, which differs from dictionary
-hyphenation. Polish (`pl`): divide after a vowel, consonants between two vowels go to the next syllable
-(*prę-dko*, *wię-kszy*, not *pręd-ko*, *więk-szy*); a glide may close a syllable (*naj-wię-kszy*). These
-are suggestions; change both syllables with `lyrics set`. Rules live in `lyrics.HYPHENATION_RULES`: add a
-language there, with a test in `tests/`.
+divisions that are wrong in that language under any convention: in Polish (`pl`) a split letter pair
+(*c-z*, *s-z*, *r-z*, *c-h*, *d-z* except after a prefix such as *od-*) or a part with no vowel. Sung text
+often follows a stricter convention than dictionary hyphenation; in Polish choral practice, dividing after a
+vowel (*prę-dko*, *wię-kszy*, where dictionaries also allow *pręd-ko*, *więk-szy*). `--strict` lists those
+differences too, as suggestions. Change both syllables with `lyrics set`; skip words in another language
+with `--ignore`. Rules live in `lyrics.HYPHENATION_RULES`: add a language there, with a test in `tests/`.
 
 ## Install
 

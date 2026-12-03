@@ -11,7 +11,7 @@ lyricElementID) points at a LyricElementDefinition (text, syllableType, lineNumb
     set_syllable(project, event_id, text="ku", syllable_type="kEnd", duration=0)   # then project.doc.save(out)
     orphan_syllables(project)                            # lyrics that print but belong to no note
     move_syllable(project, event_id, next_note_position(project, event_id))   # put one on the next note
-    hyphenation_style(project, "pl")                     # divisions that break a language's sung convention
+    hyphenation_style(project, "pl")                     # divisions wrong in a language (strict=True: house convention too)
 """
 import collections
 import difflib
@@ -376,25 +376,48 @@ def format_report(project, players=None):
 
 # ---------------------------------------------------------------------- language-dependent hyphenation
 
-# How a language divides words between notes in sung text. This is a typesetting convention, separate from
-# spelling and from dictionary hyphenation; add a language by adding an entry.
-#   vowels      letters that make a syllable
-#   may_close   letters allowed to end a syllable after a vowel (e.g. the glide in Polish "naj-")
+# How a language divides words between notes in sung text. Two levels:
+#   errors      divisions wrong under every convention of the language (split digraph, a part with no vowel);
+#               these are always reported
+#   convention  a stricter house rule (Polish choral practice: divide after a vowel); reported only on request
+#               (strict=True), as suggestions
+# Add a language by adding an entry, with a test in tests/.
 HYPHENATION_RULES = {
     "pl": {"name": "Polish",
            "vowels": "aąeęioóuyAĄEĘIOÓUY",
+           "digraphs": ("ch", "cz", "dz", "dź", "dż", "rz", "sz"),
+           "prefix_ends": ("od", "pod", "nad", "przed"),   # od-zy-skać: d|z across a prefix is not a digraph
            "may_close": "jJ",
            "rule": "divide after a vowel: consonants between two vowels go to the next syllable "
-                   "(pr\u0119-dko, wi\u0119-kszy; not pr\u0119d-ko, wi\u0119k-szy)"},
+                   "(prę-dko, wię-kszy; dictionary hyphenation also allows pręd-ko, więk-szy)"},
 }
+
+
+def _letters(t):
+    return t.strip(".,;:!?'\"()[]«»„”…-–—")
+
+
+def division_problem(first, second, language):
+    """Why dividing a word between `first` and `second` is wrong in `language` under any convention, or None."""
+    rule = HYPHENATION_RULES[language]
+    a, b = _letters(first), _letters(second)
+    if not a or not b or not a.isalpha() or not b.isalpha():
+        return None                                         # elisions, spaces, symbols: not judged
+    for part in (a, b):
+        if not any(c in rule["vowels"] for c in part):
+            return "'%s' has no vowel" % part
+    pair = (a[-1] + b[0]).lower()
+    if pair in rule["digraphs"] and not a.lower().endswith(rule["prefix_ends"]):
+        return "splits the letter pair '%s'" % pair
+    return None
 
 
 def divide_after_vowel(first, second, language):
     """
-    The division `language` expects for two consecutive syllables of one word, as (first, second).
-    Consonants after the last vowel of `first` move to the start of `second` (except `may_close` letters
-    right after that vowel). Returns the input unchanged when it already follows the rule, or when
-    `first` has no vowel or holds punctuation, spaces or elisions.
+    The division the language's convention expects for two consecutive syllables of one word, as (first,
+    second). Consonants after the last vowel of `first` move to the start of `second` (except `may_close`
+    letters right after that vowel). Returns the input unchanged when it already follows the convention, or
+    when `first` has no vowel or holds punctuation, spaces or elisions.
     """
     rule = HYPHENATION_RULES[language]
     vowels, may_close = rule["vowels"], rule["may_close"]
@@ -415,12 +438,13 @@ def divide_after_vowel(first, second, language):
     return first[:i], tail + second
 
 
-def hyphenation_style(project, language, players=None, ignore_words=()):
+def hyphenation_style(project, language, players=None, ignore_words=(), strict=False):
     """
-    Divisions inside words that do not follow `language`'s convention for sung text (see HYPHENATION_RULES).
-    ignore_words: whole words to skip (e.g. Latin "excelsis" in a Polish song), case-insensitive.
-    Each finding: player, line, bar:beat, word, found ("pr\u0119d-ko"), suggest ("pr\u0119-dko") and the two lyric
-    event ids, so both syllables can be changed with set_syllable.
+    Divisions inside words that are wrong in `language` (kind "error": wrong under every convention, see
+    HYPHENATION_RULES). With strict=True also divisions that differ from the language's stricter convention
+    (kind "convention", with a suggestion). ignore_words: whole words to skip (e.g. Latin "excelsis" in a
+    Polish song), case-insensitive. Each finding: kind, player, line, bar:beat, word, found, problem or
+    suggest, and the two lyric event ids (change both syllables with set_syllable).
     """
     if language not in HYPHENATION_RULES:
         raise ValueError("no hyphenation rule for %r; known: %s" % (language, ", ".join(sorted(HYPHENATION_RULES))))
@@ -439,11 +463,15 @@ def hyphenation_style(project, language, players=None, ignore_words=()):
             if len(word) > 1 and "".join(x.text for x in word).lower() not in skip:
                 text = "".join(x.text for x in word)
                 for x, y in zip(word, word[1:]):
-                    nx, ny = divide_after_vowel(x.text, y.text, language)
-                    if (nx, ny) != (x.text, y.text):
-                        out.append({"player": key[0], "line": key[2], "where": x.where, "word": text,
-                                    "found": "%s-%s" % (x.text, y.text), "suggest": "%s-%s" % (nx, ny),
-                                    "event_ids": [x.event_id, y.event_id]})
+                    f = {"player": key[0], "line": key[2], "where": x.where, "word": text,
+                         "found": "%s-%s" % (x.text, y.text), "event_ids": [x.event_id, y.event_id]}
+                    problem = division_problem(x.text, y.text, language)
+                    if problem:
+                        out.append(dict(f, kind="error", problem=problem))
+                    elif strict:
+                        nx, ny = divide_after_vowel(x.text, y.text, language)
+                        if (nx, ny) != (x.text, y.text):
+                            out.append(dict(f, kind="convention", suggest="%s-%s" % (nx, ny)))
             word = []
             if s is not None and starts:
                 word = [s]

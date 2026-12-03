@@ -219,11 +219,21 @@ def compare_reference(project, reference_text, players=None, line=None, context=
     if not ref:
         return []
     lines = read_lyrics(project)
-    out = []
+    out, seen = [], set()
     for (pl, inst, ln), syl in sorted(lines.items()):
         if players and pl not in players or line and ln != line:
             continue
-        ws = [(w, f) for w, f in words(syl) if "?" not in w and _norm(w)]
+        ws, carry = [], None
+        for w, f in words(syl):
+            if carry is not None:                 # a word with broken hyphenation continues here
+                w, f = carry[0] + w, carry[1]
+                carry = None
+            if w.endswith("?"):
+                carry = (w[:-1], f)
+                continue
+            for part in w.split():                # elisions ("z_smacznego") are two words
+                if _norm(part):
+                    ws.append((part, f))
         mine = [_norm(w) for w, _ in ws]
         if not mine:
             continue
@@ -236,10 +246,15 @@ def compare_reference(project, reference_text, players=None, line=None, context=
                 continue                       # reference words the voice does not sing are not errors
             got = " ".join(w for w, _ in ws[i1:i2])
             exp = " ".join((ref * reps)[j1:j2]) if op == "replace" else ""
-            if op == "replace" and (i2 - i1) > 6:
+            if op == "replace" and ((i2 - i1) > 6 or (j2 - j1) > 6):
                 continue                       # a long different passage: another verse or ad lib, not a typo
-            out.append({"player": pl, "line": ln, "where": ws[i1][1].where, "sung": got,
-                        "reference": exp[:60], "kind": "different" if op == "replace" else "not in reference"})
+            item = {"player": pl, "line": ln, "where": ws[i1][1].where, "sung": got,
+                    "reference": exp[:60], "kind": "different" if op == "replace" else "not in reference"}
+            key = (pl, ln, item["where"], got)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(item)
         out.append({"player": pl, "line": ln, "summary": "%d of %d words match the reference" % (covered, len(mine))})
     return out
 

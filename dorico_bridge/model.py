@@ -87,6 +87,7 @@ class Note:
     spelling: str = ""
     event_id: str = ""
     stave: int = 0
+    velocity: int = None
 
     @property
     def end(self):
@@ -267,11 +268,17 @@ class Project:
                     if d.name(e) != "NoteEventDefinition":
                         continue
                     sp = ""
+                    vel = None
                     for en in d.children(d.child(d.child(e, "propertyTable"), "entries")):
-                        if d.get(en, "propertyType") == "kNoteSpelling":
+                        pt = d.get(en, "propertyType")
+                        if pt == "kNoteSpelling":
                             sp = (d.get(en, "value") or "").split('"')[1] if '"' in (d.get(en, "value") or "") else ""
+                        elif pt == "kNoteVelocity":
+                            raw_v = d.get(en, "value") or ""
+                            if raw_v.startswith("int:"):
+                                vel = int(raw_v.split(":", 1)[1].strip())
                     out.append(Note(iid, pos, Fraction(d.get(e, "duration") or "0"), int(d.get(e, "pitch") or 0),
-                                    sp, d.get(e, "eventID") or ""))
+                                    sp, d.get(e, "eventID") or "", velocity=vel))
         out.sort(key=lambda n: (n.instrument_id, n.position, n.pitch))
         return out
 

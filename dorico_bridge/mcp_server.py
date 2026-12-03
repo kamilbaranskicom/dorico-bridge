@@ -64,7 +64,8 @@ def list_notes(path: str, instrument: str, first_bar: str = "", last_bar: str = 
     if last_bar:
         b = next(x for x in p.bars if x.label == str(last_bar))
         hi = b.start + b.length
-    rows = ["%s %s %s" % (p.where(n.position), pitch_name(n.pitch, n.spelling), n.duration)
+    rows = ["%s %s %s%s" % (p.where(n.position), pitch_name(n.pitch, n.spelling), n.duration,
+                            " vel=%d" % n.velocity if n.velocity is not None else "")
             for n in p.notes(iid) if (lo is None or n.position >= lo) and (hi is None or n.position < hi)]
     return "\n".join(rows[:2000]) or "(no notes)"
 
@@ -118,6 +119,26 @@ def shift_notes(path: str, out_path: str, instrument: str, first_bar: str, last_
     n = _edit.shift_notes(p, _inst(p, instrument).id, first_bar, last_bar, semitones, only_outside_range)
     p.doc.save(out_path)
     return "%d note(s) moved %+d semitones; written %s" % (n, semitones, out_path)
+
+
+@mcp.tool()
+def set_note_velocities(path: str, out_path: str, instrument: str = "", velocity: int = None,
+                        first_bar: str = "", last_bar: str = "", velocities_by_event: dict = None) -> str:
+    """
+    Set (1..127) or clear (None) per-note MIDI playback velocity overrides (SPEC NOTE-5).
+    Either pass velocities_by_event ({eventID: vel_or_None}) or instrument + velocity (+ optional bar range).
+    Writes out_path.
+    """
+    _guard(out_path, path)
+    p = Project(path)
+    if velocities_by_event is not None:
+        n = _edit.set_note_velocity(p, velocities_by_event)
+    else:
+        if not instrument:
+            raise ValueError("pass either velocities_by_event or instrument")
+        n = _edit.set_velocities(p, _inst(p, instrument).id, velocity, first_bar or None, last_bar or None)
+    p.doc.save(out_path)
+    return "%d note(s) velocity updated; written %s" % (n, out_path)
 
 
 @mcp.tool()

@@ -37,8 +37,8 @@ BUILTIN = [
     # ------------------------------------------------------------------ file: read
     C("file.summary", "Players, instruments, ranges, bars, time signatures, rehearsal marks", "file", "verified", "6.1.10-6.2.40",
       ["MAP-1", "TIME-1", "BAR-1", "BAR-2", "PLY-4"], "model.Project.summary"),
-    C("file.notes", "Notes of an instrument with displayed bar:beat positions (concert pitch)", "file", "verified", "6.2.31-6.2.40",
-      ["NOTE-1", "NOTE-2", "TIME-4"], "model.Project.notes"),
+    C("file.notes", "Notes of an instrument with displayed bar:beat positions (concert pitch) and velocity overrides", "file", "verified", "6.2.31-6.2.40",
+      ["NOTE-1", "NOTE-2", "NOTE-5", "TIME-4"], "model.Project.notes"),
     C("file.bars", "Displayed bar labels incl. bar-number changes and subordinate numbers (0a)", "file", "verified", "6.2.31-6.2.40",
       ["BAR-2"], "model.Project.bars"),
     C("file.ranges.check", "Notes outside standard/advanced instrument ranges, with ranked fixes "
@@ -53,6 +53,9 @@ BUILTIN = [
     # ------------------------------------------------------------------ file: edit (new file, original kept)
     C("file.notes.shift_octave", "Move an instrument's notes by octaves in a bar range (optionally only out-of-range notes)",
       "file", "implemented", "6.2.40", ["NOTE-1", "TIME-4"], "edit.shift_notes"),
+    C("file.notes.velocity", "Read, set or clear per-note MIDI playback velocity overrides (1..127)",
+      "file", "implemented", "6.2.40", ["NOTE-5"], "edit.set_note_velocity / set_velocities",
+      "Dorico opens and re-saves the edited file keeping the values; the played or displayed velocity is not checked yet"),
     C("file.breaks.add", "System/frame breaks at displayed bars in one layout", "file", "verified", "6.2.31-6.2.40",
       ["BRK-1", "ENC-10", "TREE-4"], "edit.add_system_breaks"),
     C("file.chords.erase_background", "Erase background on all chord symbols, global or local to a layout (file edit, batch)",

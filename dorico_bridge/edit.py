@@ -116,6 +116,70 @@ def shift_notes(p: Project, instrument_id, first_bar, last_bar, semitones, only_
     return n
 
 
+def _set_note_velocity_entry(d, note_node, velocity):
+    ent = d.list_of(d.child(note_node, "propertyTable"), "entries")
+    existing = [x for x in ent if d.get(x, "propertyType") == "kNoteVelocity"]
+    if velocity is None:
+        for x in existing:
+            ent.remove(x)
+        return bool(existing)
+    v = int(velocity)
+    if not (1 <= v <= 127):
+        raise ValueError("velocity must be in 1..127 (or None to clear), got %r" % (velocity,))
+    val = "int: %d" % v
+    if existing:
+        d.set(existing[0], "value", val)
+        for x in existing[1:]:
+            ent.remove(x)
+    else:
+        ent.append(d.Node("entry", [d.A("propertyType", "kNoteVelocity"), d.A("value", val)]))
+    return True
+
+
+def set_note_velocity(p: Project, velocities):
+    """
+    Set or clear per-note MIDI playback velocity overrides (SPEC NOTE-5).
+    velocities: dict {event_id: int (1..127) | None}. Returns count of updated notes.
+    """
+    want = {str(k): v for k, v in velocities.items()}
+    d = p.doc
+    changed = 0
+    for sid_list in p.voice_streams.values():
+        for sid in sid_list:
+            for _, e in p.events(sid):
+                if d.name(e) != "NoteEventDefinition":
+                    continue
+                eid = d.get(e, "eventID")
+                if eid in want:
+                    if _set_note_velocity_entry(d, e, want[eid]):
+                        changed += 1
+    return changed
+
+
+def set_velocities(p: Project, instrument_id, velocity, first_bar=None, last_bar=None):
+    """
+    Set (1..127) or clear (None) playback velocity on all notes of one instrument, optionally within a bar range.
+    """
+    d = p.doc
+    start = bar_position(p, first_bar) if first_bar else None
+    end = None
+    if last_bar:
+        lb = next(b for b in p.bars if b.label == str(last_bar))
+        end = lb.start + lb.length
+    changed = 0
+    for sid in p.voice_streams.get(instrument_id, []):
+        for pos, e in p.events(sid):
+            if d.name(e) != "NoteEventDefinition":
+                continue
+            if start is not None and pos < start:
+                continue
+            if end is not None and pos >= end:
+                continue
+            if _set_note_velocity_entry(d, e, velocity):
+                changed += 1
+    return changed
+
+
 # ------------------------------------------------------------------ chord symbols (SPEC CHORD-1, CHORD-2, TREE-3)
 
 def _context(d, layout_id, offset):

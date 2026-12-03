@@ -78,10 +78,10 @@ def transpose_score(hs, local_path, interval, direction, mac_path=None, layout="
         steps.append((name, result))
         return result
 
-    ok, wins = step("check open projects", hs.windows())
-    if any(w.startswith("Flow ") for w in wins.splitlines()):
+    open_now = step("check open projects", hs.projects())
+    if open_now:
         return {"ok": False, "error": "another project is open in Dorico (%s); close it first - the bridge works on one "
-                "project at a time and never closes the user's work" % wins.strip(), "steps": steps}
+                "project at a time and never closes the user's work" % ", ".join(open_now), "steps": steps}
     ok, text = step("open copy", hs.open(out_mac))
     if not ok or "ERROR" in text:
         return {"ok": False, "error": "could not open %s: %s" % (out_mac, text), "steps": steps}
@@ -137,9 +137,9 @@ def learn_begin(hs, knowledge, source_local, name, source_mac=None):
     keep a 'before' copy and mark the log. The user then does ONE thing in Dorico (by hand); learn_end()
     records what Dorico executed and what changed in the file. The original is never opened.
     """
-    ok, wins = hs.windows()
-    if any(w.startswith("Flow ") for w in wins.splitlines()):
-        return {"ok": False, "error": "close the open project first (%s)" % wins.strip()}
+    open_now = hs.projects()
+    if open_now:
+        return {"ok": False, "error": "close the open project first (%s)" % ", ".join(open_now)}
     d_local = os.path.join(os.path.dirname(source_local), "_learning", name)
     d_mac = os.path.join(os.path.dirname(source_mac or source_local), "_learning", name)
     if os.path.exists(d_local):

@@ -126,17 +126,25 @@ function M.windows()
   return table.concat(t, "\n")
 end
 -- project windows are titled "Flow 1 in <project>"
+-- Project (score) windows: standard windows other than the Hub and Dorico's tool windows. Their title is
+-- "Flow N in <project>" or just "<project>" (both seen in 6.2.40), with " – 2" for a second window.
+local TOOL_WINDOWS = { ["Steinberg Hub"] = true, ["Mixer"] = true, ["Transport"] = true, ["Video"] = true, ["Key Editor"] = true }
+function M.projectName(title)
+  if not title or title == "" or TOOL_WINDOWS[title] then return nil end
+  local name = title:match("^Flow %d+ in (.+)$") or title
+  return (name:gsub(" %– %d+$", ""))
+end
 function M.projects()
-  -- project windows: "Flow N in <project>", or just "<project>" for a project whose score view has no
-  -- flow title yet (e.g. a new "Untitled Project N")
   local out = {}
   for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do
-    local t = A(w, "AXTitle") or ""
-    local name = t:match("^Flow %d+ in (.+)$") or (t:match("^Untitled Project %d+$") and t)
-    if name then out[#out + 1] = { w = w, name = (name:gsub(" %– %d+$", "")) } end
+    if A(w, "AXSubrole") == "AXStandardWindow" then
+      local name = M.projectName(A(w, "AXTitle"))
+      if name then out[#out + 1] = { w = w, name = name } end
+    end
   end
   return out
 end
+
 
 function M.status(win)
   local wf = A(win, "AXFrame"); if not wf then return nil end
@@ -159,6 +167,24 @@ end
 -------------------------------------------------------------------------- Dorico commands (through Dorico's Lua)
 -- cmds: list of command strings, e.g. { "Edit.SelectAll", "Window.SwitchMode?WindowMode=kWriteMode" }
 -- Waits until application.log shows every command executed (notifyPostCommandExecute), up to `wait` s.
+-- Wait until every command in `cmds` appears as executed in the log after position `p0`.
+function M.waitCommands(cmds, p0, wait)
+  local s = ""
+  for _ = 1, (wait or 20) * 4 do
+    s = M.logSince(p0)
+    local done = 0
+    for _, c in ipairs(cmds) do
+      local name = c:match("^([^?]+)")
+      if s:find("notifyPostCommandExecute: " .. name:gsub("%.", "%%."), 1) then done = done + 1 end
+    end
+    if done >= #cmds then return true, s end
+    M.sleep(0.25)
+  end
+  return false, s
+end
+
+-- Run commands through Dorico's Lua (Script > Run Last Script). Brings Dorico to the front; prefer the
+-- Remote Control path (live.Hammerspoon.command), which works in the background.
 function M.cmd(cmds, wait)
   local p0 = logsize()
   local f = io.open(M.script, "w")
@@ -167,17 +193,7 @@ function M.cmd(cmds, wait)
   f:close()
   M.activate()
   M.menu({ "Script", "Run Last Script" })
-  local s = ""
-  for i = 1, (wait or 20) * 2 do
-    M.sleep(0.5); s = M.logSince(p0)
-    local done = 0
-    for _, c in ipairs(cmds) do
-      local name = c:match("^([^?]+)")
-      if s:find("notifyPostCommandExecute: " .. name:gsub("%.", "%%."), 1) then done = done + 1 end
-    end
-    if done >= #cmds then return true, s end
-  end
-  return false, s
+  return M.waitCommands(cmds, p0, wait)
 end
 
 -- run arbitrary Lua inside Dorico; the code should write its result to `out` (a file path)
@@ -198,8 +214,8 @@ function M.open(path)
   local name = path:match("([^/]+)%.dorico$")
   local pat = M.loose(name)
   local function win()
-    for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do
-      if (A(w, "AXTitle") or ""):find("^Flow %d+ in " .. pat) then return w end
+    for _, p in ipairs(M.projects()) do
+      if p.name:find("^" .. pat .. "$") then return p.w end
     end
   end
   if not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
@@ -567,7 +583,7 @@ function M.newProject(opts)
     for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
       local t = A(x, "AXTitle") or ""
       if t == "Activate Project for Playback" then M.press(M.find(x, "AXButton", "Do Not Activate", 6)) end
-      if (t:find("^Flow %d+ in ") or t:find("^Untitled Project %d+$")) and not before[t] then M.placeWindows(); return t end
+      if A(x, "AXSubrole") == "AXStandardWindow" and M.projectName(t) and not before[t] then M.placeWindows(); return t end
     end
   end
   return nil, "no new project window"

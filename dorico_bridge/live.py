@@ -218,6 +218,10 @@ class Hammerspoon:
     def windows(self):
         return self.run("return DB.windows()", 20)
 
+    def projects(self):
+        """Names of the projects open in Dorico (one entry per score window)."""
+        return self.call("(function() local t = {} for _, p in ipairs(DB.projects()) do t[#t + 1] = p.name end return t end)()", 20) or []
+
     def open(self, mac_path):
         return self.run("local w, e = DB.open(%s); return w and 'opened' or ('ERROR ' .. tostring(e))" % _lua(mac_path), 200)
 
@@ -225,14 +229,46 @@ class Hammerspoon:
         arg = "true" if discard is True else "{" + ",".join(_lua(x) for x in (discard or [])) + "}"
         return self.run("local ok, e = DB.closeAll(%s); return ok and 'closed' or ('ERROR ' .. tostring(e))" % arg, 120)
 
-    def command(self, *cmds, wait=30):
+    def command(self, *cmds, wait=30, via="auto"):
+        """
+        Run Dorico commands in order and confirm them in Dorico's log. Returns (ok, text).
+        via: "remote"  - Remote Control API: window/view/project commands run in the background; editing
+                         commands (Edit.*, NoteInput.*) need Dorico active, so it is activated for those only;
+             "script"  - Dorico Lua (Script > Run Last Script): brings Dorico to the front;
+             "auto"    - remote, falling back to script if the API is unavailable.
+        """
         lst = "{" + ",".join(_lua(c) for c in cmds) + "}"
+        if via in ("auto", "remote") and getattr(self, "_remote_ok", None) is not False:
+            try:
+                mark = self.log_mark()
+                res = self.remote([{"command": c} for c in cmds], timeout=wait + 30)
+                refused = [c for c, r in zip(cmds, res) if (r or {}).get("detail") == "kCommandNotAllowed"]
+                if refused:
+                    # editing commands are allowed only while Dorico is the active app (KNOWLEDGE LIVE-18)
+                    self.run("DB.activate(); return 'ok'", 20)
+                    res2 = self.remote([{"command": c} for c in refused], timeout=wait + 30)
+                    refused = [c for c, r in zip(refused, res2) if (r or {}).get("detail") == "kCommandNotAllowed"]
+                if refused:
+                    raise RuntimeError("refused by the Remote Control API even with Dorico active: %s" % refused)
+                self._remote_ok = True
+                return self.run("local ok, log = DB.waitCommands(%s, %d, %d); local e = DB.logErrors(log)\n"
+                                "return (ok and 'done' or 'NOT CONFIRMED') .. ' (remote) | log errors: ' .. #e .. '\\n' .. table.concat(e, '\\n')"
+                                % (lst, int(mark), wait), wait + 30)
+            except Exception as e:  # noqa: BLE001
+                if via == "remote":
+                    return False, "Remote Control unavailable: %s" % e
+                if "refused by the Remote Control API" not in str(e):
+                    self._remote_ok = False
         return self.run("local ok, log = DB.cmd(%s, %d); local e = DB.logErrors(log)\n"
                         "return (ok and 'done' or 'NOT CONFIRMED') .. ' | log errors: ' .. #e .. '\\n' .. table.concat(e, '\\n')" % (lst, wait),
                         wait + 30)
 
     def save(self):
-        """File > Save; ok only if Dorico logged File.Save."""
+        """Save the active project; ok only if Dorico logged File.Save. Remote Control first (background)."""
+        if getattr(self, "_remote_ok", None) is not False:
+            ok, text = self.command("File.Save", wait=40, via="remote")
+            if ok and text.startswith("done"):
+                return True, "saved (remote)"
         ok, text = self.run("return DB.save() and 'saved' or 'NOT SAVED (no File.Save in the log)'", 90)
         return ok and text.strip() == "saved", text
 

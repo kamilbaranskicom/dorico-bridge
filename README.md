@@ -13,7 +13,7 @@ version it was tested in:
 
 | Layer | Examples |
 |---|---|
-| **file** (no Dorico needed) | project summary; notes with displayed bar:beat; range check with ranked fixes (octave, swap within section, reassign); compare transpositions; system/frame breaks; rehearsal-mark suffixes; chord-symbol visibility; simplified chord symbols for chosen players; octave shifts; lyrics (compare voices, broken hyphenation, typos, syllables without a note, language-dependent division of sung words, fix/move/delete a syllable); tree dump and diff |
+| **file** (no Dorico needed) | project summary; Layout Options (bar numbers, page size, ...) and Project Info, read and change; what headers print (tokens resolved); notes with displayed bar:beat; range check with ranked fixes (octave, swap within section, reassign); compare transpositions; system/frame breaks; rehearsal-mark suffixes; chord-symbol visibility; simplified chord symbols for chosen players; octave shifts; lyrics (compare voices, broken hyphenation, typos, syllables without a note, language-dependent division of sung words, fix/move/delete a syllable); tree dump and diff |
 | **live** (Dorico running) | open / close / save / export PDF; any Dorico command; switch layout; drive any dialog by control id; Write › Transpose by interval; **transpose a whole project, verify every note and check ranges** in one call |
 | **learn** | menu tree; dialog inspection (every control and option); recording what the user does (commands from Dorico's log); command names from the application files; tree diff of before/after files; guided learning sessions; notes; sharing what was learned as a pull request (optional) |
 
@@ -36,6 +36,22 @@ dorico-bridge transpose-score Song.dorico m3 down --base ~/dorico-bridge-hs
 
 Output: JSON report + text report, e.g.
 `[ERROR] Bassoon 2 bars 42-50 in REF1: 9 note(s) out of range Bb1-A4 … Move Bassoon 2 bars 42-51 an octave up`.
+
+## Layouts, headers and Project Info
+
+```sh
+dorico-bridge layout Song.dorico list                       # page size, bar numbers, page template set
+dorico-bridge layout Song.dorico get "Violin I" barNumberLayoutOptions
+dorico-bridge layout Song.dorico set kPartLayout barNumberLayoutOptions/barNumberFrequency kEveryBar --out Song_v2.dorico
+dorico-bridge layout Song.dorico page-size "Full score" A3 --landscape --out Song_v2.dorico
+dorico-bridge layout Song.dorico headers "Full score"       # text frames, tokens resolved from Project Info
+dorico-bridge project-info Song.dorico --set "composer=..." --out Song_v2.dorico
+dorico-bridge export-pdfs Song_v2.dorico ~/check --base ~/dorico-bridge-hs   # PDFs of a copy into ~/check
+```
+
+Any Layout Options value can be read and changed by its path (names as stored, close to the dialog's).
+Tokens (`{@flowComposer@}`, `{@projectTitle@}`, `{@layoutName@}`, ...) are resolved the way Dorico does it
+for Project Info, layout and player tokens; others (date and time, page count) are listed as unresolved.
 
 ## Lyrics
 

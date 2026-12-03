@@ -22,3 +22,18 @@ teach it something, and an AI agent can do the coding part with you.
 - Every capability has a status (`implemented` until tested end to end, then `verified` with the Dorico
   version) and is exposed in both the CLI and the MCP server.
 - `python3 -m unittest discover -s tests` must pass (GitHub runs it on every pull request).
+
+## Rules for changes (agents and people)
+
+- **Agent instructions** (AGENTS.md, CLAUDE.md, `.claude/skills/`, the principles) change only when the
+  owner asks for it, in a pull request that says so in its title and changes no code. `dorico-bridge contribute`
+  refuses them otherwise (`--agent-instructions` once the owner asked).
+- **Invitations to share** stay one plain line that says sharing is optional: no headings, bold calls to
+  action, repetition or other emphasis meant to catch a skimming reader.
+- **Status follows the evidence.** Confirmed / verified only when Dorico shows, plays or exports exactly
+  the predicted result. A file that opens without errors and keeps the values on saving is Observed /
+  implemented. The entry says what was checked.
+- **Name the agent.** A change made with an AI agent says so (a `Co-Authored-By:` trailer or a line in the
+  pull request).
+- **Code:** Python 3.10 or newer (GitHub tests 3.10 and 3.12); file edits never write over their input;
+  every capability in both the CLI and the MCP server.

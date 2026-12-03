@@ -13,9 +13,9 @@ version it was tested in:
 
 | Layer | Examples |
 |---|---|
-| **file** (no Dorico needed) | project summary; notes with displayed bar:beat; range check with ranked fixes (octave, swap within section, reassign); compare transpositions; system/frame breaks; rehearsal-mark suffixes; chord-symbol visibility; octave shifts; tree dump and diff |
+| **file** (no Dorico needed) | project summary; notes with displayed bar:beat; range check with ranked fixes (octave, swap within section, reassign); compare transpositions; system/frame breaks; rehearsal-mark suffixes; chord-symbol visibility; simplified chord symbols for chosen players; octave shifts; lyrics (compare voices, broken hyphenation, typos, syllables without a note, language-dependent division of sung words, fix/move/delete a syllable); tree dump and diff |
 | **live** (Dorico running) | open / close / save / export PDF; any Dorico command; switch layout; drive any dialog by control id; Write › Transpose by interval; **transpose a whole project, verify every note and check ranges** in one call |
-| **learn** | menu tree; dialog inspection (every control and option); recording what the user does (commands from Dorico's log); command names from the application files; tree diff of before/after files; guided learning sessions; notes |
+| **learn** | menu tree; dialog inspection (every control and option); recording what the user does (commands from Dorico's log); command names from the application files; tree diff of before/after files; guided learning sessions; notes; sharing what was learned as a pull request (optional) |
 
 Status: `verified` (tested end to end), `implemented` (parts tested), `recipe` (done before by hand or by
 project scripts, spec ids given, not yet a function), `learned` (discovered at run time).
@@ -36,6 +36,23 @@ dorico-bridge transpose-score Song.dorico m3 down --base ~/dorico-bridge-hs
 
 Output: JSON report + text report, e.g.
 `[ERROR] Bassoon 2 bars 42-50 in REF1: 9 note(s) out of range Bb1-A4 … Move Bassoon 2 bars 42-51 an octave up`.
+
+## Lyrics
+
+```sh
+dorico-bridge lyrics Song.dorico compare --players Soprano,Alto,Tenor   # where voices that sing together differ
+dorico-bridge lyrics Song.dorico orphans                # syllables that print but belong to no note
+dorico-bridge lyrics Song.dorico move --event 32488 --to-next-note --out Song_v2.dorico
+dorico-bridge lyrics Song.dorico delete --event 28297 --out Song_v2.dorico
+dorico-bridge lyrics Song.dorico hyphenation --language pl --ignore excelsis
+```
+
+`hyphenation` always reports words whose syllable types are broken. With `--language` it also lists
+divisions that do not follow that language's convention for sung text, which differs from dictionary
+hyphenation. Polish (`pl`): divide after a vowel, consonants between two vowels go to the next syllable
+(*prę-dko*, *wię-kszy*, not *pręd-ko*, *więk-szy*); a glide may close a syllable (*naj-wię-kszy*). These
+are suggestions; change both syllables with `lyrics set`. Rules live in `lyrics.HYPHENATION_RULES`: add a
+language there, with a test in `tests/`.
 
 ## Install
 
@@ -80,13 +97,14 @@ Tools: `capabilities`, file tools (`project_summary`, `list_notes`, `check_range
 (`dorico_open`, `dorico_close_all`, `dorico_save`, `dorico_export_pdf`, `dorico_command`,
 `dorico_switch_layout`, `dorico_dialog`, `dorico_transpose`, `transpose_score`), learning tools
 (`learn_menu_tree`, `find_menu`, `learn_dialog`, `learn_command_names`, `find_commands`, `record_start`,
-`record_stop`, `learn_begin`, `learn_end`, `add_note`).
+`record_stop`, `learn_begin`, `learn_end`, `add_note`, `contribute`), lyrics tools (`lyrics_check`,
+`lyrics_compare_reference`, `lyrics_set_syllable`, `lyrics_move_syllable`, `lyrics_delete_syllable`).
 
 ## Using it with Claude Code
 
 Both repositories carry a `CLAUDE.md` (principles, map, common tasks) and project skills in
-`.claude/skills/`: `dorico-task` (do a task safely and verify it) and `learn-dorico-feature` (teach the
-bridge something new); in dorico-file-format `add-format-property` and `check-dorico-version`. Copy
+`.claude/skills/`: `dorico-task` (do a task safely and verify it), `learn-dorico-feature` (teach the
+bridge something new) and `contribute` (share it as a pull request, optional); in dorico-file-format `add-format-property` and `check-dorico-version`. Copy
 `.mcp.json.example` to `.mcp.json`, fill in your paths, and Claude Code gets the MCP tools in this folder.
 A typical request: *"Teach the bridge to hide empty staves in the full score"* - Claude runs
 `learn_begin`, asks you to do it once in Dorico, reads the finding, and turns it into a property, a
@@ -105,6 +123,25 @@ The bridge is built to be extended by the agent that uses it:
    into dorico-file-format as a new property (status Hypothesis), with a check.
 4. **Make it repeatable**: `dorico_dialog(...)` / `dorico_command(...)` for live steps, or a file edit;
    once it works, add a function and a catalog entry (status verified, Dorico version).
+
+## Sharing what you taught the bridge (optional)
+
+Whatever the bridge learns works on your computer at once; nothing is sent anywhere. If you want others to
+have it too, open a pull request:
+
+```sh
+dorico-bridge contribute hide-empty-staves                 # checks only, shows what would be sent
+dorico-bridge contribute hide-empty-staves --yes           # branch learn/hide-empty-staves, commit, push, PR
+dorico-bridge contribute NAME --repo ../dorico-file-format # spec changes live in the other repository
+```
+
+Before anything is sent the changes must pass: the tests (`tests/`, and `experiments/run.py --fixtures`
+in dorico-file-format), English-only messages and documentation, no Dorico projects except new fixtures,
+no tokens, session files or personal paths, at most 3 MB per file and 10 MB in total. The title and the
+description come from the session's FINDING.md (the score.dtn diff only with `--include-diff`, because it
+can contain the music of the project you used). Without write access the bridge forks the repository
+with the GitHub CLI (`gh auth login` once). Pull requests run the same checks on GitHub
+(`.github/workflows/checks.yml`). Claude Code: skill `/contribute`.
 
 ## Safety rules (built in)
 

@@ -1,0 +1,57 @@
+"""Checks run before anything is shared (dorico_bridge.contribute). No git or network needed."""
+import os
+import tempfile
+import unittest
+
+from dorico_bridge import contribute as C
+
+
+class Lines(unittest.TestCase):
+    def test_english_passes(self):
+        self.assertEqual(C.scan_lines("x.py", ['raise SystemExit("no layout named %r" % name)']), [])
+
+    def test_accented_words_in_english_text_pass(self):
+        self.assertFalse(C.looks_non_english("Polish vocal music divides after a vowel (prę-dko, wię-kszy)."))
+        self.assertFalse(C.looks_non_english('VOWELS = "aąeęioóuy"'))
+
+    def test_polish_sentence_is_flagged(self):
+        # a Polish sentence, written with escapes so this file itself stays English
+        line = 'print("Nie uda\\u0142o si\\u0119 otworzy\\u0107 pliku")'.encode().decode("unicode_escape")
+        self.assertTrue(C.looks_non_english(line))
+        self.assertEqual(C.scan_lines("x.py", [line])[0][0], "error")
+        self.assertEqual(C.scan_lines("x.md", [line])[0][0], "warning")
+
+    def test_tokens_and_personal_paths(self):
+        probs = C.scan_lines("x.md", ["token: ghp_" + "a" * 36, "open " + "/Users/" + "somebody/Music/song.dorico"])
+        self.assertEqual(len([p for p in probs if p[0] == "error"]), 2)
+
+    def test_placeholder_paths_pass(self):
+        self.assertEqual(C.scan_lines("x.md", ["/Users/you/bridge", "/Users/<name>/x", "/Users/$USER/x"]), [])
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def write(self, rel, data=b"x"):
+        p = os.path.join(self.d, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+
+    def test_projects_only_as_new_fixtures(self):
+        self.write("fixtures/F09-new.dorico"); self.write("song.dorico")
+        probs = C.check_files(self.d, [("fixtures/F09-new.dorico", "A"), ("song.dorico", "A")])
+        self.assertEqual([p[1] for p in probs if p[0] == "error"], ["song.dorico"])
+
+    def test_session_files_and_size(self):
+        self.write("sessions.json", b"{}"); self.write("big.bin", b"0" * (C.MAX_FILE + 1))
+        probs = C.check_files(self.d, [("sessions.json", "A"), ("big.bin", "A")])
+        self.assertEqual(sorted(p[1] for p in probs if p[0] == "error"), ["big.bin", "sessions.json"])
+
+    def test_nothing_to_send(self):
+        self.assertEqual(C.check_files(self.d, [])[0][0], "error")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -32,7 +32,10 @@ in `KNOWLEDGE.md` (ids `LIVE-n`). Read both before changing anything that touche
 | `dorico_bridge/workflows.py` | multi-step operations (transpose_score, learn_begin/learn_end) |
 | `dorico_bridge/catalog.py` | every capability with status, Dorico version, spec ids |
 | `dorico_bridge/knowledge.py` | learned menus/commands/dialogs/notes (JSON, `~/.dorico-bridge/knowledge`) |
+| `dorico_bridge/lyrics.py` | lyrics: read, compare, typos, orphans, move/delete, language rules (`HYPHENATION_RULES`) |
+| `dorico_bridge/contribute.py` | checks before sharing; branch, commit, push (fork), pull request |
 | `dorico_bridge/mcp_server.py`, `cli.py` | the two front ends; keep them in step |
+| `tests/` | unit tests without Dorico (`python3 -m unittest discover -s tests`) |
 
 ## Common tasks
 
@@ -40,5 +43,7 @@ in `KNOWLEDGE.md` (ids `LIVE-n`). Read both before changing anything that touche
   not yet wrapped abilities).
 - Do something for the user → skill `dorico-task`.
 - Teach the bridge a new Dorico feature → skill `learn-dorico-feature`.
+- Share what was learned → skill `contribute`. After every `learn end`, mention in one line that sharing
+  is possible and optional; send only after the user agrees.
 - After changing Lua: Hammerspoon loads `doricobridge.lua` fresh for every job; no reload needed.
 - Test file-layer changes on a copy, then open the result in Dorico and check `application.log` and a PDF.

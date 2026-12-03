@@ -170,12 +170,17 @@ def chords_simplify_for(path: str, out_path: str, players: list[str], max_interv
 # ------------------------------------------------------------------ lyrics
 
 @mcp.tool()
-def lyrics_check(path: str, players: list[str] = [], what: str = "all", wordlist: str = "") -> str:
+def lyrics_check(path: str, players: list[str] = [], what: str = "all", wordlist: str = "",
+                 language: str = "", ignore_words: list[str] = []) -> str:
     """
     Check lyrics: what = "show" (text per voice), "compare" (voices that should sing the same words:
     word and syllable differences incl. hyphenation and melisma), "hyphenation" (broken words),
-    "typos" (likely misspellings; give a word list / hunspell .dic for a dictionary check), or "all".
-    Each finding has bar:beat and the lyric event id for lyrics_set_syllable.
+    "typos" (likely misspellings; give a word list / hunspell .dic for a dictionary check), "orphans"
+    (syllables that print but belong to no note), or "all".
+    language (e.g. "pl"): with "hyphenation"/"all", also list divisions that break that language's convention
+    for sung text (lyrics.HYPHENATION_RULES; Polish: divide after a vowel). These are suggestions for the
+    user to approve; skip words in other languages with ignore_words.
+    Each finding has bar:beat and the lyric event id(s) for lyrics_set_syllable / move / delete.
     """
     from . import lyrics as L
     p = _project(path)
@@ -187,6 +192,10 @@ def lyrics_check(path: str, players: list[str] = [], what: str = "all", wordlist
         out["compare"] = L.compare_voices(p, names)
     if what in ("hyphenation", "all"):
         out["hyphenation"] = L.hyphenation_issues(p)
+        if language:
+            out["hyphenation_style"] = L.hyphenation_style(p, language, players or None, ignore_words)
+    if what in ("orphans", "all"):
+        out["orphans"] = [x for x in L.orphan_syllables(p) if not players or x["player"] in players]
     if what in ("typos", "all"):
         out["typos"] = L.suspicious_words(p, L.load_wordlist(wordlist) if wordlist else None)
     return json.dumps(out, ensure_ascii=False, default=str)
@@ -214,6 +223,38 @@ def lyrics_set_syllable(path: str, out_path: str, event_id: str, text: str = "",
     L.set_syllable(p, event_id, text or None, syllable_type or None, melisma_duration or None)
     p.doc.save(out_path)
     return "written %s" % out_path
+
+
+@mcp.tool()
+def lyrics_move_syllable(path: str, out_path: str, event_ids: list[str], position: str = "",
+                         to_next_note: bool = False) -> str:
+    """Move lyric events (e.g. orphans from lyrics_check) to an absolute position in quarter notes, or with
+    to_next_note=True to the next note of their own instrument, and write a new file."""
+    from . import lyrics as L
+    from fractions import Fraction
+    _guard(out_path, path)
+    p = Project(path)
+    done = []
+    for ev in event_ids:
+        pos = L.next_note_position(p, ev) if to_next_note else position
+        if pos in (None, ""):
+            raise ValueError("event %s: no position (give position, or no later note for to_next_note)" % ev)
+        L.move_syllable(p, ev, pos)
+        done.append("%s -> %s" % (ev, p.where(Fraction(pos))))
+    p.doc.save(out_path)
+    return "moved %s; written %s" % (", ".join(done), out_path)
+
+
+@mcp.tool()
+def lyrics_delete_syllable(path: str, out_path: str, event_ids: list[str]) -> str:
+    """Delete lyric events (and their lyric elements), e.g. orphans that duplicate a syllable, and write a new file."""
+    from . import lyrics as L
+    _guard(out_path, path)
+    p = Project(path)
+    for ev in event_ids:
+        L.delete_syllable(p, ev)
+    p.doc.save(out_path)
+    return "deleted %d lyric event(s); written %s" % (len(event_ids), out_path)
 
 
 # ------------------------------------------------------------------ live Dorico
@@ -447,9 +488,25 @@ def learn_end(name: str, description: str = "") -> str:
     Finish a learning session: the commands Dorico executed (with parameters), save, tree diff before/after,
     and a draft FINDING.md (spec entry as Hypothesis, catalog/KNOWLEDGE drafts, checklist). Read the finding,
     then turn it into a spec property, a check, or a bridge function.
+    Afterwards tell the user, in one line, that they may share it with `contribute` (the result's "share"
+    text) and that this is optional: what was learned already works on their computer.
     """
     from .workflows import learn_end as le
     return json.dumps(le(_hs(), _knowledge(), name, description), ensure_ascii=False)
+
+
+@mcp.tool()
+def contribute(name: str = "", repo: str = "", title: str = "", only: list[str] = [], send: bool = False) -> str:
+    """
+    Share what was learned (optional for the user). Checks the changed files of `repo` (default: this
+    dorico-bridge checkout; use the dorico-file-format checkout for spec changes): tests, English only, no
+    .dorico projects outside fixtures/, no tokens/sessions/personal paths, size limits. Title and description
+    come from learning session `name` (FINDING.md). send=False shows the plan; call with send=True only
+    after the user agreed to publish: branch learn/<name>, commit, push (fork if needed), pull request.
+    """
+    from . import contribute as C
+    r = C.contribute(name or None, repo or None, title or None, only, False, send=send, knowledge=_knowledge())
+    return C.format_report(r)
 
 
 @mcp.tool()

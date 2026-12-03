@@ -15,9 +15,14 @@ dorico-bridge command line.
     dorico-bridge chords-erase-background PROJECT OUT [--layout NAME]    Erase background on all chord symbols
     dorico-bridge chords-simplify PROJECT OUT --players A,B [--max k7] [--keep kSuspended]
                            simplified instrument-specific chord symbols for the given players
-    dorico-bridge lyrics   PROJECT show|compare|hyphenation|typos|reference|set [--players A,B]
+    dorico-bridge lyrics   PROJECT show|compare|hyphenation|typos|reference|orphans|set|move|delete [--players A,B]
+                           hyphenation: [--language pl] [--ignore WORD,WORD] also checks the language's convention
+                                        for dividing sung words (see lyrics.HYPHENATION_RULES)
                            reference: --reference FILE (a published version; only differences are printed) [--wordlist F] [--json]
+                           orphans: syllables that print but belong to no note (no note starts under them)
                            set: --event ID [--text T] [--type kStart|kMiddle|kEnd|kWholeWord] [--duration 0] --out NEW
+                           move: --event ID (--position QUARTERS | --to-next-note) --out NEW
+                           delete: --event ID[,ID...] --out NEW
     dorico-bridge diff     BEFORE AFTER [--member scorelibrary.dtn]   what changed in the tree
     dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned]
 
@@ -33,10 +38,17 @@ dorico-bridge command line.
     dorico-bridge learn begin SOURCE NAME --base DIR [--mac-path PATH]   copy + open; then do ONE thing in Dorico
     dorico-bridge learn end NAME --base DIR [--describe "what I did"]    commands + tree diff -> FINDING.md
     dorico-bridge learn list
+
+  Sharing (optional; see dorico_bridge/contribute.py):
+    dorico-bridge contribute [NAME] [--repo DIR] [--title T] [--only PATH ...] [--include-diff] [--yes]
+                           checks the changes (tests, English, no projects or private data, size); with --yes
+                           commits them on branch learn/NAME, pushes (to a fork if needed) and opens a pull request
+    dorico-bridge contribute --check-only [--repo DIR] [--base REF]      checks only (GitHub Actions run this)
 """
 import argparse
 import json
 import sys
+from fractions import Fraction
 
 from .dtn import Doc
 from .model import Project, pitch_name
@@ -80,13 +92,24 @@ def main(argv=None):
     s.add_argument("--max", default="k7", choices=["kNone", "k6", "k7", "k9", "k11", "k13"])
     s.add_argument("--keep", default="kSuspended", help="alteration types to keep (comma-separated; empty = drop all)")
     s = sub.add_parser("lyrics"); s.add_argument("project")
-    s.add_argument("action", choices=["show", "compare", "hyphenation", "typos", "reference", "set"])
+    s.add_argument("action", choices=["show", "compare", "hyphenation", "typos", "reference", "orphans", "set", "move", "delete"])
     s.add_argument("--reference", help="text file with a reference version of the lyrics, for 'reference'")
     s.add_argument("--players", help="comma-separated, e.g. Soprano,Alto,Tenor")
     s.add_argument("--wordlist", help="word list or hunspell .dic for 'typos'")
     s.add_argument("--event"); s.add_argument("--text"); s.add_argument("--type"); s.add_argument("--duration")
-    s.add_argument("--out", help="new file for 'set'"); s.add_argument("--json", action="store_true")
+    s.add_argument("--out", help="new file for 'set', 'move' and 'delete'"); s.add_argument("--json", action="store_true")
+    s.add_argument("--language", help="for 'hyphenation': also check this language's convention (e.g. pl)")
+    s.add_argument("--ignore", help="for 'hyphenation --language': comma-separated words to skip (e.g. Latin words)")
+    s.add_argument("--position", help="for 'move': absolute position in quarter notes, as printed by 'orphans'")
+    s.add_argument("--to-next-note", action="store_true", help="for 'move': the first note of the lyric's instrument after it")
     s = sub.add_parser("diff"); s.add_argument("before"); s.add_argument("after"); s.add_argument("--member", default="score.dtn")
+    s = sub.add_parser("contribute"); s.add_argument("name", nargs="?", help="learning session (learn begin/end)")
+    s.add_argument("--repo", help="repository with the changes (default: this dorico-bridge checkout)")
+    s.add_argument("--title"); s.add_argument("--only", nargs="*", default=[], help="send only these paths")
+    s.add_argument("--include-diff", action="store_true", help="put the file-tree diff from FINDING.md in the description")
+    s.add_argument("--yes", action="store_true", help="send: branch, commit, push, pull request")
+    s.add_argument("--check-only", action="store_true"); s.add_argument("--base", help="with --check-only: check commits since REF")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn"):
         s = sub.add_parser(name)
@@ -227,6 +250,8 @@ def main(argv=None):
             r = learn_begin(hs, k, a.args[0], a.args[1], a.mac_path)
         elif a.phase == "end":
             r = learn_end(hs, k, a.args[0], a.describe)
+            if r.get("ok"):
+                print(r["share"], file=sys.stderr)
         else:
             r = k.load("sessions.json", {})
         print(json.dumps(r, indent=1, ensure_ascii=False))
@@ -251,6 +276,24 @@ def main(argv=None):
         pl = a.players.split(",") if a.players else None
         if a.action == "show":
             print(L.format_report(p, pl))
+        elif a.action in ("move", "delete"):
+            if not a.out or not a.event:
+                raise SystemExit("lyrics PROJECT move --event ID (--position Q | --to-next-note) --out NEW | "
+                                 "lyrics PROJECT delete --event ID[,ID...] --out NEW")
+            if a.out == a.project:
+                raise SystemExit("--out must be a new file")
+            for ev in a.event.split(","):
+                if a.action == "delete":
+                    L.delete_syllable(p, ev)
+                    print("deleted lyric event %s" % ev)
+                    continue
+                pos = L.next_note_position(p, ev) if a.to_next_note else a.position
+                if pos is None:
+                    raise SystemExit("event %s: give --position (or --to-next-note; no later note found)" % ev)
+                L.move_syllable(p, ev, pos)
+                print("moved lyric event %s to %s (%s)" % (ev, pos, p.where(Fraction(pos))))
+            p.doc.save(a.out)
+            print("-> %s" % a.out)
         elif a.action == "set":
             if not a.out or not a.event:
                 raise SystemExit("lyrics PROJECT set --event ID [--text T] [--type kStart|kMiddle|kEnd|kWholeWord] [--duration 0] --out NEW")
@@ -264,6 +307,11 @@ def main(argv=None):
                 r = L.compare_voices(p, pl or sorted({k[0] for k in L.read_lyrics(p)}))
             elif a.action == "hyphenation":
                 r = L.hyphenation_issues(p)
+                if a.language:
+                    r += [dict(x, rule=a.language) for x in
+                          L.hyphenation_style(p, a.language, pl, (a.ignore or "").split(",") if a.ignore else ())]
+            elif a.action == "orphans":
+                r = [x for x in L.orphan_syllables(p) if not pl or x["player"] in pl]
             elif a.action == "reference":
                 if not a.reference:
                     raise SystemExit("lyrics PROJECT reference --reference FILE [--players ...]")
@@ -280,6 +328,14 @@ def main(argv=None):
         from .diff import diff
         for line in diff(a.before, a.after, a.member):
             print(line)
+    elif a.cmd == "contribute":
+        from . import contribute as C
+        if a.check_only:
+            r = C.check(a.repo, a.base, a.only)
+        else:
+            r = C.contribute(a.name, a.repo, a.title, a.only, a.include_diff, send=a.yes)
+        print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else C.format_report(r))
+        sys.exit(0 if r["ok"] else 1)
     elif a.cmd == "caps":
         from .catalog import catalog
         from .knowledge import Knowledge

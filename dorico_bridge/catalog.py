@@ -70,6 +70,12 @@ BUILTIN = [
       ["LYR-1", "LYR-2"], "lyrics.compare_voices / hyphenation_issues / suspicious_words"),
     C("file.lyrics.edit", "Fix a syllable: text (+ rich text), hyphenation type, melisma duration", "file", "implemented", "6.2.31",
       ["LYR-1", "LYR-2", "LYR-3"], "lyrics.set_syllable"),
+    C("file.lyrics.orphans", "Syllables that print but belong to no note (no note of their instrument starts under them)",
+      "file", "verified", "6.2.40", ["LYR-1"], "lyrics.orphan_syllables"),
+    C("file.lyrics.move_delete", "Move a syllable to a position or to the next note; delete a syllable", "file", "verified",
+      "6.2.40", ["LYR-1", "LYR-2"], "lyrics.move_syllable / next_note_position / delete_syllable"),
+    C("file.lyrics.hyphenation_style", "Language-dependent division of sung words (pl: divide after a vowel); "
+      "suggestions only", "file", "implemented", "6.2.40", ["LYR-2"], "lyrics.hyphenation_style / HYPHENATION_RULES"),
     C("file.players.rename", "Player/instrument names; keep names fixed (automaticBaseName)", "file", "recipe", "6.2.31",
       ["PLY-1", "PLY-3"], None, "Double Bass naming"),
     C("file.players.copy", "Copy a player with its music from another project (all ids remapped)", "file", "recipe", "6.2.40",
@@ -100,6 +106,9 @@ BUILTIN = [
     C("live.remote_api", "Dorico Remote Control API: status, flows, layouts, library, commands", "live", "verified", "6.2.40", [],
       "live.Hammerspoon.remote", "client runs on the Mac via Hammerspoon; Allow once, token reused"),
     # ------------------------------------------------------------------ learn
+    C("learn.contribute", "Share what was learned: checks (tests, English, no projects or private data, size), "
+      "then branch, commit, push (fork if needed) and pull request on GitHub; optional", "learn", "implemented", "", [],
+      "contribute.contribute / contribute.check"),
     C("learn.menu_tree", "All menu items with enabled state and shortcuts", "learn", "verified", "6.2.40", [], "live.Hammerspoon.menu_tree"),
     C("learn.dialog", "Describe a dialog's controls and the options of each menu button", "learn", "verified", "6.2.40", [],
       "live.Hammerspoon.inspect_dialog"),

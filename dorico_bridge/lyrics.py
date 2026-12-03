@@ -9,6 +9,9 @@ lyricElementID) points at a LyricElementDefinition (text, syllableType, lineNumb
     compare_voices(project, ["Soprano", "Alto"])         # where voices that should match do not
     suspicious_words(project)                            # words that look like typos of more frequent words
     set_syllable(project, event_id, text="ku", syllable_type="kEnd", duration=0)   # then project.doc.save(out)
+    orphan_syllables(project)                            # lyrics that print but belong to no note
+    move_syllable(project, event_id, next_note_position(project, event_id))   # put one on the next note
+    hyphenation_style(project, "pl")                     # divisions that break a language's sung convention
 """
 import collections
 import difflib
@@ -369,3 +372,92 @@ def format_report(project, players=None):
             continue
         out.append("%s (%s) %s: %s" % (pl, inst, ln, lyrics_text(syl)))
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------------- language-dependent hyphenation
+
+# How a language divides words between notes in sung text. This is a typesetting convention, separate from
+# spelling and from dictionary hyphenation; add a language by adding an entry.
+#   vowels      letters that make a syllable
+#   may_close   letters allowed to end a syllable after a vowel (e.g. the glide in Polish "naj-")
+HYPHENATION_RULES = {
+    "pl": {"name": "Polish",
+           "vowels": "aąeęioóuyAĄEĘIOÓUY",
+           "may_close": "jJ",
+           "rule": "divide after a vowel: consonants between two vowels go to the next syllable "
+                   "(pr\u0119-dko, wi\u0119-kszy; not pr\u0119d-ko, wi\u0119k-szy)"},
+}
+
+
+def divide_after_vowel(first, second, language):
+    """
+    The division `language` expects for two consecutive syllables of one word, as (first, second).
+    Consonants after the last vowel of `first` move to the start of `second` (except `may_close` letters
+    right after that vowel). Returns the input unchanged when it already follows the rule, or when
+    `first` has no vowel or holds punctuation, spaces or elisions.
+    """
+    rule = HYPHENATION_RULES[language]
+    vowels, may_close = rule["vowels"], rule["may_close"]
+    if not first or not second or not first.isalpha() or not second[:1].isalpha():
+        return first, second
+    i = len(first)
+    while i > 0 and first[i - 1] not in vowels:
+        i -= 1
+    if i == 0 or i == len(first):
+        return first, second
+    if first[i] in may_close:
+        i += 1
+    tail = first[i:]
+    if not tail:
+        return first, second
+    if second[0].isupper() and tail[0].islower():      # keep a capital at the start of the word part
+        tail = tail.lower()
+    return first[:i], tail + second
+
+
+def hyphenation_style(project, language, players=None, ignore_words=()):
+    """
+    Divisions inside words that do not follow `language`'s convention for sung text (see HYPHENATION_RULES).
+    ignore_words: whole words to skip (e.g. Latin "excelsis" in a Polish song), case-insensitive.
+    Each finding: player, line, bar:beat, word, found ("pr\u0119d-ko"), suggest ("pr\u0119-dko") and the two lyric
+    event ids, so both syllables can be changed with set_syllable.
+    """
+    if language not in HYPHENATION_RULES:
+        raise ValueError("no hyphenation rule for %r; known: %s" % (language, ", ".join(sorted(HYPHENATION_RULES))))
+    skip = {w.lower() for w in ignore_words}
+    out = []
+    for key, syl in read_lyrics(project).items():
+        if players and key[0] not in players:
+            continue
+        word = []
+        for s in syl + [None]:
+            starts, ends = SYLLABLE_JOIN.get(s.syllable_type, (True, True)) if s else (True, True)
+            if s is not None and not starts:
+                word.append(s)
+                if not ends:
+                    continue
+            if len(word) > 1 and "".join(x.text for x in word).lower() not in skip:
+                text = "".join(x.text for x in word)
+                for x, y in zip(word, word[1:]):
+                    nx, ny = divide_after_vowel(x.text, y.text, language)
+                    if (nx, ny) != (x.text, y.text):
+                        out.append({"player": key[0], "line": key[2], "where": x.where, "word": text,
+                                    "found": "%s-%s" % (x.text, y.text), "suggest": "%s-%s" % (nx, ny),
+                                    "event_ids": [x.event_id, y.event_id]})
+            word = []
+            if s is not None and starts:
+                word = [s]
+                if ends:
+                    word = []
+    return out
+
+
+def next_note_position(project, event_id):
+    """Absolute position of the first note of the lyric's own instrument that starts after the lyric (or None)."""
+    d = project.doc
+    for iid, streams in project.voice_streams.items():
+        for sid in streams:
+            for pos, e in project.events(sid):
+                if d.name(e) == "LyricEventDefinition" and d.get(e, "eventID") == str(event_id):
+                    return min((n.position for n in project.notes(iid) if n.position > pos), default=None)
+    raise KeyError("no lyric event %s" % event_id)

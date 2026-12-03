@@ -212,14 +212,17 @@ def learn_end(hs, knowledge, name, description=""):
            "- [ ] Claim written as one testable sentence; status Hypothesis",
            "- [ ] Check added to experiments/run.py",
            "- [ ] Fixture recipe exists or added",
-           "- [ ] Repeated once more (same result) -> Observed; predicted and written by a tool, Dorico agrees -> Confirmed"]
+           "- [ ] Repeated once more (same result) -> Observed; predicted and written by a tool, Dorico agrees -> Confirmed",
+           "- [ ] Optional: share it - `dorico-bridge contribute %s` (checks, then a pull request with --yes)" % name]
     path = os.path.join(d, "FINDING.md")
     with open(path, "w") as f:
         f.write("\n".join(md) + "\n")
     sess["finished"] = time.strftime("%Y-%m-%d %H:%M")
     knowledge.save("sessions.json", s)
+    from .contribute import SHARE_HINT
     return {"ok": True, "finding": path, "commands": useful, "changed_lines": len(body),
-            "library_changed_lines": len(changes["scorelibrary.dtn"]), "id_counter_changes": gen}
+            "library_changed_lines": len(changes["scorelibrary.dtn"]), "id_counter_changes": gen,
+            "share": SHARE_HINT % name}
 
 
 # ---------------------------------------------------------------------- fixtures (dorico-file-format)

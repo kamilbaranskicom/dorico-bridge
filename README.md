@@ -204,6 +204,25 @@ The bridge and the format specification grow with every Dorico user who teaches 
 and a test, `dorico-bridge contribute NAME --yes`. Shared changes describe Dorico and its format, never
 your music: `contribute` refuses titles, names, lyrics and projects (see `dorico-bridge private-terms`).
 
+## Several agents at once
+
+One agent can review pull requests while another edits a score. Live work in Dorico is reserved by one agent
+at a time; the file layer needs no reservation.
+
+```sh
+export DORICO_BRIDGE_AGENT="Gemini CLI"                          # who you are (MCP: also via the environment)
+dorico-bridge live --base ~/dorico-bridge-hs reserve "fix notes in Song"
+dorico-bridge live --base ~/dorico-bridge-hs lease               # who has reserved Dorico, for what
+dorico-bridge live --base ~/dorico-bridge-hs finish              # save and close what you opened, release
+```
+
+Another agent then gets, at once and without queuing: *BUSY: Gemini CLI is working in Dorico (fix notes in
+Song) since 20:50 CET; try again in about 110 s, or use the file tools meanwhile*. The reservation is renewed
+by every live call and expires 2 minutes after the last one; multi-step workflows (PDF export, transposition,
+learning sessions, fixtures) reserve by themselves. The Hammerspoon runner refuses other agents' jobs too, and
+its menu shows who works on what and can release a forgotten reservation. MCP tools: `dorico_reserve`,
+`dorico_status`, `dorico_finish`.
+
 ## Safety rules (built in)
 
 - File edits always write a new file; tools refuse `out_path == input`.

@@ -166,6 +166,26 @@ def _lua(s):
     return json.dumps(s, ensure_ascii=False)
 
 
+LEASE_TTL = 120     # seconds a reservation lasts after the owner's last job
+
+
+class BusyError(RuntimeError):
+    """Dorico is reserved by another agent."""
+
+
+def default_owner():
+    """Who this process is, for reservations: $DORICO_BRIDGE_AGENT (e.g. "Gemini CLI"), else program@host."""
+    import sys
+    prog = os.path.basename(sys.argv[0] or "python").replace(".py", "") or "python"
+    return os.environ.get("DORICO_BRIDGE_AGENT") or "%s@%s" % (prog, socket.gethostname().split(".")[0])
+
+
+def busy_message(l):
+    left = max(5, int(float(l.get("expires") or 0) - time.time()))
+    return ("BUSY: %s is working in Dorico (%s) since %s; try again in about %d s, or use the file tools "
+            "meanwhile (they do not need Dorico)" % (l.get("owner"), l.get("task") or "?", l.get("since") or "?", left))
+
+
 class Hammerspoon:
     """
     Talks to hammerspoon/doricobridge.lua through <base>/jobs and <base>/out.
@@ -176,11 +196,95 @@ class Hammerspoon:
                    run that file once with Script > Run Script... so Dorico remembers it)
     """
 
-    def __init__(self, base, mac_base=None, module=None, dorico_script=None, timeout=170):
+    def __init__(self, base, mac_base=None, module=None, dorico_script=None, timeout=170, owner=None):
         self.base, self.timeout = base, timeout
         self.dorico_script = dorico_script
         self.mac_base = mac_base or base
         self.module = module or self.mac_base.rstrip("/") + "/doricobridge.lua"
+        self.owner = owner or default_owner()
+
+    # reservation of Dorico by one agent (out/_lease.json; the runner enforces it too) ----------------
+    def _lease_path(self):
+        return os.path.join(self.base, "out", "_lease.json")
+
+    def lease(self):
+        """The current reservation {owner, task, since, expires, opened} or None (none, or expired)."""
+        try:
+            with open(self._lease_path()) as f:
+                l = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return l if l.get("owner") and float(l.get("expires") or 0) > time.time() else None
+
+    def _write_lease(self, l):
+        tmp = self._lease_path() + ".%s.tmp" % uuid.uuid4().hex[:6]
+        with open(tmp, "w") as f:
+            json.dump(l, f, ensure_ascii=False)
+        os.replace(tmp, self._lease_path())
+
+    def reserve(self, task, ttl=LEASE_TTL):
+        """Reserve Dorico for a multi-step task. Returns (ok, message). Renewed by every job this owner sends;
+        expires `ttl` seconds after the last one. Another owner's reservation is answered with a BUSY message."""
+        l = self.lease()
+        if l and l["owner"] != self.owner:
+            return False, busy_message(l)
+        mine = l if l else {}
+        import datetime
+        new = {"owner": self.owner, "task": task,
+               "since": mine.get("since") or datetime.datetime.now().astimezone().strftime("%H:%M %Z"),
+               "expires": time.time() + ttl, "ttl": ttl, "opened": mine.get("opened", [])}
+        self._write_lease(new)
+        time.sleep(0.05)                                   # two agents at the same moment: the last write wins
+        l = self.lease()
+        if not l or l["owner"] != self.owner:
+            return False, busy_message(l) if l else "BUSY: another agent reserved Dorico at the same moment; try again"
+        return True, "reserved Dorico for %s (%s); release it when done" % (self.owner, task)
+
+    def release(self, force=False):
+        """End this owner's reservation (force: anyone's). Returns (ok, message)."""
+        l = self.lease()
+        if not l:
+            return True, "not reserved"
+        if l["owner"] != self.owner and not force:
+            return False, busy_message(l)
+        try:
+            os.remove(self._lease_path())
+        except OSError:
+            self._write_lease(dict(l, expires=0))
+        return True, "released (%s)" % l.get("task")
+
+    def finish(self, save=True):
+        """End of the work: save (save=True) and close the projects this owner opened, then release Dorico.
+        Never discards changes and never closes other projects. Returns (ok, message)."""
+        l = self.lease()
+        if l and l["owner"] != self.owner:
+            return False, busy_message(l)
+        notes = []
+        ok_all = True
+        for name in (l or {}).get("opened", []):
+            ok, text = self.run("local ok, msg = DB.closeOne(%s, %s); return (ok and 'ok ' or 'ERROR ') .. tostring(msg)"
+                                % (_lua(name), "true" if save else "false"), 120)
+            notes.append(text.strip())
+            ok_all = ok_all and ok and text.startswith("ok")
+        if ok_all:
+            self.release()
+        return ok_all, "; ".join(notes + ["released" if ok_all else "still reserved: close the rest, then release"])
+
+    def session(self, task, ttl=LEASE_TTL, save=True):
+        """with hs.session("export PDFs"): ...  reserves Dorico, then saves, closes what was opened, releases."""
+        hs = self
+
+        class _Session:
+            def __enter__(self_):
+                ok, msg = hs.reserve(task, ttl)
+                if not ok:
+                    raise BusyError(msg)
+                return hs
+
+            def __exit__(self_, *exc):
+                hs.finish(save=save)
+                return False
+        return _Session()
 
     def state(self):
         """'idle', 'busy', 'paused' (menu-bar switch of the runner) or 'unknown'."""
@@ -195,8 +299,13 @@ class Hammerspoon:
         Refuses to queue anything while the user has paused the bridge (menu-bar icon)."""
         if self.state() == "paused":
             return False, "PAUSED: the user paused the bridge in the menu bar; nothing was sent to Dorico"
+        l = self.lease()
+        if l and l["owner"] != self.owner:
+            return False, busy_message(l)
+        if l:                                              # renew this owner's reservation
+            self._write_lease(dict(l, expires=time.time() + float(l.get("ttl") or LEASE_TTL)))
         name = name or "job_" + time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6]
-        code = 'local DB = dofile(%s)\nDB.base = DB.base or %s\nDB.script = %s or (DB.base .. "/dorico_command.lua")\n%s\n' % (
+        code = '-- dorico-bridge owner: %s\n' % self.owner.replace("\n", " ") + 'local DB = dofile(%s)\nDB.base = DB.base or %s\nDB.script = %s or (DB.base .. "/dorico_command.lua")\n%s\n' % (
             _lua(self.module), _lua(self.mac_base), _lua(self.dorico_script) if self.dorico_script else "nil", lua_body)
         tmp = os.path.join(self.base, "jobs", ".%s.tmp" % name)
         with open(tmp, "w") as f:
@@ -223,7 +332,13 @@ class Hammerspoon:
         return self.call("(function() local t = {} for _, p in ipairs(DB.projects()) do t[#t + 1] = p.name end return t end)()", 20) or []
 
     def open(self, mac_path):
-        return self.run("local w, e = DB.open(%s); return w and 'opened' or ('ERROR ' .. tostring(e))" % _lua(mac_path), 200)
+        """Open a project. With a reservation, it is remembered so that finish() saves and closes it."""
+        ok, text = self.run("local w, e = DB.open(%s); return w and 'opened' or ('ERROR ' .. tostring(e))" % _lua(mac_path), 200)
+        l = self.lease()
+        if ok and text.startswith("opened") and l and l["owner"] == self.owner:
+            name = os.path.splitext(mac_path.replace("\\", "/").rsplit("/", 1)[-1])[0]
+            self._write_lease(dict(l, opened=sorted(set(l.get("opened", [])) | {name})))
+        return ok, text
 
     def close_all(self, discard=False):
         arg = "true" if discard is True else "{" + ",".join(_lua(x) for x in (discard or [])) + "}"

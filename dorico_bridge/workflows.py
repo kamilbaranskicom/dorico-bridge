@@ -13,6 +13,32 @@ from .model import Project
 from . import ranges as _ranges
 
 
+
+def reserved(task, ttl=None, keep=False, end=False):
+    """Decorator for multi-step live workflows: reserve Dorico for the whole task (other agents get a BUSY
+    answer), and release it afterwards unless the caller already held it or keep=True (learn_begin);
+    end=True always releases (learn_end)."""
+    import functools
+
+    def deco(f):
+        @functools.wraps(f)
+        def w(hs, *a, **k):
+            if not hasattr(hs, "reserve"):
+                return f(hs, *a, **k)
+            from .live import LEASE_TTL
+            l = hs.lease()
+            held = bool(l and l["owner"] == hs.owner)
+            ok, msg = hs.reserve(task(*a, **k), ttl or LEASE_TTL)
+            if not ok:
+                return {"ok": False, "error": msg, "busy": True}
+            try:
+                return f(hs, *a, **k)
+            finally:
+                if end or (not held and not keep):
+                    hs.release()
+        return w
+    return deco
+
 def next_version_path(path, tag):
     """'/x/Song_k10.dorico', 'TR-m3' -> '/x/Song_k10_TR-m3.dorico' (with _2, _3 ... if taken)."""
     base, ext = os.path.splitext(path)
@@ -46,6 +72,7 @@ def pitch_shift_report(before, after):
     return out
 
 
+@reserved(lambda local_path, *a, **k: "transpose %s" % os.path.basename(local_path))
 def transpose_score(hs, local_path, interval, direction, mac_path=None, layout="Full score",
                     check_ranges=True, out_path=None, editable="galley"):
     """
@@ -131,6 +158,7 @@ def _sessions(knowledge):
     return knowledge.load("sessions.json", {})
 
 
+@reserved(lambda knowledge, source_local, name, *a, **k: "learning session %s" % name, ttl=1800, keep=True)
 def learn_begin(hs, knowledge, source_local, name, source_mac=None):
     """
     Start a learning session: copy `source` to <dir>/_learning/<name>/work.dorico, open the copy in Dorico,
@@ -165,6 +193,7 @@ def learn_begin(hs, knowledge, source_local, name, source_mac=None):
             "next": "Do the one thing you want the bridge to learn in Dorico now (in this copy), then run learn_end(%r)." % name}
 
 
+@reserved(lambda knowledge, name, *a, **k: "learning session %s" % name, end=True)
 def learn_end(hs, knowledge, name, description=""):
     """Finish a session: commands from the log, save, tree diff, draft FINDING.md. Leaves the copy open."""
     from .diff import diff
@@ -227,6 +256,7 @@ def learn_end(hs, knowledge, name, description=""):
 
 # ---------------------------------------------------------------------- fixtures (dorico-file-format)
 
+@reserved(lambda build_dir_mac, name, *a, **k: "build fixture %s" % name)
 def make_fixture(hs, build_dir_mac, name, bars, out_mac, steps_local=None, step_delay=0.6):
     """
     Build a dorico-file-format fixture: Hub > Empty project (4/4, `bars` bars), run build/<name>.lua through
@@ -273,6 +303,7 @@ def make_fixture(hs, build_dir_mac, name, bars, out_mac, steps_local=None, step_
 
 # ---------------------------------------------------------------------- PDF export into a chosen folder
 
+@reserved(lambda source_local, *a, **k: "export PDFs of %s" % os.path.basename(source_local))
 def export_pdfs(hs, source_local, dest_local, dest_mac, layouts=None):
     """
     Export the PDFs of a project into `dest` without touching the project or its usual export folder:

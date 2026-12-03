@@ -266,6 +266,29 @@ function M.closeAll(discard)
   return false, "could not close all projects"
 end
 
+-- Save (if `save`) and close ONE open project by name. Never discards changes: if Dorico still asks about
+-- unsaved changes, the close is cancelled and an error returned.
+function M.closeOne(name, save)
+  for _, p in ipairs(M.projects()) do
+    if p.name == name or p.name:find(M.loose(name)) then
+      M.activate(); p.w:performAction("AXRaise"); pcall(function() p.w:setAttributeValue("AXMain", true) end); M.sleep(0.7)
+      if save and not M.save() then return false, "not saved: " .. p.name end
+      M.menu({ "File", "Close Project" })
+      for _ = 1, 30 do
+        M.sleep(0.5)
+        for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
+          if M.find(x, "AXButton", "^Don.t Save$", 5) then
+            M.press(M.find(x, "AXButton", "^Cancel$", 5)); return false, "unsaved changes in " .. p.name
+          end
+        end
+        if not A(p.w, "AXTitle") then return true, "closed " .. p.name end
+      end
+      return false, "could not close " .. p.name
+    end
+  end
+  return true, "not open: " .. name
+end
+
 -- File > Save, confirmed by File.Save in the log (a menu click while Dorico is busy can be lost).
 function M.save(timeout)
   M.activate()

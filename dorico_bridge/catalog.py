@@ -100,6 +100,8 @@ BUILTIN = [
     C("live.open", "Open a project (answers 'older version' and activation prompts)", "live", "verified", "6.2.40", [], "live.Hammerspoon.open"),
     C("live.close_all", "Close projects (optionally discarding changes)", "live", "verified", "6.2.40", [], "live.Hammerspoon.close_all"),
     C("live.save", "File > Save", "live", "verified", "6.2.40", [], "live.Hammerspoon.save"),
+    C("live.reservation", "Reserve Dorico for one agent; others get BUSY with who/what/when; finish saves and closes "
+      "what the agent opened", "live", "verified", "6.2.40", [], "live.Hammerspoon.reserve / release / finish / session"),
     C("live.export_pdfs_to", "Export all PDFs from a copy into a chosen folder (project and its export folder untouched)",
       "live", "verified", "6.2.40", ["LAY-6"], "workflows.export_pdfs"),
     C("live.export_pdf", "Export all layouts as PDF", "live", "verified", "6.2.31-6.2.40", [], "live.Hammerspoon.export_pdf"),

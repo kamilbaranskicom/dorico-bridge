@@ -171,15 +171,16 @@ def chords_simplify_for(path: str, out_path: str, players: list[str], max_interv
 
 @mcp.tool()
 def lyrics_check(path: str, players: list[str] = [], what: str = "all", wordlist: str = "",
-                 language: str = "", ignore_words: list[str] = []) -> str:
+                 language: str = "", ignore_words: list[str] = [], strict: bool = False) -> str:
     """
     Check lyrics: what = "show" (text per voice), "compare" (voices that should sing the same words:
     word and syllable differences incl. hyphenation and melisma), "hyphenation" (broken words),
     "typos" (likely misspellings; give a word list / hunspell .dic for a dictionary check), "orphans"
     (syllables that print but belong to no note), or "all".
-    language (e.g. "pl"): with "hyphenation"/"all", also list divisions that break that language's convention
-    for sung text (lyrics.HYPHENATION_RULES; Polish: divide after a vowel). These are suggestions for the
-    user to approve; skip words in other languages with ignore_words.
+    language (e.g. "pl"): with "hyphenation"/"all", also list divisions that are wrong in that language
+    (split letter pairs such as "c-z", a part with no vowel). strict=True adds the stricter convention for
+    sung text (Polish: divide after a vowel) as suggestions; the user decides on those. Skip words in other
+    languages with ignore_words.
     Each finding has bar:beat and the lyric event id(s) for lyrics_set_syllable / move / delete.
     """
     from . import lyrics as L
@@ -193,7 +194,7 @@ def lyrics_check(path: str, players: list[str] = [], what: str = "all", wordlist
     if what in ("hyphenation", "all"):
         out["hyphenation"] = L.hyphenation_issues(p)
         if language:
-            out["hyphenation_style"] = L.hyphenation_style(p, language, players or None, ignore_words)
+            out["hyphenation_style"] = L.hyphenation_style(p, language, players or None, ignore_words, strict)
     if what in ("orphans", "all"):
         out["orphans"] = [x for x in L.orphan_syllables(p) if not players or x["player"] in players]
     if what in ("typos", "all"):

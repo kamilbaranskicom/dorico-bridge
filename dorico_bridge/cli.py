@@ -16,8 +16,9 @@ dorico-bridge command line.
     dorico-bridge chords-simplify PROJECT OUT --players A,B [--max k7] [--keep kSuspended]
                            simplified instrument-specific chord symbols for the given players
     dorico-bridge lyrics   PROJECT show|compare|hyphenation|typos|reference|orphans|set|move|delete [--players A,B]
-                           hyphenation: [--language pl] [--ignore WORD,WORD] also checks the language's convention
-                                        for dividing sung words (see lyrics.HYPHENATION_RULES)
+                           hyphenation: [--language pl] [--ignore WORD,WORD] [--strict] also lists divisions that are
+                                        wrong in that language; --strict adds the stricter convention as
+                                        suggestions (see lyrics.HYPHENATION_RULES)
                            reference: --reference FILE (a published version; only differences are printed) [--wordlist F] [--json]
                            orphans: syllables that print but belong to no note (no note starts under them)
                            set: --event ID [--text T] [--type kStart|kMiddle|kEnd|kWholeWord] [--duration 0] --out NEW
@@ -40,7 +41,7 @@ dorico-bridge command line.
     dorico-bridge learn list
 
   Sharing (optional; see dorico_bridge/contribute.py):
-    dorico-bridge contribute [NAME] [--repo DIR] [--title T] [--only PATH ...] [--include-diff] [--yes]
+    dorico-bridge contribute [NAME] [--repo DIR] [--title T] [--only PATH ...] [--include-diff] [--trailer T] [--yes]
                            checks the changes (tests, English, no projects or private data, size); with --yes
                            commits them on branch learn/NAME, pushes (to a fork if needed) and opens a pull request
     dorico-bridge contribute --check-only [--repo DIR] [--base REF]      checks only (GitHub Actions run this)
@@ -100,6 +101,7 @@ def main(argv=None):
     s.add_argument("--out", help="new file for 'set', 'move' and 'delete'"); s.add_argument("--json", action="store_true")
     s.add_argument("--language", help="for 'hyphenation': also check this language's convention (e.g. pl)")
     s.add_argument("--ignore", help="for 'hyphenation --language': comma-separated words to skip (e.g. Latin words)")
+    s.add_argument("--strict", action="store_true", help="for 'hyphenation --language': also the stricter convention")
     s.add_argument("--position", help="for 'move': absolute position in quarter notes, as printed by 'orphans'")
     s.add_argument("--to-next-note", action="store_true", help="for 'move': the first note of the lyric's instrument after it")
     s = sub.add_parser("diff"); s.add_argument("before"); s.add_argument("after"); s.add_argument("--member", default="score.dtn")
@@ -109,6 +111,7 @@ def main(argv=None):
     s.add_argument("--include-diff", action="store_true", help="put the file-tree diff from FINDING.md in the description")
     s.add_argument("--yes", action="store_true", help="send: branch, commit, push, pull request")
     s.add_argument("--check-only", action="store_true"); s.add_argument("--base", help="with --check-only: check commits since REF")
+    s.add_argument("--trailer", action="append", default=[], help="line added to the commit message, e.g. 'Signed-off-by: ...'")
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn"):
@@ -309,7 +312,7 @@ def main(argv=None):
                 r = L.hyphenation_issues(p)
                 if a.language:
                     r += [dict(x, rule=a.language) for x in
-                          L.hyphenation_style(p, a.language, pl, (a.ignore or "").split(",") if a.ignore else ())]
+                          L.hyphenation_style(p, a.language, pl, (a.ignore or "").split(",") if a.ignore else (), a.strict)]
             elif a.action == "orphans":
                 r = [x for x in L.orphan_syllables(p) if not pl or x["player"] in pl]
             elif a.action == "reference":
@@ -333,7 +336,7 @@ def main(argv=None):
         if a.check_only:
             r = C.check(a.repo, a.base, a.only)
         else:
-            r = C.contribute(a.name, a.repo, a.title, a.only, a.include_diff, send=a.yes)
+            r = C.contribute(a.name, a.repo, a.title, a.only, a.include_diff, send=a.yes, trailers=a.trailer)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else C.format_report(r))
         sys.exit(0 if r["ok"] else 1)
     elif a.cmd == "caps":

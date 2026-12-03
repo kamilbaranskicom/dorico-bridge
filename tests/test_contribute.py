@@ -13,6 +13,7 @@ class Lines(unittest.TestCase):
     def test_accented_words_in_english_text_pass(self):
         self.assertFalse(C.looks_non_english("Polish vocal music divides after a vowel (prę-dko, wię-kszy)."))
         self.assertFalse(C.looks_non_english('VOWELS = "aąeęioóuy"'))
+        self.assertFalse(C.looks_non_english('"(prę-dko, wię-kszy; dictionary hyphenation also allows pręd-ko, więk-szy)"},'))
 
     def test_polish_sentence_is_flagged(self):
         # a Polish sentence, written with escapes so this file itself stays English

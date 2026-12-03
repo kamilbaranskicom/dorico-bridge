@@ -29,6 +29,18 @@ class PolishDivision(unittest.TestCase):
         with self.assertRaises(KeyError):
             divide_after_vowel("ab", "cd", "xx")
 
+    def test_errors_under_every_convention(self):
+        from dorico_bridge.lyrics import division_problem
+        self.assertIn("'cz'", division_problem("Pac", "zek", "pl"))
+        self.assertIn("'sz'", division_problem("wies", "zać", "pl"))
+        self.assertIn("no vowel", division_problem("Chr", "ystus", "pl"))
+
+    def test_dictionary_or_convention_divisions_are_not_errors(self):
+        from dorico_bridge.lyrics import division_problem
+        for a, b in [("pręd", "ko"), ("prę", "dko"), ("Pan", "na"), ("Pa", "nna"), ("od", "zy"), ("roz", "bły"),
+                     ("cza,", "Kró"), ("w_sta", "jen")]:
+            self.assertIsNone(division_problem(a, b, "pl"), (a, b))
+
     def test_rule_is_described(self):
         self.assertIn("vowel", HYPHENATION_RULES["pl"]["rule"])
 

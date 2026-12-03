@@ -70,5 +70,16 @@ class Private(unittest.TestCase):
         self.assertEqual(C.scan_lines("LICENSE", ["Copyright (c) Jan Kowalski"], pt), [])
 
 
+
+class Instructions(unittest.TestCase):
+    def test_agent_instructions(self):
+        f = C.instruction_problems
+        self.assertEqual(f([("README.md", "M")]), [])
+        self.assertEqual(f([("AGENTS.md", "M")])[0][0], "error")
+        self.assertEqual(f([("AGENTS.md", "M")], allowed=True), [])
+        self.assertEqual(f([(".claude/skills/x/SKILL.md", "M")], base="origin/main")[0][0], "warning")
+        self.assertEqual(f([("AGENTS.md", "M"), ("dorico_bridge/cli.py", "M")], allowed=True)[0][0], "error")
+
+
 if __name__ == "__main__":
     unittest.main()

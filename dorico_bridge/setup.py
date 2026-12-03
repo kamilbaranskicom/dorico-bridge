@@ -72,7 +72,7 @@ def setup(check=False, hs_dir=HS_DIR, mcp_dir=None):
     """Report (and unless check=True, fix) what dorico-bridge needs. Returns rows [{ok, what, detail, todo}]."""
     rows = []
     v = sys.version_info
-    _row(rows, v >= (3, 9), "Python %d.%d" % v[:2], sys.executable, "" if v >= (3, 9) else "install Python 3.9 or newer")
+    _row(rows, v >= (3, 10), "Python %d.%d" % v[:2], sys.executable, "" if v >= (3, 10) else "install Python 3.10 or newer")
     if not check:
         os.makedirs(os.path.join(HOME_DIR, "knowledge"), exist_ok=True)
     _row(rows, os.path.isdir(HOME_DIR), "bridge home", HOME_DIR, "run `dorico-bridge setup`")

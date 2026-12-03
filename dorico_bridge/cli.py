@@ -287,7 +287,7 @@ def main(argv=None):
         elif a.phase == "end":
             r = learn_end(hs, k, a.args[0], a.describe)
             if r.get("ok"):
-                print(r["share"], file=sys.stderr)
+                print("\n" + "=" * 72 + "\n" + r["share"] + "\n" + "=" * 72, file=sys.stderr)
         else:
             r = k.load("sessions.json", {})
         print(json.dumps(r, indent=1, ensure_ascii=False))

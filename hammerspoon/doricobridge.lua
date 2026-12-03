@@ -54,7 +54,26 @@ end
 -------------------------------------------------------------------------- basics
 function M.app() return hs.application.get(M.bundle) end
 function M.sleep(s) hs.timer.usleep(math.floor(s * 1e6)) end
-function M.activate() local a = M.app(); if a then a:activate(); M.sleep(0.4) end; return a end
+-- Preferred screen for Dorico windows: <bridge folder>/config.json {"screen_uuid", "screen_name"},
+-- chosen in the runner's menu-bar menu. Without it windows stay where they are.
+function M.preferredScreen()
+  local c = M.base and hs.json.read(M.base .. "/config.json") or nil
+  if not c or not c.screen_uuid then return nil end
+  for _, scr in ipairs(hs.screen.allScreens()) do if scr:getUUID() == c.screen_uuid then return scr end end
+  for _, scr in ipairs(hs.screen.allScreens()) do if scr:name() == c.screen_name then return scr end end
+  return nil                                     -- that screen is not connected now: leave windows alone
+end
+function M.placeWindows()
+  local scr, a = M.preferredScreen(), M.app()
+  if not scr or not a then return false end
+  local moved = false
+  for _, w in ipairs(a:allWindows()) do
+    if w:isStandard() and w:screen() ~= scr then w:moveToScreen(scr, false, true, 0); moved = true end
+  end
+  if moved then M.sleep(0.4) end
+  return moved
+end
+function M.activate() local a = M.app(); if a then M.placeWindows(); a:activate(); M.sleep(0.4) end; return a end
 function M.menu(path) return M.app():selectMenuItem(path) end
 local function A(e, n) local ok, v = pcall(function() return e:attributeValue(n) end); if ok then return v end end
 M.attr = A
@@ -196,6 +215,7 @@ function M.open(path)
       local w = win()
       if w then
         M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
+        M.placeWindows()
         return w
       end
     end
@@ -519,6 +539,7 @@ function M.newProject(opts)
   local hub = hubWin()
   if not hub then M.selectMenu({ "Window", "Hub" }); M.sleep(2); hub = hubWin() end
   if not hub then return nil, "Hub did not open" end
+  if M.placeWindows() then hub = hubWin() end
   for _, e in ipairs(M.findAll(hub, "AXButton", nil, 14, 3000)) do if M.text(e) == "Create New" then e:performAction("AXPress") end end
   M.sleep(1.2)
   local function texts(t) local r = {} for _, e in ipairs(M.findAll(hub, "AXStaticText", nil, 18, 6000)) do if M.text(e) == t then r[#r + 1] = e end end return r end
@@ -546,7 +567,7 @@ function M.newProject(opts)
     for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
       local t = A(x, "AXTitle") or ""
       if t == "Activate Project for Playback" then M.press(M.find(x, "AXButton", "Do Not Activate", 6)) end
-      if (t:find("^Flow %d+ in ") or t:find("^Untitled Project %d+$")) and not before[t] then return t end
+      if (t:find("^Flow %d+ in ") or t:find("^Untitled Project %d+$")) and not before[t] then M.placeWindows(); return t end
     end
   end
   return nil, "no new project window"

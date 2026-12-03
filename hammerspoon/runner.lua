@@ -6,7 +6,8 @@
 -- Anyone who can write into jobs/ can run code on this Mac: keep the folder private.
 --
 -- Menu bar: "🎼" waiting, "🎼●" working in Dorico (do not touch keyboard or mouse), "🎼⏸" paused.
--- Click to pause/resume. While paused, jobs wait in the queue; the current one finishes first.
+-- Click for a menu: pause/resume, and the screen for the Dorico windows the bridge opens.
+-- While paused, jobs wait in the queue; the current one finishes first.
 -- out/_state.txt = idle | busy | paused (clients refuse to queue while paused).
 local base = assert(DORICO_BRIDGE_BASE, "set DORICO_BRIDGE_BASE before loading runner.lua")
 local jobs, out = base .. "/jobs", base .. "/out"
@@ -30,13 +31,33 @@ local function show(state)
     paused = "dorico-bridge: PAUSED (click to resume)" })[state])
 end
 
+-- <base>/config.json: {"screen_uuid": "...", "screen_name": "..."} = screen for the Dorico windows the
+-- bridge opens (read by doricobridge.lua). Chosen in the menu below.
+local cfgPath = base .. "/config.json"
+local function cfg() return hs.json.read(cfgPath) or {} end
+local function setCfg(t) hs.json.write(t, cfgPath, true, true) end
+
 if DORICO_BRIDGE_MENU then DORICO_BRIDGE_MENU:delete() end
 DORICO_BRIDGE_MENU = hs.menubar.new()
 if DORICO_BRIDGE_MENU then
-  DORICO_BRIDGE_MENU:setClickCallback(function()
-    DORICO_BRIDGE_PAUSED = not DORICO_BRIDGE_PAUSED
-    if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
-    hs.alert.show(DORICO_BRIDGE_PAUSED and "dorico-bridge: paused" or "dorico-bridge: resumed", 1.5)
+  DORICO_BRIDGE_MENU:setMenu(function()
+    local c = cfg()
+    local items = {
+      { title = DORICO_BRIDGE_PAUSED and "Resume the bridge" or "Pause (no new jobs start)", fn = function()
+          DORICO_BRIDGE_PAUSED = not DORICO_BRIDGE_PAUSED
+          if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
+          hs.alert.show(DORICO_BRIDGE_PAUSED and "dorico-bridge: paused" or "dorico-bridge: resumed", 1.5)
+        end },
+      { title = "-" },
+      { title = "Dorico windows opened by the bridge:", disabled = true },
+      { title = "   leave where they are", checked = not c.screen_uuid, fn = function() setCfg({}) end },
+    }
+    for _, scr in ipairs(hs.screen.allScreens()) do
+      local u, n = scr:getUUID(), scr:name()
+      items[#items + 1] = { title = "   " .. n, checked = c.screen_uuid == u,
+        fn = function() setCfg({ screen_uuid = u, screen_name = n }); hs.alert.show("Dorico windows: " .. n, 1.5, scr) end }
+    end
+    return items
   end)
 end
 

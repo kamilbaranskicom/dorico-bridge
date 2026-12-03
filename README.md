@@ -54,7 +54,8 @@ pip install mcp             # only for the MCP server
    The runner executes every `jobs/*.lua` file once; **anyone who can write to that folder can run code
    on your Mac**, so keep it private.
 2. A menu-bar icon shows what the bridge is doing: 🎼 waiting, 🎼● working in Dorico (hands off the
-   keyboard and mouse), 🎼⏸ paused. Click it to pause: queued work waits, nothing new is sent to Dorico.
+   keyboard and mouse), 🎼⏸ paused. Its menu pauses the bridge (queued work waits, nothing new is sent to
+   Dorico) and chooses the screen on which the bridge places the Dorico windows it opens.
 3. In Dorico, run a small Lua file once with *Script › Run Script…*; the bridge then uses
    *Run Last Script* to execute commands (pass that file as `--dorico-script`).
 4. Grant Hammerspoon Accessibility permission.

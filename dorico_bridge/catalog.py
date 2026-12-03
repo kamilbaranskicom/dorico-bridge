@@ -1,0 +1,115 @@
+"""
+Catalogue of what the bridge can do with Dorico.
+
+Every capability has:
+  id        stable name, e.g. "file.breaks.add", "live.transpose"
+  layer     file   - reads/writes .dorico files directly (Dorico not needed)
+            live   - drives a running Dorico (Hammerspoon or Remote Control API)
+            learn  - discovers new commands, dialogs and format properties
+  status    verified     - tested end to end on the version in `tested`
+            implemented  - code exists, tested only in parts
+            recipe       - known to work (see `spec` / `notes`), not yet wrapped as a bridge function
+            learned      - added at run time from the knowledge base (commands, dialogs)
+  tested    Dorico version(s)
+  spec      dorico-file-format property ids the capability relies on
+  entry     where it is implemented (module.function), or None for recipes
+
+`catalog()` returns the built-in list plus whatever the knowledge base has learned, so an agent sees
+new abilities as soon as they are discovered. Add an entry here when a recipe becomes a function.
+"""
+from dataclasses import dataclass, field, asdict
+
+
+@dataclass
+class Capability:
+    id: str
+    title: str
+    layer: str
+    status: str
+    tested: str = ""
+    spec: list = field(default_factory=list)
+    entry: str = None
+    notes: str = ""
+
+
+C = Capability
+BUILTIN = [
+    # ------------------------------------------------------------------ file: read
+    C("file.summary", "Players, instruments, ranges, bars, time signatures, rehearsal marks", "file", "verified", "6.1.10-6.2.40",
+      ["MAP-1", "TIME-1", "BAR-1", "BAR-2", "PLY-4"], "model.Project.summary"),
+    C("file.notes", "Notes of an instrument with displayed bar:beat positions (concert pitch)", "file", "verified", "6.2.31-6.2.40",
+      ["NOTE-1", "NOTE-2", "TIME-4"], "model.Project.notes"),
+    C("file.bars", "Displayed bar labels incl. bar-number changes and subordinate numbers (0a)", "file", "verified", "6.2.31-6.2.40",
+      ["BAR-2"], "model.Project.bars"),
+    C("file.ranges.check", "Notes outside standard/advanced instrument ranges, with ranked fixes "
+      "(octave, swap within section, reassign, octave for single notes)", "file", "verified", "6.2.40",
+      ["NOTE-1", "PLY-4"], "ranges.check_ranges"),
+    C("file.ranges.compare", "Range problems for several candidate transpositions", "file", "verified", "6.2.40",
+      ["NOTE-1", "PLY-4"], "ranges.compare_transpositions"),
+    C("file.tree.dump", "Raw tree of score.dtn / scorelibrary.dtn", "file", "verified", "6.1.10-6.2.40", ["ENC-4"], "dtn.Doc"),
+    C("file.tree.diff", "What changed between two project files (paths in the tree)", "learn", "implemented", "6.2.40",
+      ["ENC-8"], "diff.diff"),
+    C("file.check", "Parse + byte-identical round trip of both .dtn members", "file", "verified", "6.1.10-6.2.40", ["ENC-9"], "cli check"),
+    # ------------------------------------------------------------------ file: edit (new file, original kept)
+    C("file.notes.shift_octave", "Move an instrument's notes by octaves in a bar range (optionally only out-of-range notes)",
+      "file", "implemented", "6.2.40", ["NOTE-1", "TIME-4"], "edit.shift_notes"),
+    C("file.breaks.add", "System/frame breaks at displayed bars in one layout", "file", "verified", "6.2.31-6.2.40",
+      ["BRK-1", "ENC-10", "TREE-4"], "edit.add_system_breaks"),
+    C("file.rehearsal.suffix", "Set a rehearsal mark's custom suffix", "file", "verified", "6.2.31", ["MARK-1"], "edit.set_rehearsal_mark_suffix"),
+    C("file.chords.visibility", "Chord-symbol visibility per player", "file", "verified", "6.2.31", ["PLY-2"], "edit.set_chord_symbols"),
+    C("file.cues.add", "Cue regions (e.g. click track) in every part, octave and stem direction", "file", "recipe", "6.2.31-6.2.40",
+      ["CUE-1", "CUE-2", "TIME-4"], None, "done with project scripts; not yet ported"),
+    C("file.lyrics.edit", "Lyric syllable text, hyphenation and melisma duration", "file", "recipe", "6.2.31",
+      ["LYR-1", "LYR-2", "LYR-3"], None, "done with project scripts; not yet ported"),
+    C("file.players.rename", "Player/instrument names; keep names fixed (automaticBaseName)", "file", "recipe", "6.2.31",
+      ["PLY-1", "PLY-3"], None, "Double Bass naming"),
+    C("file.players.copy", "Copy a player with its music from another project (all ids remapped)", "file", "recipe", "6.2.40",
+      ["TIME-4", "KIT-1", "LAY-2", "TREE-4"], None, "done with project scripts; not yet ported"),
+    C("file.layouts.clone_part", "New part layout for a player by cloning an existing one", "file", "recipe", "6.2.31", ["LAY-2"]),
+    C("file.drums.from_midi", "Drum-set notation from MIDI drums (kit voices, tuplets, open hi-hat)", "file", "recipe", "6.2.40",
+      ["KIT-1", "KIT-2", "NOTE-4", "PT-1"], None, "done with project scripts; not yet ported"),
+    C("file.library.copy_instrument", "Copy a user-defined instrument between projects", "file", "recipe", "6.2.31", ["LIB-3"]),
+    # ------------------------------------------------------------------ live
+    C("live.open", "Open a project (answers 'older version' and activation prompts)", "live", "verified", "6.2.40", [], "live.Hammerspoon.open"),
+    C("live.close_all", "Close projects (optionally discarding changes)", "live", "verified", "6.2.40", [], "live.Hammerspoon.close_all"),
+    C("live.save", "File > Save", "live", "verified", "6.2.40", [], "live.Hammerspoon.save"),
+    C("live.export_pdf", "Export all layouts as PDF", "live", "verified", "6.2.31-6.2.40", [], "live.Hammerspoon.export_pdf"),
+    C("live.command", "Run any Dorico command by name (see knowledge: commands)", "live", "verified", "6.2.40", [], "live.Hammerspoon.command",
+      "kOK / log line means executed, not that it did what you expected: check the result"),
+    C("live.layout.switch", "Show a layout in the front window", "live", "verified", "6.2.40", [], "live.Hammerspoon.switch_layout",
+      "Window.SwitchToLayout with ids from the Remote Control API; fallback Window > Next Layout"),
+    C("live.dialog", "Open any dialog from the menu, set controls by AXIdentifier, confirm, wait for its command", "live", "verified", "6.2.40",
+      [], "live.Hammerspoon.dialog"),
+    C("live.transpose", "Write > Transpose by an interval (m3, P5, ...) on the selection or everything", "live", "verified", "6.2.40",
+      [], "live.Hammerspoon.transpose"),
+    C("live.transpose_score", "Transpose a whole project in Dorico on a new copy, verify every note, check ranges", "live", "verified", "6.2.40",
+      ["NOTE-1"], "workflows.transpose_score", "Galley View (default) or condensing off, so condensed staves are edited"),
+    C("live.remote_api", "Dorico Remote Control API: status, flows, layouts, library, commands", "live", "verified", "6.2.40", [],
+      "live.Hammerspoon.remote", "client runs on the Mac via Hammerspoon; Allow once, token reused"),
+    # ------------------------------------------------------------------ learn
+    C("learn.menu_tree", "All menu items with enabled state and shortcuts", "learn", "verified", "6.2.40", [], "live.Hammerspoon.menu_tree"),
+    C("learn.dialog", "Describe a dialog's controls and the options of each menu button", "learn", "verified", "6.2.40", [],
+      "live.Hammerspoon.inspect_dialog"),
+    C("learn.record_commands", "Commands Dorico executed since a mark (learn by watching the user)", "learn", "verified", "6.2.40", [],
+      "live.Hammerspoon.commands_since", "dialog commands are logged without their parameters"),
+    C("learn.command_names", "All 1090 commands with parameter names (Remote Control API; fallback: names from the application files)",
+      "learn", "verified", "6.2.40", [], "live.Hammerspoon.remote_commands"),
+    C("learn.session", "Guided session: copy+open, user does one thing, then commands + tree diff -> draft FINDING.md",
+      "learn", "implemented", "6.2.40", [], "workflows.learn_begin / learn_end"),
+    C("learn.format", "Run the dorico-file-format checks / write experiments", "learn", "implemented", "6.2.40", [],
+      None, "dorico-file-format/experiments/run.py"),
+]
+
+
+def catalog(knowledge=None, layer=None, status=None):
+    items = [asdict(c) for c in BUILTIN]
+    if knowledge is not None:
+        for name in knowledge.dialogs():
+            d = knowledge.dialog(name) or {}
+            items.append(asdict(C("learned.dialog." + name, "Dialog '%s' (%s)" % (d.get("title"), " > ".join(d.get("menu") or [])),
+                                  "live", "learned", (d.get("seen") or {}).get("dorico") or "", [], "live.Hammerspoon.dialog",
+                                  "%d controls; run with dialog(menu, title, [(control_id, value), ...])" % len(d.get("controls", [])))))
+        n = len(knowledge.load("commands.json", {}))
+        if n:
+            items.append(asdict(C("learned.commands", "%d Dorico command names known (find_commands)" % n, "live", "learned")))
+    return [i for i in items if (not layer or i["layer"] == layer) and (not status or i["status"] == status)]

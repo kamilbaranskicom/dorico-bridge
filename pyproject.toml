@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dorico-bridge"
+version = "0.2.0"
+description = "Read, analyse and edit Dorico projects, drive a running Dorico, and learn new Dorico features (CLI, library, MCP server)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["mcp"]
+
+[project.scripts]
+dorico-bridge = "dorico_bridge.cli:main"
+dorico-bridge-mcp = "dorico_bridge.mcp_server:main"
+
+[tool.setuptools]
+packages = ["dorico_bridge"]

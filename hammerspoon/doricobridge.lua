@@ -1,0 +1,577 @@
+-- doricobridge.lua - Hammerspoon side of dorico-bridge (macOS).
+--
+-- 1. A job queue: every second, each *.lua file dropped into <base>/jobs is run once inside Hammerspoon;
+--    its return value goes to <base>/out/<name>.txt ("OK (1.2 s)\n<result>" or "ERROR ...").
+--    This lets an agent that can only write files (a sandbox, a VM, a remote session) drive the Mac.
+-- 2. Helpers to drive Dorico without screenshots: open/close projects, run Dorico commands,
+--    export PDFs, read window titles and the status bar through the Accessibility API.
+--
+-- Install: put this file next to your Hammerspoon config and add to ~/.hammerspoon/init.lua:
+--     DB = dofile("/path/to/doricobridge.lua")
+--     DB.start("/path/to/bridge-folder")        -- folder with jobs/ and out/ (created if missing)
+-- Hammerspoon needs Accessibility permission. Dorico commands are run through Dorico's own Lua
+-- (Script > Run Last Script), so run any script once with Script > Run Script... after installing.
+--
+-- SECURITY: whoever can write into <base>/jobs can run code on this Mac. Keep the folder private.
+
+local M = {}
+local ax = require("hs.axuielement")
+
+M.bundle = "com.steinberg.dorico6"
+M.base = nil
+M.script = nil        -- Lua file executed by Dorico via Script > Run Last Script
+M.logfile = os.getenv("HOME") .. "/Library/Application Support/Steinberg/Dorico 6/application.log"
+
+-------------------------------------------------------------------------- queue
+local function write(path, text) local f = io.open(path, "w"); if f then f:write(text); f:close() end end
+
+function M.start(base)
+  M.base = base
+  M.script = base .. "/dorico_command.lua"
+  hs.fs.mkdir(base); hs.fs.mkdir(base .. "/jobs"); hs.fs.mkdir(base .. "/jobs/done"); hs.fs.mkdir(base .. "/out")
+  package.path = base .. "/?.lua;" .. package.path
+  local busy = false
+  M.timer = hs.timer.doEvery(1, function()
+    if busy then return end
+    local names = {}
+    for n in hs.fs.dir(base .. "/jobs") do if n:match("%.lua$") then names[#names + 1] = n end end
+    table.sort(names)
+    if not names[1] then return end
+    busy = true
+    local n = names[1]; local path = base .. "/jobs/" .. n; local name = n:gsub("%.lua$", "")
+    local t0 = hs.timer.secondsSinceEpoch()
+    local ok, res = xpcall(function() return dofile(path) end, debug.traceback)
+    os.rename(path, base .. "/jobs/done/" .. n)
+    write(base .. "/out/" .. name .. ".txt", (ok and "OK" or "ERROR") ..
+      string.format(" (%.1f s)\n", hs.timer.secondsSinceEpoch() - t0) .. tostring(res) .. "\n")
+    busy = false
+  end)
+  write(base .. "/out/_bridge.txt", "doricobridge loaded " .. os.date("%Y-%m-%d %H:%M:%S") ..
+    " accessibility=" .. tostring(hs.accessibilityState()) .. "\n")
+  return M
+end
+
+-------------------------------------------------------------------------- basics
+function M.app() return hs.application.get(M.bundle) end
+function M.sleep(s) hs.timer.usleep(math.floor(s * 1e6)) end
+function M.activate() local a = M.app(); if a then a:activate(); M.sleep(0.4) end; return a end
+function M.menu(path) return M.app():selectMenuItem(path) end
+local function A(e, n) local ok, v = pcall(function() return e:attributeValue(n) end); if ok then return v end end
+M.attr = A
+function M.axapp() return ax.applicationElement(M.app()) end
+function M.text(e)
+  local t = {}
+  for _, n in ipairs({ "AXTitle", "AXValue", "AXDescription" }) do
+    local v = A(e, n); if type(v) == "string" and v ~= "" then t[#t + 1] = v end
+  end
+  return table.concat(t, " | ")
+end
+function M.findAll(root, role, pat, maxDepth, limit)
+  local res, n = {}, 0
+  local function walk(e, d)
+    if n > (limit or 8000) or d > (maxDepth or 14) then return end
+    n = n + 1
+    local r = A(e, "AXRole")
+    if r ~= "AXMenuBar" then
+      if (not role or r == role) and (not pat or M.text(e):find(pat)) then res[#res + 1] = e end
+      local kids = A(e, "AXChildren")
+      if type(kids) == "table" then for _, k in ipairs(kids) do walk(k, d + 1) end end
+    end
+  end
+  walk(root, 0)
+  return res
+end
+function M.find(root, role, pat, maxDepth) return M.findAll(root, role, pat, maxDepth)[1] end
+function M.press(e) return e and e:performAction("AXPress") end
+
+-- pattern tolerant to NFC/NFD differences in accented characters
+function M.loose(name)
+  local out, i = {}, 1
+  while i <= #name do
+    local c = name:sub(i, i)
+    if c:byte() >= 128 then
+      while i <= #name and name:byte(i) >= 128 do i = i + 1 end
+      if #out > 0 and out[#out]:match("^%a$") then out[#out] = "" end
+      out[#out + 1] = ".-"
+    else
+      out[#out + 1] = c:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"); i = i + 1
+    end
+  end
+  return table.concat(out)
+end
+
+function M.windows()
+  local t = {}
+  if not M.app() then return "Dorico is not running" end
+  for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do t[#t + 1] = (A(w, "AXTitle") or "?") end
+  return table.concat(t, "\n")
+end
+-- project windows are titled "Flow 1 in <project>"
+function M.projects()
+  -- project windows: "Flow N in <project>", or just "<project>" for a project whose score view has no
+  -- flow title yet (e.g. a new "Untitled Project N")
+  local out = {}
+  for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do
+    local t = A(w, "AXTitle") or ""
+    local name = t:match("^Flow %d+ in (.+)$") or (t:match("^Untitled Project %d+$") and t)
+    if name then out[#out + 1] = { w = w, name = (name:gsub(" %– %d+$", "")) } end
+  end
+  return out
+end
+
+function M.status(win)
+  local wf = A(win, "AXFrame"); if not wf then return nil end
+  for _, e in ipairs(M.findAll(win, "AXStaticText", nil, 4)) do
+    local f = A(e, "AXFrame")
+    if f and f.y > wf.y + wf.h - 45 and f.x < wf.x + 500 and f.h < 40 then return A(e, "AXValue") end
+  end
+end
+
+-------------------------------------------------------------------------- log
+local function logsize() local f = io.open(M.logfile); if not f then return 0 end; local n = f:seek("end"); f:close(); return n end
+function M.logSince(pos) local f = io.open(M.logfile); if not f then return "" end; f:seek("set", pos); local s = f:read("a"); f:close(); return s end
+local function count(s, pat) local n = 0; for _ in s:gmatch(pat) do n = n + 1 end; return n end
+function M.logErrors(s)
+  local e = {}
+  for l in s:gmatch("[^\n]+") do local x = l:lower(); if x:find("error") or x:find("corrupt") or x:find("assert") then e[#e + 1] = l end end
+  return e
+end
+
+-------------------------------------------------------------------------- Dorico commands (through Dorico's Lua)
+-- cmds: list of command strings, e.g. { "Edit.SelectAll", "Window.SwitchMode?WindowMode=kWriteMode" }
+-- Waits until application.log shows every command executed (notifyPostCommandExecute), up to `wait` s.
+function M.cmd(cmds, wait)
+  local p0 = logsize()
+  local f = io.open(M.script, "w")
+  f:write("local app = DoApp.DoApp()\n")
+  for _, c in ipairs(cmds) do f:write(string.format("app:doCommand(%q)\n", c)) end
+  f:close()
+  M.activate()
+  M.menu({ "Script", "Run Last Script" })
+  local s = ""
+  for i = 1, (wait or 20) * 2 do
+    M.sleep(0.5); s = M.logSince(p0)
+    local done = 0
+    for _, c in ipairs(cmds) do
+      local name = c:match("^([^?]+)")
+      if s:find("notifyPostCommandExecute: " .. name:gsub("%.", "%%."), 1) then done = done + 1 end
+    end
+    if done >= #cmds then return true, s end
+  end
+  return false, s
+end
+
+-- run arbitrary Lua inside Dorico; the code should write its result to `out` (a file path)
+function M.doricoLua(code, out, wait)
+  os.remove(out)
+  write(M.script, code)
+  M.activate(); M.menu({ "Script", "Run Last Script" })
+  for i = 1, (wait or 20) * 4 do
+    M.sleep(0.25); local g = io.open(out); if g then g:close(); M.sleep(0.5); break end
+  end
+  local g = io.open(out); if not g then return nil end
+  local s = g:read("a"); g:close(); return s
+end
+
+-------------------------------------------------------------------------- projects
+-- open a .dorico file (answers "Activate playback?" with "Do Not Activate" and the "earlier version" notice with OK)
+function M.open(path)
+  local name = path:match("([^/]+)%.dorico$")
+  local pat = M.loose(name)
+  local function win()
+    for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do
+      if (A(w, "AXTitle") or ""):find("^Flow %d+ in " .. pat) then return w end
+    end
+  end
+  if not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
+  for i = 1, 180 do
+    M.sleep(1)
+    if M.app() then
+      for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
+        if not (A(x, "AXTitle") or ""):find("^Flow ") then
+          M.press(M.find(x, "AXButton", "Do Not Activate", 6))
+          if M.find(x, "AXStaticText", "earlier version", 2) then M.press(M.find(x, "AXButton", "^OK$", 4)) end
+        end
+      end
+      local w = win()
+      if w then
+        M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
+        return w
+      end
+    end
+  end
+  return nil, "could not open " .. path
+end
+
+-- close every open project; projects with unsaved changes are discarded only if their name matches `discard`
+-- (a list of plain names) - otherwise the close is cancelled and an error returned.
+function M.closeAll(discard)
+  discard = discard or {}
+  for round = 1, 12 do
+    local ps = M.projects()
+    if #ps == 0 then return true end
+    local p = ps[1]
+    M.activate(); p.w:performAction("AXRaise"); pcall(function() p.w:setAttributeValue("AXMain", true) end); M.sleep(0.7)
+    M.menu({ "File", "Close Project" })
+    for i = 1, 30 do
+      M.sleep(0.5)
+      local dlg
+      for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do if M.find(x, "AXButton", "^Don.t Save$", 5) then dlg = x end end
+      if dlg then
+        local ok = discard == true
+        if not ok then for _, n in ipairs(discard) do if p.name:find(M.loose(n)) then ok = true end end end
+        if ok then M.press(M.find(dlg, "AXButton", "^Don.t Save$", 5))
+        else M.press(M.find(dlg, "AXButton", "^Cancel$", 5)); return false, "unsaved changes in " .. p.name end
+      end
+      if not A(p.w, "AXTitle") then break end
+    end
+    M.sleep(1)
+  end
+  return false, "could not close all projects"
+end
+
+-- File > Save, confirmed by File.Save in the log (a menu click while Dorico is busy can be lost).
+function M.save(timeout)
+  M.activate()
+  local pos = logsize()
+  for _ = 1, 3 do
+    M.selectMenu({ "File", "Save" })
+    local t_end = hs.timer.secondsSinceEpoch() + (timeout or 20)
+    while hs.timer.secondsSinceEpoch() < t_end do
+      if M.logSince(pos):find("notifyPostCommandExecute: File.Save", 1, true) then return true end
+      M.sleep(0.25)
+    end
+  end
+  return false
+end
+
+-- export every layout of the active project to PDF (Dorico's current export folder); returns ok, folder, count
+function M.exportPdf()
+  local p0 = logsize()
+  write(M.script, 'local app = DoApp.DoApp()\napp:doCommand("Print.ExportAllLayoutsAsPDF")\n')
+  M.activate(); M.menu({ "Script", "Run Last Script" })
+  local s, ok = "", false
+  for i = 1, 480 do
+    M.sleep(0.5); s = M.logSince(p0)
+    if s:find("notifyPostCommandExecute: Print%.ExportAllLayoutsAsPDF") then ok = true; break end
+    for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
+      local b = M.find(x, "AXButton", "^Overwrite$", 5); if b then M.press(b) end
+    end
+  end
+  return ok, s:match("Exporting PDF to ([^\n]+)"), count(s, "Exporting PDF to")
+end
+
+---------------------------------------------------------------- menus
+-- Every menu item as {path = {...}, enabled = bool}. Used to discover features.
+function M.menuTree()
+  local out = {}
+  local function walk(items, path)
+    for _, it in ipairs(items or {}) do
+      local t = it.AXTitle
+      if t and t ~= "" then
+        local p = {}; for i, x in ipairs(path) do p[i] = x end; p[#p + 1] = t
+        if it.AXChildren and it.AXChildren[1] and #it.AXChildren[1] > 0 then walk(it.AXChildren[1], p)
+        else out[#out + 1] = { path = p, enabled = it.AXEnabled == true, shortcut = it.AXMenuItemCmdChar ~= "" and it.AXMenuItemCmdChar or nil } end
+      end
+    end
+  end
+  walk(M.app():getMenuItems(), {})
+  return out
+end
+
+-- Select a menu item; accepts "..." or "…" in titles.
+function M.selectMenu(path)
+  local app = M.app()
+  if app:selectMenuItem(path) then return true end
+  local alt = {}
+  for i, x in ipairs(path) do alt[i] = x:find("…", 1, true) and x:gsub("…", "...") or x:gsub("%.%.%.$", "…") end
+  return app:selectMenuItem(alt) and true or false
+end
+
+---------------------------------------------------------------- dialogs
+-- Dialogs are driven by the AXIdentifier of their controls (stable, unlike positions or titles).
+function M.findWindow(title, tries)
+  for _ = 1, tries or 20 do
+    for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do if A(x, "AXTitle") == title then return x end end
+    M.sleep(0.25)
+  end
+end
+
+local function shortId(e) local i = A(e, "AXIdentifier") or ""; return i:match("([^%.]+)$") or i end
+
+function M.control(w, id)
+  for _, e in ipairs(M.findAll(w, nil, nil, 14, 4000)) do
+    local i = A(e, "AXIdentifier") or ""
+    if i == id or shortId(e) == id then return e end
+  end
+end
+
+-- Items of the open pop-up menu. Qt shows each pop-up as an untitled window and keeps closed ones in
+-- the window list, so only the frontmost untitled window with items counts.
+local function popupItems()
+  local t = {}
+  for _, win in ipairs(A(M.axapp(), "AXWindows") or {}) do
+    local title = A(win, "AXTitle")
+    if title == nil or title == "" then
+      for _, it in ipairs(M.findAll(win, "AXMenuItem", nil, 8, 3000)) do t[#t + 1] = it end
+      if #t > 0 then return t end   -- AXWindows is front to back: the first one is the open menu,
+    end                             -- later ones are closed menus Qt keeps alive
+  end
+  return t
+end
+
+function M.menuOptions(e)
+  e:performAction("AXShowMenu"); M.sleep(0.5)
+  local o = {}; for _, it in ipairs(popupItems()) do o[#o + 1] = A(it, "AXTitle") end
+  hs.eventtap.keyStroke({}, "escape", 20000); M.sleep(0.2)
+  return o
+end
+
+-- Controls of a dialog: {id, role, title, value, enabled[, options]}.
+function M.dialogState(w, withOptions)
+  local out = {}
+  for _, e in ipairs(M.findAll(w, nil, nil, 14, 4000)) do
+    local id = shortId(e)
+    local role = A(e, "AXRole")
+    if id ~= "" and role ~= "AXStaticText" and role ~= "AXGroup" then
+      local c = { id = id, role = role, title = A(e, "AXTitle"), value = A(e, "AXValue"), enabled = A(e, "AXEnabled") }
+      if type(c.value) == "userdata" or type(c.value) == "table" then c.value = tostring(c.value) end
+      if withOptions and role == "AXMenuButton" and c.enabled then c.options = M.menuOptions(e) end
+      out[#out + 1] = c
+    elseif role == "AXStaticText" then
+      out[#out + 1] = { id = id, role = role, value = A(e, "AXValue") }
+    end
+  end
+  return out
+end
+
+local function pressTitled(w, title)
+  for _, e in ipairs(M.findAll(w, "AXButton", nil, 14)) do
+    if A(e, "AXTitle") == title then e:performAction("AXPress"); return true end
+  end
+  return false
+end
+M.pressTitled = pressTitled
+
+-- True only if keyboard focus is in `e` (or inside it) and in a dialog, not in a score window.
+function M.typingSafe(e)
+  local f = A(M.axapp(), "AXFocusedUIElement")
+  if not f then return false end
+  local x, hops = f, 0
+  while x and hops < 6 do
+    if x == e then
+      local win = A(f, "AXWindow")
+      return not (A(win, "AXTitle") or ""):find("^Flow ")
+    end
+    x = A(x, "AXParent"); hops = hops + 1
+  end
+  return false
+end
+
+-- Stop playback if it was toggled on since `pos` (odd number of Play.StartOrStop in the log).
+function M.stopIfPlaying(pos)
+  local s = M.logSince(pos)
+  local n = 0
+  for _ in s:gmatch("Executing command: Play%.StartOrStop") do n = n + 1 end
+  if n % 2 == 1 then M.cmd({ "Play.Stop" }, 10); return true end
+  return false
+end
+
+-- Set one control. Menu buttons take the item title; check boxes and radio-like buttons take
+-- true/false (radio groups: set the one that should be on); buttons are pressed; anything else
+-- gets its AXValue set, falling back to typing.
+function M.setControl(w, id, value)
+  local e = M.control(w, id)
+  if not e then return false, "no control " .. id end
+  local role = A(e, "AXRole")
+  if role == "AXMenuButton" or role == "AXPopUpButton" then
+    -- Always choose from the menu: Qt does not always refresh AXTitle, so the title can be stale.
+    local seen = {}
+    for attempt = 1, 3 do
+      e:performAction("AXShowMenu"); M.sleep(0.4 * attempt)
+      seen = {}
+      for _, it in ipairs(popupItems()) do
+        local t = A(it, "AXTitle"); seen[#seen + 1] = tostring(t)
+        if t == value then it:performAction("AXPress"); M.sleep(0.4); return true end
+      end
+      hs.eventtap.keyStroke({}, "escape", 20000); M.sleep(0.3)
+    end
+    return false, "no option '" .. tostring(value) .. "' in " .. id .. " (options: " .. table.concat(seen, ", ") .. ")"
+  elseif role == "AXCheckBox" or role == "AXRadioButton" then
+    local want = (value == true or value == 1 or value == "1" or value == "on" or value == "true") and 1 or 0
+    if A(e, "AXValue") ~= want then e:performAction("AXPress"); M.sleep(0.3) end
+    if A(e, "AXValue") ~= want then return false, id .. " did not change (radio group? set the other button)" end
+    return true
+  elseif role == "AXButton" then
+    e:performAction("AXPress"); M.sleep(0.4); return true
+  else
+    pcall(function() e:setAttributeValue("AXValue", tostring(value)) end)
+    if tostring(A(e, "AXValue")) ~= tostring(value) then
+      -- Typing is the last resort and only into this control: keystrokes that reach the score are
+      -- Dorico shortcuts (space = play, letters = notes and commands).
+      pcall(function() e:setAttributeValue("AXFocused", true) end); M.sleep(0.2)
+      if not M.typingSafe(e) then return false, id .. ": value not accepted and focus is not in the field" end
+      hs.eventtap.keyStroke({ "cmd" }, "a", 20000); hs.eventtap.keyStrokes(tostring(value)); hs.eventtap.keyStroke({}, "tab", 20000)
+      M.sleep(0.3)
+    end
+    if tostring(A(e, "AXValue")) ~= tostring(value) then return false, id .. " is " .. tostring(A(e, "AXValue")) end
+    return true
+  end
+end
+
+-- Open a dialog from the menu, apply settings in order, press `confirm` (default "OK"; false = leave
+-- open, "Cancel" = inspect only), and wait for the command it triggers in application.log.
+-- settings: list of {controlId, value}. Returns a table (encode with hs.json).
+function M.dialog(menuPath, title, settings, confirm, waitCommand, timeout)
+  M.activate()
+  local pos = logsize()
+  if not M.findWindow(title, 1) then
+    if not M.selectMenu(menuPath) then return { ok = false, error = "menu item not found: " .. table.concat(menuPath, " > ") } end
+  end
+  local w = M.findWindow(title)
+  if not w then return { ok = false, error = "dialog '" .. title .. "' did not open" } end
+  local report = {}
+  for _, s in ipairs(settings or {}) do
+    local ok, err = M.setControl(w, s[1], s[2])
+    report[#report + 1] = { id = s[1], value = s[2], ok = ok, error = err }
+    if not ok then pressTitled(w, "Cancel"); return { ok = false, error = err, report = report } end
+  end
+  local state = M.dialogState(w)
+  if confirm == false then return { ok = true, state = state, report = report, left_open = true } end
+  pressTitled(w, confirm or "OK")
+  local cmds = {}
+  local t_end = hs.timer.secondsSinceEpoch() + (timeout or 150)
+  while hs.timer.secondsSinceEpoch() < t_end do
+    local s = M.logSince(pos)
+    cmds = {}
+    for c in s:gmatch("notifyPostCommandExecute: ([^\n]-) %(%d+ ms%)") do cmds[#cmds + 1] = c end
+    local done = (waitCommand == nil and #cmds > 0 and not M.findWindow(title, 1))
+    for _, c in ipairs(cmds) do if waitCommand and c:find(waitCommand, 1, true) then done = true end end
+    if done or (confirm == "Cancel" and not M.findWindow(title, 1)) then break end
+    M.sleep(0.25)
+  end
+  local stopped = M.stopIfPlaying(pos)
+  return { ok = true, state = state, report = report, commands = cmds, errors = M.logErrors(M.logSince(pos)), stopped_playback = stopped }
+end
+
+-- Open a dialog, describe every control (with the options of each menu button), then cancel.
+function M.inspectDialog(menuPath, title)
+  M.activate()
+  if not M.findWindow(title, 1) and not M.selectMenu(menuPath) then return { ok = false, error = "menu item not found" } end
+  local w = M.findWindow(title)
+  if not w then return { ok = false, error = "dialog '" .. title .. "' did not open" } end
+  local st = M.dialogState(w, true)
+  pressTitled(w, "Cancel")
+  return { ok = true, title = title, menu = menuPath, controls = st }
+end
+
+---------------------------------------------------------------- learning from the log
+M.logsize = logsize
+-- Commands Dorico executed since a log position (from M.logsize()), with parameters when logged.
+function M.commandsSince(pos)
+  local out = {}
+  for c, ms in M.logSince(pos):gmatch("notifyPostCommandExecute: ([^\n]-) %((%d+) ms%)") do out[#out + 1] = { command = c, ms = tonumber(ms) } end
+  return out
+end
+
+---------------------------------------------------------------- layouts
+-- The toolbar layout selector (QML combo box). Window.SwitchToLayout with LayoutID/LayoutName parameters
+-- runs without error but does not switch (6.2.40), and Dorico may open a project in a part layout.
+local function layoutCombo(w)
+  for _, e in ipairs(M.findAll(w, "AXMenuButton", nil, 8, 1500)) do
+    local id = A(e, "AXIdentifier") or ""
+    if id:find("upperContainer", 1, true) and id:find("ComboBox", 1, true) then return e end
+  end
+end
+function M.currentLayout()
+  local w = A(M.axapp(), "AXFocusedWindow"); local c = w and layoutCombo(w)
+  return c and A(c, "AXTitle")
+end
+
+-- Switch the front window to the layout `name`. maxSteps: at most this many Window > Next Layout steps
+-- (pass the project's layout count). The selector element is looked up again after every step: Qt
+-- replaces it when the layout changes, so a kept reference goes stale.
+function M.switchLayout(name, maxSteps)
+  M.activate()
+  local first = M.currentLayout()
+  if not first then return false, "layout selector not found" end
+  if first == name then return true end
+  local misses = 0
+  for _ = 1, maxSteps or 80 do
+    if not M.selectMenu({ "Window", "Next Layout" }) then return false, "Window > Next Layout not available" end
+    local t
+    for _ = 1, 8 do M.sleep(0.15); t = M.currentLayout(); if t then break end end
+    if t == name then return true end
+    if t == nil then misses = misses + 1; if misses >= 3 then return false, "cannot read the layout selector" end end
+    if t == first then return false, "no layout named '" .. name .. "' (cycled back to " .. first .. ")" end
+  end
+  return false, "layout '" .. name .. "' not reached in " .. tostring(maxSteps or 80) .. " steps"
+end
+
+---------------------------------------------------------------- new project from the Hub
+-- Window > Hub > Create New > Empty, with a time signature and number of bars (Hub options), then
+-- "Create project". Answers the playback-activation prompt with "Do Not Activate".
+-- opts: {num = 4, den = 4, bars = 2} (num/den other than the Hub's current values are not set yet).
+function M.newProject(opts)
+  opts = opts or {}
+  M.activate()
+  local function hubWin() for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do if (A(w, "AXTitle") or ""):find("Hub") then return w end end end
+  local hub = hubWin()
+  if not hub then M.selectMenu({ "Window", "Hub" }); M.sleep(2); hub = hubWin() end
+  if not hub then return nil, "Hub did not open" end
+  for _, e in ipairs(M.findAll(hub, "AXButton", nil, 14, 3000)) do if M.text(e) == "Create New" then e:performAction("AXPress") end end
+  M.sleep(1.2)
+  local function texts(t) local r = {} for _, e in ipairs(M.findAll(hub, "AXStaticText", nil, 18, 6000)) do if M.text(e) == t then r[#r + 1] = e end end return r end
+  local function click(e) local f = A(e, "AXFrame"); hs.eventtap.leftClick({ x = f.x + f.w / 2, y = f.y + f.h / 2 }); M.sleep(1) end
+  local e = texts("Empty"); if not e[1] then return nil, "no Empty category" end
+  click(e[1]); e = texts("Empty"); if not e[2] then return nil, "no Empty template" end
+  click(e[2])
+  local ts
+  for _, c in ipairs(M.findAll(hub, "AXCheckBox", nil, 18, 6000)) do if A(c, "AXTitle") == "Time signature:" then ts = c end end
+  if ts and (A(ts, "AXValue") == 1) ~= (opts.bars ~= nil) then ts:performAction("AXPress"); M.sleep(0.3) end
+  if opts.bars then
+    local inc; for _, c in ipairs(M.findAll(hub, "AXIncrementor", nil, 18, 6000)) do inc = c end
+    if inc then
+      pcall(function() inc:setAttributeValue("AXValue", tostring(opts.bars)) end)
+      local n = 0
+      while tonumber(A(inc, "AXValue")) ~= opts.bars and n < 200 do
+        inc:performAction(tonumber(A(inc, "AXValue")) > opts.bars and "AXDecrement" or "AXIncrement"); n = n + 1; M.sleep(0.03)
+      end
+    end
+  end
+  local before = {}; for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do before[A(w, "AXTitle") or ""] = true end
+  for _, b in ipairs(M.findAll(hub, "AXButton", nil, 18, 6000)) do if M.text(b) == "Create project" then b:performAction("AXPress") end end
+  for _ = 1, 40 do
+    M.sleep(0.5)
+    for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
+      local t = A(x, "AXTitle") or ""
+      if t == "Activate Project for Playback" then M.press(M.find(x, "AXButton", "Do Not Activate", 6)) end
+      if (t:find("^Flow %d+ in ") or t:find("^Untitled Project %d+$")) and not before[t] then return t end
+    end
+  end
+  return nil, "no new project window"
+end
+
+---------------------------------------------------------------- transpose (dialog preset)
+-- Transpose the selection (selectAll: everything) by the interval from one note to another, using the
+-- dialog's "Calculate interval" section. Its menus are fixed lists; the Interval/Quality menus are not
+-- reliable through accessibility (the Quality menu shows a changing subset of qualities).
+-- from/to: {name="C", accidental="Natural", octave="4"}.
+function M.transpose(from, to, selectAll)
+  M.activate()
+  if selectAll ~= false then
+    -- menu items, not keystrokes: after a view change the keyboard focus may not be in the score
+    M.selectMenu({ "Edit", "Select None" }); M.sleep(0.3)
+    if not M.selectMenu({ "Edit", "Select All" }) then return { ok = false, error = "Edit > Select All not available" } end
+    M.sleep(1.0)
+  end
+  local settings = {
+    { "transposeByQualityButton", true },
+    { "sourceNoteName", from.name }, { "sourceNoteAccidental", from.accidental or "Natural" }, { "sourceNoteOctave", tostring(from.octave) },
+    { "destNoteName", to.name }, { "destNoteAccidental", to.accidental or "Natural" }, { "destNoteOctave", tostring(to.octave) },
+    { "applyCalculation", true },
+  }
+  return M.dialog({ "Write", "Transpose..." }, "Transpose", settings, "OK", "Edit.TransposeSelection")
+end
+
+return M

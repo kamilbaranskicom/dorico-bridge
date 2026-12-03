@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "dorico-bridge": {
+      "command": "python3",
+      "args": ["-m", "dorico_bridge.mcp_server"],
+      "env": {
+        "DORICO_BRIDGE_HS_BASE": "/Users/YOU/dorico-bridge-hs",
+        "DORICO_BRIDGE_DORICO_SCRIPT": "/Users/YOU/dorico-bridge-hs/dorico_command.lua",
+        "DORICO_BRIDGE_KNOWLEDGE": "/Users/YOU/.dorico-bridge/knowledge"
+      }
+    }
+  }
+}

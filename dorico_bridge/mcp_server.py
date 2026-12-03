@@ -1,0 +1,393 @@
+"""
+MCP server for dorico-bridge: gives an AI agent tools to inspect, analyse and edit Dorico projects
+and to drive a running Dorico.
+
+Run (stdio):   python3 -m dorico_bridge.mcp_server
+Requires:      pip install mcp
+Config (env):  DORICO_BRIDGE_HS_BASE   bridge folder of hammerspoon/doricobridge.lua (enables live tools via Hammerspoon)
+               DORICO_BRIDGE_REMOTE=1  use Dorico's Remote Control API for live commands
+
+All file tools take absolute paths of .dorico files and never overwrite their input:
+edits are written to `out_path` (a new file). Positions and bars are Dorico's displayed bar numbers.
+"""
+import json
+import os
+
+try:                                    # mcp >= 2
+    from mcp.server.mcpserver import MCPServer as _Server
+except ImportError:                     # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as _Server
+
+from .model import Project, pitch_name
+from . import ranges as _ranges, edit as _edit
+
+mcp = _Server("dorico-bridge")
+_cache = {}
+
+
+def _project(path):
+    st = os.stat(path)
+    key = (path, st.st_mtime, st.st_size)
+    if key not in _cache:
+        _cache.clear()
+        _cache[key] = Project(path)
+    return _cache[key]
+
+
+def _inst(p, name):
+    for i in p.instruments.values():
+        if name in (i.player_name, i.name, i.id):
+            return i
+    raise ValueError("unknown instrument/player %r; known: %s" % (name, sorted({i.player_name for i in p.instruments.values()})))
+
+
+def _guard(out_path, path):
+    if os.path.abspath(out_path) == os.path.abspath(path):
+        raise ValueError("out_path must differ from the input file (keep versions)")
+
+
+# ------------------------------------------------------------------ read
+
+@mcp.tool()
+def project_summary(path: str) -> str:
+    """Players, instruments (concert-pitch standard/advanced ranges, transposition), bars, time signatures, rehearsal marks."""
+    return json.dumps(_project(path).summary(), ensure_ascii=False)
+
+
+@mcp.tool()
+def list_notes(path: str, instrument: str, first_bar: str = "", last_bar: str = "") -> str:
+    """Notes of one player/instrument as 'bar:beat pitch duration' lines (concert pitch, C4 = middle C)."""
+    p = _project(path)
+    iid = _inst(p, instrument).id
+    lo = _edit.bar_position(p, first_bar) if first_bar else None
+    hi = None
+    if last_bar:
+        b = next(x for x in p.bars if x.label == str(last_bar))
+        hi = b.start + b.length
+    rows = ["%s %s %s" % (p.where(n.position), pitch_name(n.pitch, n.spelling), n.duration)
+            for n in p.notes(iid) if (lo is None or n.position >= lo) and (hi is None or n.position < hi)]
+    return "\n".join(rows[:2000]) or "(no notes)"
+
+
+@mcp.tool()
+def check_ranges(path: str, transpose_semitones: int = 0, errors_only: bool = False) -> str:
+    """
+    Find notes outside each instrument's range, optionally as if the piece were transposed first
+    (e.g. -3 = minor third down; the file is not changed). Returns JSON issues, each with ranked proposals:
+    octave (move the phrase), swap (re-voice with another instrument of the section), reassign (give the
+    phrase to a resting instrument), octave_notes (last resort).
+    """
+    r = _ranges.check_ranges(_project(path), transpose=transpose_semitones, include_warnings=not errors_only)
+    return json.dumps(r, ensure_ascii=False)
+
+
+@mcp.tool()
+def compare_transpositions(path: str, semitones: list[int]) -> str:
+    """Count range problems for several global transpositions (e.g. [-3, 9]) to choose the best one."""
+    return json.dumps(_ranges.compare_transpositions(_project(path), semitones), ensure_ascii=False)
+
+
+@mcp.tool()
+def dump_tree(path: str, prefix: str = "kScore", depth: int = 2) -> str:
+    """Raw view of the score.dtn tree under a path prefix (e.g. 'kScore/idGenerators'). For exploring the format."""
+    d = _project(path).doc
+    out = []
+
+    def walk(n, pth):
+        here = pth + "/" + d.name(n) if pth else d.name(n)
+        if not (here.startswith(prefix) or prefix.startswith(here)):
+            return
+        if here.startswith(prefix):
+            lvl = here.count("/") - prefix.count("/")
+            out.append("  " * lvl + (d.name(n) + " = " + repr(d.val(n)) if n[0] == "a" else d.name(n)))
+            if lvl >= depth or len(out) > 3000:
+                return
+        for c in d.children(n):
+            walk(c, here)
+    walk(d.root, "")
+    return "\n".join(out)
+
+# ------------------------------------------------------------------ edit (writes a new file)
+
+@mcp.tool()
+def shift_notes(path: str, out_path: str, instrument: str, first_bar: str, last_bar: str, semitones: int,
+                only_outside_range: bool = False) -> str:
+    """Move one instrument's notes in a bar range by whole octaves (+-12, +-24). Writes out_path."""
+    _guard(out_path, path)
+    p = Project(path)
+    n = _edit.shift_notes(p, _inst(p, instrument).id, first_bar, last_bar, semitones, only_outside_range)
+    p.doc.save(out_path)
+    return "%d note(s) moved %+d semitones; written %s" % (n, semitones, out_path)
+
+
+@mcp.tool()
+def add_breaks(path: str, out_path: str, layout: str, bars: list[str], frame_break: bool = False) -> str:
+    """Add system (or frame) breaks before the given bars in one layout. Writes out_path."""
+    _guard(out_path, path)
+    p = Project(path)
+    added = _edit.add_system_breaks(p, layout, bars, "kFrameBreak" if frame_break else "kSystemBreak")
+    p.doc.save(out_path)
+    return "added before bars %s; written %s" % (added, out_path)
+
+
+@mcp.tool()
+def set_chord_symbols(path: str, out_path: str, player: str, mode: str) -> str:
+    """Chord symbols for a player: 'show', 'hide' or 'default' (rhythm section only). Writes out_path."""
+    _guard(out_path, path)
+    p = Project(path)
+    if not _edit.set_chord_symbols(p, player, mode):
+        raise ValueError("unknown player %r" % player)
+    p.doc.save(out_path)
+    return "written %s" % out_path
+
+# ------------------------------------------------------------------ live Dorico
+
+def _hs():
+    """
+    Hammerspoon transport from the environment:
+      DORICO_BRIDGE_HS_BASE       bridge folder as seen by this process (required)
+      DORICO_BRIDGE_HS_MAC_BASE   the same folder as seen by the Mac (if different, e.g. from a VM)
+      DORICO_BRIDGE_HS_MODULE     path of hammerspoon/doricobridge.lua on the Mac
+      DORICO_BRIDGE_DORICO_SCRIPT Lua file Dorico runs on Script > Run Last Script
+    """
+    from .live import Hammerspoon
+    base = os.environ.get("DORICO_BRIDGE_HS_BASE")
+    if not base:
+        raise RuntimeError("live tools need DORICO_BRIDGE_HS_BASE (Hammerspoon bridge folder)")
+    return Hammerspoon(base, mac_base=os.environ.get("DORICO_BRIDGE_HS_MAC_BASE"),
+                       module=os.environ.get("DORICO_BRIDGE_HS_MODULE"),
+                       dorico_script=os.environ.get("DORICO_BRIDGE_DORICO_SCRIPT"))
+
+
+def _mac_path(path):
+    """Map a local path to the Mac's view: DORICO_BRIDGE_PATH_MAP='<local prefix>=<mac prefix>'."""
+    m = os.environ.get("DORICO_BRIDGE_PATH_MAP")
+    if m and "=" in m:
+        loc, mac = m.split("=", 1)
+        if path.startswith(loc):
+            return mac + path[len(loc):]
+    return path
+
+
+def _knowledge():
+    from .knowledge import Knowledge
+    return Knowledge()
+
+
+@mcp.tool()
+def capabilities(layer: str = "", status: str = "") -> str:
+    """
+    What the bridge can do: built-in capabilities plus what it has learned (dialogs, commands).
+    layer: file | live | learn; status: verified | implemented | recipe | learned.
+    'recipe' = known to work (spec ids, notes) but not yet a tool: do it with dump_tree/edit tools or ask.
+    """
+    from .catalog import catalog
+    return json.dumps(catalog(_knowledge(), layer or None, status or None), ensure_ascii=False)
+
+
+@mcp.tool()
+def dorico_command(commands: list[str]) -> str:
+    """
+    Run Dorico commands in the active project, in order, e.g. ["Edit.SelectAll", "Print.ExportAllLayoutsAsPDF"].
+    Names: find_commands(). Executed != succeeded: check the result (file, log, PDF).
+    """
+    if os.environ.get("DORICO_BRIDGE_REMOTE"):
+        from .live import RemoteControl
+        rc = RemoteControl()
+        rc.connect()
+        try:
+            return json.dumps(rc.command(*commands), ensure_ascii=False)
+        finally:
+            rc.close()
+    return _hs().command(*commands)[1]
+
+
+@mcp.tool()
+def dorico_open(path: str) -> str:
+    """Open a project in Dorico. Work on copies; one project at a time."""
+    return _hs().open(_mac_path(path))[1]
+
+
+@mcp.tool()
+def dorico_close_all(discard_changes: bool = False) -> str:
+    """Close every open project. Unsaved changes are kept (close cancelled) unless discard_changes=true."""
+    return _hs().close_all(discard=True if discard_changes else [])[1]
+
+
+@mcp.tool()
+def dorico_save() -> str:
+    """Save the active project (File > Save)."""
+    return _hs().save()[1]
+
+
+@mcp.tool()
+def dorico_export_pdf() -> str:
+    """Export every layout of the active project to PDF (Dorico's current export folder)."""
+    return _hs().export_pdf()[1]
+
+
+@mcp.tool()
+def dorico_switch_layout(name: str) -> str:
+    """Show layout `name` (e.g. 'Full score') in the front window. Projects may open in a part layout."""
+    ok, err = _hs().switch_layout(name)
+    return "ok" if ok else "failed: %s" % err
+
+
+@mcp.tool()
+def dorico_dialog(menu: list[str], title: str, settings: list[list], confirm: str = "OK",
+                  wait_command: str = "") -> str:
+    """
+    Drive any dialog: open it from `menu` (e.g. ["Write", "Transpose..."]), set controls in order
+    (settings = [[control_id, value], ...]; ids from learn_dialog), press `confirm` ("OK", "Apply",
+    "Cancel", or "" to leave it open), wait for `wait_command` in the log. Menu buttons take the item
+    title, check boxes true/false, buttons are pressed. Returns the dialog state and executed commands.
+    """
+    r = _hs().dialog(menu, title, [tuple(x) for x in settings], confirm or None, wait_command or None)
+    return json.dumps(r, ensure_ascii=False)
+
+
+@mcp.tool()
+def dorico_transpose(interval: str, direction: str) -> str:
+    """Write > Transpose on everything in the CURRENT layout and view (interval m3, P5, ...; up/down).
+    Condensed staves are not edited by Dorico: prefer transpose_score for whole projects."""
+    return json.dumps(_hs().transpose(interval, direction), ensure_ascii=False)
+
+
+@mcp.tool()
+def transpose_score(path: str, interval: str, direction: str, layout: str = "Full score") -> str:
+    """
+    Transpose a whole project in Dorico on a NEW copy (original untouched), verify that every pitched note
+    moved by the interval, and run the range check with proposals. path: local path of the project.
+    Requires no other project open in Dorico.
+    """
+    from .workflows import transpose_score as ts
+    r = ts(_hs(), path, interval, direction, mac_path=_mac_path(path), layout=layout)
+    return json.dumps(r, ensure_ascii=False, default=str)
+
+
+# ------------------------------------------------------------------ learning
+
+@mcp.tool()
+def learn_menu_tree() -> str:
+    """Read every Dorico menu item (path, enabled, shortcut) into the knowledge base. Returns the count."""
+    h = _hs()
+    k = _knowledge()
+    k.version = h.dorico_version()
+    tree = h.menu_tree()
+    return "%d menu items stored (Dorico %s)" % (k.store_menus(tree), k.version)
+
+
+@mcp.tool()
+def find_menu(text: str) -> str:
+    """Menu paths containing `text` (from learn_menu_tree)."""
+    return json.dumps(_knowledge().find_menu(text), ensure_ascii=False)
+
+
+@mcp.tool()
+def learn_dialog(menu: list[str], title: str, name: str = "") -> str:
+    """Open a dialog, record every control (AXIdentifier, role, value, menu options), cancel it, store it."""
+    h = _hs()
+    k = _knowledge()
+    k.version = h.dorico_version()
+    d = h.inspect_dialog(menu, title)
+    if not d or not d.get("ok"):
+        return "failed: %s" % (d or {}).get("error")
+    return json.dumps(k.store_dialog(name or title, d), ensure_ascii=False)
+
+
+@mcp.tool()
+def learn_command_names() -> str:
+    """
+    Store every Dorico command name with its required/optional parameter names in the knowledge base.
+    Source: the Remote Control API (official; needs Remote Control on, Allow once); fallback: names read
+    from the application files (no parameters). Run once per Dorico version.
+    """
+    h = _hs()
+    k = _knowledge()
+    k.version = h.dorico_version()
+    try:
+        cmds = h.remote_commands()
+        k.add_command_list(cmds)
+        return "%d commands (%d with parameters) from the Remote Control API" % (
+            len(cmds), sum(1 for c in cmds if c.get("requiredParameters") or c.get("optionalParameters")))
+    except Exception as e:  # noqa: BLE001
+        names = h.app_command_names()
+        k.add_commands(names, "application")
+        return "%d command names from the application files (Remote Control unavailable: %s)" % (len(names), str(e)[:120])
+
+
+@mcp.tool()
+def dorico_remote(requests: list[dict]) -> str:
+    """
+    Raw Remote Control API: e.g. [{"message": "getstatus"}, {"message": "getlayouts"},
+    {"message": "getflows"}, {"command": "Edit.SelectAll"}]. Runs on the Mac through Hammerspoon.
+    """
+    return json.dumps(_hs().remote(requests), ensure_ascii=False)[:100000]
+
+
+@mcp.tool()
+def record_start() -> str:
+    """Start watching: returns a mark. Ask the user to do something in Dorico, then call record_stop(mark)."""
+    return str(_hs().log_mark())
+
+
+@mcp.tool()
+def record_stop(mark: int) -> str:
+    """Commands Dorico executed since `mark` (with parameters when Dorico logs them); stored as learned."""
+    h = _hs()
+    cmds = h.commands_since(int(mark))
+    k = _knowledge()
+    k.version = h.dorico_version()
+    k.add_commands(cmds, "observed")
+    return json.dumps(cmds, ensure_ascii=False)
+
+
+@mcp.tool()
+def learn_begin(source_path: str, name: str) -> str:
+    """
+    Start a guided learning session: the bridge copies the project into <dir>/_learning/<name>/, opens the
+    copy, saves a 'before' state and marks Dorico's log. Then ask the user to do ONE thing in Dorico by hand
+    (the feature to learn) and call learn_end. Requires no other project open.
+    """
+    from .workflows import learn_begin as lb
+    return json.dumps(lb(_hs(), _knowledge(), source_path, name, _mac_path(source_path)), ensure_ascii=False)
+
+
+@mcp.tool()
+def learn_end(name: str, description: str = "") -> str:
+    """
+    Finish a learning session: the commands Dorico executed (with parameters), save, tree diff before/after,
+    and a draft FINDING.md (spec entry as Hypothesis, catalog/KNOWLEDGE drafts, checklist). Read the finding,
+    then turn it into a spec property, a check, or a bridge function.
+    """
+    from .workflows import learn_end as le
+    return json.dumps(le(_hs(), _knowledge(), name, description), ensure_ascii=False)
+
+
+@mcp.tool()
+def find_commands(text: str) -> str:
+    """Known command names containing `text`, with parameter examples and where they were seen."""
+    return json.dumps(_knowledge().find_commands(text), ensure_ascii=False)
+
+
+@mcp.tool()
+def diff_projects(before: str, after: str, member: str = "score.dtn") -> str:
+    """Tree diff of two project files: what Dorico changed. Use with record_start/stop to map a UI action
+    to the file format (then add a property to dorico-file-format)."""
+    from .diff import diff
+    lines = [l for l in diff(before, after, member) if not any(x in l for x in ("/playModeData", "/printingModeData"))]
+    return "\n".join(lines[:2000]) + ("\n... %d more" % (len(lines) - 2000) if len(lines) > 2000 else "")
+
+
+@mcp.tool()
+def add_note(topic: str, text: str, status: str = "observed") -> str:
+    """Record a finding about Dorico (status confirmed | observed | hypothesis) in the knowledge base."""
+    return "note %d" % _knowledge().add_note(topic, text, status)
+
+
+def main():
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

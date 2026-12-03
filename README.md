@@ -1,0 +1,127 @@
+# dorico-bridge
+
+Tools that let scripts and AI agents work with Steinberg Dorico projects: read and analyse them, edit
+them safely, drive a running Dorico, and learn new parts of Dorico as they go.
+
+The file-format knowledge comes from the separate specification
+[**dorico-file-format**](../dorico-file-format) (SPEC.md). Capabilities here cite its property ids.
+
+## What it can do
+
+`dorico-bridge caps` (CLI) or the `capabilities` MCP tool lists everything, with status and the Dorico
+version it was tested in:
+
+| Layer | Examples |
+|---|---|
+| **file** (no Dorico needed) | project summary; notes with displayed bar:beat; range check with ranked fixes (octave, swap within section, reassign); compare transpositions; system/frame breaks; rehearsal-mark suffixes; chord-symbol visibility; octave shifts; tree dump and diff |
+| **live** (Dorico running) | open / close / save / export PDF; any Dorico command; switch layout; drive any dialog by control id; Write › Transpose by interval; **transpose a whole project, verify every note and check ranges** in one call |
+| **learn** | menu tree; dialog inspection (every control and option); recording what the user does (commands from Dorico's log); command names from the application files; tree diff of before/after files; guided learning sessions; notes |
+
+Status: `verified` (tested end to end), `implemented` (parts tested), `recipe` (done before by hand or by
+project scripts, spec ids given, not yet a function), `learned` (discovered at run time).
+
+## Example: the agent task "transpose down a minor third, check ranges, propose fixes"
+
+```sh
+dorico-bridge transpose-score Song.dorico m3 down --base ~/dorico-bridge-hs
+```
+
+1. copies `Song.dorico` to `Song_TR-m3.dorico` (the original is never touched);
+2. opens the copy in Dorico and switches to the full score (projects can open in a part);
+3. switches to Galley View, where every instrument has its own staff (Dorico does not edit condensed
+   staves; `--editable condensing` switches condensing off instead), and back to Page View afterwards;
+4. Write › Transpose, interval set through the dialog's "Calculate interval" fields;
+5. saves (confirmed by `File.Save` in Dorico's log), reads the file and checks that every pitched note moved by exactly −3 semitones;
+6. runs the range check: every note outside an instrument's range, grouped into phrases, with fixes.
+
+Output: JSON report + text report, e.g.
+`[ERROR] Bassoon 2 bars 42-50 in REF1: 9 note(s) out of range Bb1-A4 … Move Bassoon 2 bars 42-51 an octave up`.
+
+## Install
+
+```sh
+pip install -e .            # Python 3.9+, no dependencies for the library and CLI
+pip install mcp             # only for the MCP server
+```
+
+**Live control** uses [Hammerspoon](https://www.hammerspoon.org/) on the Mac that runs Dorico:
+
+1. Create a private bridge folder (e.g. `~/dorico-bridge-hs`). In `~/.hammerspoon/init.lua`:
+   ```lua
+   DORICO_BRIDGE_BASE = "/Users/you/dorico-bridge-hs"
+   dofile("/path/to/dorico-bridge/hammerspoon/runner.lua")
+   ```
+   The runner executes every `jobs/*.lua` file once; **anyone who can write to that folder can run code
+   on your Mac**, so keep it private.
+2. A menu-bar icon shows what the bridge is doing: 🎼 waiting, 🎼● working in Dorico (hands off the
+   keyboard and mouse), 🎼⏸ paused. Click it to pause: queued work waits, nothing new is sent to Dorico.
+3. In Dorico, run a small Lua file once with *Script › Run Script…*; the bridge then uses
+   *Run Last Script* to execute commands (pass that file as `--dorico-script`).
+4. Grant Hammerspoon Accessibility permission.
+
+Dorico's Remote Control API is used for status, flows, layouts, the official command list (with parameter
+names) and commands. It listens on 127.0.0.1 only, so the bridge runs its client on the Mac through
+Hammerspoon (`dorico-bridge live remote getstatus`, MCP `dorico_remote`). Turn it on in Dorico's
+Preferences and click "Allow" once; the session token is kept in `~/.dorico-bridge/session.json`.
+
+## MCP server
+
+```sh
+DORICO_BRIDGE_HS_BASE=/path/to/bridge python3 -m dorico_bridge.mcp_server
+```
+
+Optional: `DORICO_BRIDGE_HS_MAC_BASE`, `DORICO_BRIDGE_HS_MODULE`, `DORICO_BRIDGE_DORICO_SCRIPT` (when the
+agent runs in a VM that sees the folder under another path), `DORICO_BRIDGE_PATH_MAP=<local>=<mac>`,
+`DORICO_BRIDGE_KNOWLEDGE` (knowledge folder, default `~/.dorico-bridge/knowledge`).
+
+Tools: `capabilities`, file tools (`project_summary`, `list_notes`, `check_ranges`, `compare_transpositions`,
+`dump_tree`, `shift_notes`, `add_breaks`, `set_chord_symbols`, `diff_projects`), live tools
+(`dorico_open`, `dorico_close_all`, `dorico_save`, `dorico_export_pdf`, `dorico_command`,
+`dorico_switch_layout`, `dorico_dialog`, `dorico_transpose`, `transpose_score`), learning tools
+(`learn_menu_tree`, `find_menu`, `learn_dialog`, `learn_command_names`, `find_commands`, `record_start`,
+`record_stop`, `learn_begin`, `learn_end`, `add_note`).
+
+## Using it with Claude Code
+
+Both repositories carry a `CLAUDE.md` (principles, map, common tasks) and project skills in
+`.claude/skills/`: `dorico-task` (do a task safely and verify it) and `learn-dorico-feature` (teach the
+bridge something new); in dorico-file-format `add-format-property` and `check-dorico-version`. Copy
+`.mcp.json.example` to `.mcp.json`, fill in your paths, and Claude Code gets the MCP tools in this folder.
+A typical request: *"Teach the bridge to hide empty staves in the full score"* - Claude runs
+`learn_begin`, asks you to do it once in Dorico, reads the finding, and turns it into a property, a
+check and a capability.
+
+## Learning something new
+
+The bridge is built to be extended by the agent that uses it:
+
+0. **Guided**: `dorico-bridge learn begin PROJECT NAME` → do the one thing in Dorico → `learn end NAME`
+   writes `_learning/NAME/FINDING.md` (commands with parameters, tree diff, draft spec entry, checklist).
+1. **Find the UI**: `find_menu("condens")`, `learn_dialog(["Library","Layout Options..."], "Layout Options")`.
+2. **Find the command**: `record_start` → the user does it once by hand → `record_stop` gives the
+   command with its parameters; `find_commands("Layout")` searches known names.
+3. **Find the data**: save before and after, `diff_projects` shows the changed tree paths. Write the finding
+   into dorico-file-format as a new property (status Hypothesis), with a check.
+4. **Make it repeatable**: `dorico_dialog(...)` / `dorico_command(...)` for live steps, or a file edit;
+   once it works, add a function and a catalog entry (status verified, Dorico version).
+
+## Safety rules (built in)
+
+- File edits always write a new file; tools refuse `out_path == input`.
+- Live workflows work on copies and refuse to run while another project is open (they never close the
+  user's work).
+- No free typing into Dorico: keystrokes in a score are shortcuts (space = play, letters = notes). The
+  bridge types only into a dialog field after confirming the focus is there, and stops playback if an
+  action started it.
+- Every live step is checked against Dorico's `application.log`; results are checked by reading the saved file.
+
+See [KNOWLEDGE.md](KNOWLEDGE.md) for what was learned about driving Dorico.
+
+## Principles
+
+The bridge observes and drives Dorico through what any user has: its files, its menus and dialogs (macOS
+accessibility), its scripting and Remote Control features, its log, and text that ships in the
+application files (it reads command names from them on the user's own Mac; the list stays local). It does
+not decompile, disassemble, debug or patch Dorico; contributions must follow the same rule. The file-format side follows the principles of dorico-file-format.
+
+Not affiliated with Steinberg. Dorico is a trademark of Steinberg Media Technologies GmbH.

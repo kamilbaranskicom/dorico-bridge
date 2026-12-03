@@ -1,0 +1,416 @@
+"""
+Drive a running Dorico.
+
+Two transports:
+
+RemoteControl   Dorico's built-in Remote Control API (WebSocket, ws://127.0.0.1:4560; enable it in
+                Dorico > Preferences). The first connection shows an "Allow" prompt in Dorico; the session
+                token is stored in ~/.dorico-bridge/session.json and reused. Commands are Dorico command
+                strings ("Edit.SelectAll", "File.SaveAs?File=/path/x.dorico"). A "kOK" reply only means the
+                command was queued, not that it succeeded - verify results (log, saved file, export).
+                Must run on the Mac that runs Dorico (localhost only).
+
+Hammerspoon     A file queue run by hammerspoon/doricobridge.lua. Works from anywhere that can write into the
+                bridge folder (a VM, a sandbox, a synced folder). Besides Dorico commands it can open and
+                close projects, answer dialogs and export PDFs.
+
+Both expose .command(*cmds). Use whichever is available; for opening/closing projects use Hammerspoon.
+"""
+import base64
+import json
+import os
+import socket
+import struct
+import time
+import uuid
+
+# ------------------------------------------------------------------ Remote Control API
+
+class RemoteControl:
+    def __init__(self, host="127.0.0.1", port=4560, client_name="dorico-bridge",
+                 token_file=os.path.expanduser("~/.dorico-bridge/session.json"), timeout=30):
+        self.host, self.port, self.client_name, self.token_file, self.timeout = host, port, client_name, token_file, timeout
+        self.sock = None
+        self.pushed = []          # unsolicited messages (status, selectionchanged, ...)
+
+    # minimal RFC 6455 client (text frames, client masking) - no dependencies
+    def _open(self):
+        s = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        s.sendall(("GET / HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (self.host, self.port, key)).encode())
+        resp = b""
+        while b"\r\n\r\n" not in resp:
+            chunk = s.recv(4096)
+            if not chunk:
+                raise ConnectionError("WebSocket handshake failed")
+            resp += chunk
+        if b" 101 " not in resp.split(b"\r\n")[0]:
+            raise ConnectionError("WebSocket upgrade refused: %r" % resp[:200])
+        self.sock = s
+
+    def _send(self, obj):
+        data = json.dumps(obj).encode()
+        hdr = bytearray([0x81])
+        n = len(data)
+        if n < 126:
+            hdr.append(0x80 | n)
+        elif n < 65536:
+            hdr += bytes([0x80 | 126]) + struct.pack(">H", n)
+        else:
+            hdr += bytes([0x80 | 127]) + struct.pack(">Q", n)
+        mask = os.urandom(4)
+        hdr += mask
+        self.sock.sendall(bytes(hdr) + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def _recv_exact(self, n):
+        buf = b""
+        while len(buf) < n:
+            chunk = self.sock.recv(n - len(buf))
+            if not chunk:
+                raise ConnectionError("connection closed by Dorico")
+            buf += chunk
+        return buf
+
+    def _recv(self):
+        msg = b""
+        while True:
+            b0, b1 = self._recv_exact(2)
+            op, n = b0 & 0x0F, b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._recv_exact(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._recv_exact(8))[0]
+            mask = self._recv_exact(4) if b1 & 0x80 else None
+            payload = self._recv_exact(n)
+            if mask:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            if op == 0x8:
+                raise ConnectionError("Dorico closed the connection")
+            if op == 0x9:                       # ping -> pong
+                self.sock.sendall(bytes([0x8A, len(payload)]) + payload)
+                continue
+            msg += payload
+            if b0 & 0x80:
+                return json.loads(msg.decode() or "null")
+
+    def _load_token(self):
+        try:
+            return json.load(open(self.token_file)).get("sessionToken")
+        except (OSError, ValueError):
+            return None
+
+    def _save_token(self, token):
+        os.makedirs(os.path.dirname(self.token_file), exist_ok=True)
+        json.dump({"sessionToken": token, "saved": time.time()}, open(self.token_file, "w"))
+
+    def connect(self):
+        """Handshake: connect -> (Allow in Dorico) -> sessiontoken -> acceptsessiontoken. Reuses a stored token."""
+        self._open()
+        token = self._load_token()
+        hello = {"message": "connect", "clientName": self.client_name, "handshakeVersion": "1.0"}
+        if token:
+            hello["sessionToken"] = token
+        self._send(hello)
+        deadline = time.time() + max(self.timeout, 120)      # leave time to click "Allow"
+        while time.time() < deadline:
+            m = self._recv()
+            kind = (m or {}).get("message", "")
+            if kind == "sessiontoken" or "sessionToken" in (m or {}):
+                token = m.get("sessionToken")
+                self._save_token(token)
+                self._send({"message": "acceptsessiontoken", "sessionToken": token})
+                return self._settle()
+            if kind == "response" and (m.get("code") == "kConnected" or m.get("code") == "kOK"):
+                return m
+            self.pushed.append(m)
+        raise TimeoutError("no session token from Dorico (was the Allow prompt answered?)")
+
+    def _settle(self):
+        """After acceptsessiontoken Dorico may answer with a response; read it if it comes quickly."""
+        self.sock.settimeout(3)
+        try:
+            return self._recv()
+        except (socket.timeout, OSError):
+            return None
+        finally:
+            self.sock.settimeout(self.timeout)
+
+    def request(self, message, **fields):
+        """Send a request ('getstatus', 'getappinfo', 'getcommands', 'getflows', 'getlayouts', ...) and return the reply."""
+        self._send(dict(message=message, **fields))
+        while True:
+            m = self._recv()
+            if m and m.get("message") in ("status", "selectionchanged") and message != "getstatus":
+                self.pushed.append(m)
+                continue
+            return m
+
+    def command(self, *cmds):
+        """Run Dorico commands in order. Returns the replies ('kOK' = queued, not proof of success)."""
+        return [self.request("command", command=c) for c in cmds]
+
+    def close(self):
+        if self.sock:
+            try:
+                self._send({"message": "disconnect"})
+            except OSError:
+                pass
+            self.sock.close()
+            self.sock = None
+
+# ------------------------------------------------------------------ Hammerspoon file queue
+
+def _lua(s):
+    """Python str -> Lua string literal (JSON escapes are valid Lua; keep UTF-8 as is, Lua has no \\uXXXX)."""
+    return json.dumps(s, ensure_ascii=False)
+
+
+class Hammerspoon:
+    """
+    Talks to hammerspoon/doricobridge.lua through <base>/jobs and <base>/out.
+    base      the bridge folder as seen by THIS process (on the Mac itself, or a mounted/synced copy)
+    mac_base  the same folder as seen by the Mac (defaults to base)
+    module    path of doricobridge.lua on the Mac (defaults to <mac_base>/doricobridge.lua)
+    dorico_script  the Lua file Dorico runs on Script > Run Last Script (defaults to <mac_base>/dorico_command.lua;
+                   run that file once with Script > Run Script... so Dorico remembers it)
+    """
+
+    def __init__(self, base, mac_base=None, module=None, dorico_script=None, timeout=170):
+        self.base, self.timeout = base, timeout
+        self.dorico_script = dorico_script
+        self.mac_base = mac_base or base
+        self.module = module or self.mac_base.rstrip("/") + "/doricobridge.lua"
+
+    def state(self):
+        """'idle', 'busy', 'paused' (menu-bar switch of the runner) or 'unknown'."""
+        try:
+            with open(os.path.join(self.base, "out", "_state.txt")) as f:
+                return f.read().strip() or "unknown"
+        except OSError:
+            return "unknown"
+
+    def run(self, lua_body, timeout=None, name=None):
+        """Run Lua in Hammerspoon. `DB` is bound to the doricobridge module. Returns (ok, text).
+        Refuses to queue anything while the user has paused the bridge (menu-bar icon)."""
+        if self.state() == "paused":
+            return False, "PAUSED: the user paused the bridge in the menu bar; nothing was sent to Dorico"
+        name = name or "job_" + time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6]
+        code = 'local DB = dofile(%s)\nDB.base = DB.base or %s\nDB.script = %s or (DB.base .. "/dorico_command.lua")\n%s\n' % (
+            _lua(self.module), _lua(self.mac_base), _lua(self.dorico_script) if self.dorico_script else "nil", lua_body)
+        tmp = os.path.join(self.base, "jobs", ".%s.tmp" % name)
+        with open(tmp, "w") as f:
+            f.write(code)
+        os.replace(tmp, os.path.join(self.base, "jobs", name + ".lua"))
+        out = os.path.join(self.base, "out", name + ".txt")
+        t_end = time.time() + (timeout or self.timeout)
+        while time.time() < t_end:
+            if os.path.exists(out):
+                time.sleep(0.3)
+                text = open(out).read()
+                return text.startswith("OK"), text.split("\n", 1)[1] if "\n" in text else text
+            time.sleep(0.5)
+        if self.state() == "paused":
+            return False, "PAUSED while waiting: job %s is queued and will run when the user resumes" % name
+        return False, "TIMEOUT (job %s still queued or running)" % name
+
+    # convenience wrappers ------------------------------------------------
+    def windows(self):
+        return self.run("return DB.windows()", 20)
+
+    def open(self, mac_path):
+        return self.run("local w, e = DB.open(%s); return w and 'opened' or ('ERROR ' .. tostring(e))" % _lua(mac_path), 200)
+
+    def close_all(self, discard=False):
+        arg = "true" if discard is True else "{" + ",".join(_lua(x) for x in (discard or [])) + "}"
+        return self.run("local ok, e = DB.closeAll(%s); return ok and 'closed' or ('ERROR ' .. tostring(e))" % arg, 120)
+
+    def command(self, *cmds, wait=30):
+        lst = "{" + ",".join(_lua(c) for c in cmds) + "}"
+        return self.run("local ok, log = DB.cmd(%s, %d); local e = DB.logErrors(log)\n"
+                        "return (ok and 'done' or 'NOT CONFIRMED') .. ' | log errors: ' .. #e .. '\\n' .. table.concat(e, '\\n')" % (lst, wait),
+                        wait + 30)
+
+    def save(self):
+        """File > Save; ok only if Dorico logged File.Save."""
+        ok, text = self.run("return DB.save() and 'saved' or 'NOT SAVED (no File.Save in the log)'", 90)
+        return ok and text.strip() == "saved", text
+
+    def export_pdf(self):
+        return self.run("local ok, dir, n = DB.exportPdf(); return tostring(ok) .. ' ' .. tostring(n) .. ' files, first: ' .. tostring(dir)", 260)
+
+    # discovery and generic dialogs ----------------------------------------
+    def call(self, lua_expr, timeout=None):
+        """Evaluate a Lua expression in Hammerspoon and decode its JSON result."""
+        ok, text = self.run("return hs.json.encode({v = %s}, false)" % lua_expr, timeout)
+        if not ok:
+            raise RuntimeError(text)
+        return json.loads(text.strip() or "{}").get("v")
+
+    def menu_tree(self):
+        """Every Dorico menu item: [{'path': [...], 'enabled': bool, 'shortcut': str|None}]."""
+        return self.call("DB.menuTree()", 60)
+
+    def inspect_dialog(self, menu, title):
+        """Open a dialog from the menu, list its controls (ids, roles, values, menu options), cancel it."""
+        return self.call("DB.inspectDialog(%s, %s)" % (_lua_list(menu), _lua(title)), 120)
+
+    def dialog(self, menu, title, settings, confirm="OK", wait_command=None, timeout=150):
+        """
+        Open a dialog, apply settings [(control_id, value), ...] in order, press `confirm`
+        ("OK", "Apply", "Cancel", or None to leave it open), wait for the command in the log.
+        """
+        sets = "{" + ",".join("{%s,%s}" % (_lua(k), _lua_value(v)) for k, v in settings) + "}"
+        conf = "false" if confirm is None else _lua(confirm)
+        wait = _lua(wait_command) if wait_command else "nil"
+        return self.call("DB.dialog(%s, %s, %s, %s, %s, %d)" % (_lua_list(menu), _lua(title), sets, conf, wait, timeout),
+                         timeout + 30)
+
+    def log_mark(self):
+        """Current size of application.log; pass to commands_since() later."""
+        return self.call("DB.logsize()", 20)
+
+    def commands_since(self, mark):
+        """Commands Dorico executed since `mark` (what the user did by hand, with logged parameters)."""
+        return self.call("DB.commandsSince(%d)" % int(mark), 30)
+
+    def transpose(self, interval, direction="up", select_all=True):
+        """
+        Transpose the selection (or everything) with Write > Transpose. interval: "m3", "P5", "M2", "A4",
+        "d5", "P8", "M9", ...; direction "up"/"down". Condensed staves cannot be edited: call
+        command("Window.TogglePageAndGalleyView") first if the layout uses condensing.
+        """
+        src, dst = interval_notes(interval, direction)
+        sel = "true" if select_all else "false"
+        return self.call("DB.transpose(%s, %s, %s)" % (_lua_note(src), _lua_note(dst), sel), 200)
+
+
+    def current_layout(self):
+        return self.call("DB.currentLayout()", 30)
+
+    def switch_layout(self, name, max_steps=80):
+        """
+        Show layout `name` in the front window. Uses Window.SwitchToLayout with the ids from the Remote
+        Control API (KNOWLEDGE LIVE-4); falls back to Window > Next Layout when the API is unavailable.
+        """
+        try:
+            st, lay = self.remote([{"message": "getstatus"}, {"message": "getlayouts"}])
+            ids = [l["layoutID"] for l in lay.get("layouts", []) if l.get("layoutName") == name]
+            if not ids:
+                return False, "no layout named %r" % name
+            self.command("Window.SwitchToLayout?OpenScoreID=%s&ScoreLayoutViewContainerID=%s&LayoutID=%s"
+                         % (st["activeOpenScoreID"], st["activeViewContainerID"], ids[0]))
+            if self.current_layout() == name:
+                return True, None
+        except Exception:  # noqa: BLE001  - API off or not allowed: use the menu
+            pass
+        ok, text = self.run("local ok, e = DB.switchLayout(%s, %d); return tostring(ok) .. '|' .. tostring(e)"
+                            % (_lua(name), int(max_steps)), 30 + max_steps)
+        res, _, err = text.strip().partition("|")
+        return ok and res == "true", (None if err == "nil" else err)
+
+    def dorico_version(self):
+        return self.call("DB.app() and hs.application.infoForBundleID(DB.bundle).CFBundleShortVersionString", 20)
+
+    # Remote Control API through the Mac ------------------------------------------
+    def remote(self, requests, timeout=60):
+        """
+        Send Remote Control API requests from anywhere: Hammerspoon starts dorico_bridge.rc_runner on the Mac
+        (the API listens on 127.0.0.1 there). requests: [{"message": "getstatus"}, {"command": "File.Save"}, ...].
+        Returns the list of responses. First use: Dorico shows "Allow" once.
+        """
+        name = "rc_" + time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6]
+        os.makedirs(os.path.join(self.base, "rc"), exist_ok=True)
+        req_l = os.path.join(self.base, "rc", name + "_req.json")
+        res_l = os.path.join(self.base, "rc", name + "_res.json")
+        with open(req_l, "w") as f:
+            json.dump(requests, f, ensure_ascii=False)
+        mac = self.mac_base.rstrip("/") + "/rc/" + name
+        repo = os.path.dirname(os.path.dirname(self.module))      # .../dorico-bridge
+        # login shell: the user's python3 (Hammerspoon tasks get a minimal PATH)
+        sh = 'cd "$1" && exec python3 -m dorico_bridge.rc_runner "$2" "$3"'
+        lua = ('local t = hs.task.new("/bin/zsh", nil, {"-lc", %s, "rc", %s, %s, %s}); '
+               'DORICO_BRIDGE_RC = t; return tostring(t:start() ~= nil)'
+               % (_lua(sh), _lua(repo), _lua(mac + "_req.json"), _lua(mac + "_res.json")))
+        ok, text = self.run(lua, 30)
+        if not ok:
+            raise RuntimeError(text)
+        t_end = time.time() + timeout
+        while time.time() < t_end:
+            if os.path.exists(res_l):
+                with open(res_l) as f:
+                    res = json.load(f)
+                if not res.get("ok"):
+                    raise RuntimeError(res.get("error"))
+                return res["responses"]
+            time.sleep(0.4)
+        raise TimeoutError("no answer from the Remote Control API (Allow prompt open? Remote Control off?)")
+
+    def remote_status(self):
+        return self.remote([{"message": "getstatus"}])[0]
+
+    def remote_commands(self):
+        """All commands with display names and required/optional parameter names (official list)."""
+        return self.remote([{"message": "getcommands"}])[0].get("commands", [])
+
+    def app_command_names(self):
+        """
+        Command names that ship as text in the Dorico application file on the Mac (read with `strings`,
+        like any other file). Names only; the list stays in the local knowledge base.
+        """
+        lua = ('local p = hs.application.pathForBundleID(DB.bundle) .. "/Contents/MacOS/" .. '
+               'hs.application.infoForBundleID(DB.bundle).CFBundleExecutable; '
+               'return hs.execute("strings -n 6 \'" .. p .. "\' | grep -E \'^[A-Z][A-Za-z]+\\\\.[A-Za-z0-9]+$\' | sort -u")')
+        ok, text = self.run(lua, 170)
+        if not ok:
+            raise RuntimeError(text)
+        from .knowledge import command_names_from_text
+        return command_names_from_text(text)
+
+
+_ACC = {0: "Natural", -1: "Flat", 1: "Sharp", -2: "Double flat", 2: "Double sharp", -3: "Triple flat", 3: "Triple sharp"}
+
+
+def interval_notes(interval, direction="up"):
+    """'m3', 'down' -> ({'name': 'C', 'accidental': 'Natural', 'octave': 4}, {'name': 'A', ..., 'octave': 3})."""
+    import re
+    m = re.fullmatch(r"([PMmAd])(\d+)", interval.strip())
+    if not m:
+        raise ValueError("interval like m3, M6, P5, A4, d7, P8: %r" % interval)
+    q, n = m.group(1), int(m.group(2))
+    if n < 1:
+        raise ValueError(interval)
+    steps = n - 1
+    deg, octs = steps % 7, steps // 7
+    base = [0, 2, 4, 5, 7, 9, 11][deg] + 12 * octs
+    perfect = deg in (0, 3, 4)
+    adj = ({"P": 0, "A": 1, "d": -1} if perfect else {"M": 0, "m": -1, "A": 1, "d": -2}).get(q)
+    if adj is None:
+        raise ValueError("%s is not a valid quality for a %d" % (q, n))
+    semis = base + adj
+    sign = -1 if direction.lower().startswith("d") else 1
+    idx = sign * steps
+    letter = "CDEFGAB"[idx % 7]
+    octave = 4 + idx // 7
+    natural = 12 * (octave + 1) + [0, 2, 4, 5, 7, 9, 11]["CDEFGAB".index(letter)]
+    acc = 60 + sign * semis - natural
+    if acc not in _ACC:
+        raise ValueError("interval too far from C to spell: %r" % interval)
+    return ({"name": "C", "accidental": "Natural", "octave": 4},
+            {"name": letter, "accidental": _ACC[acc], "octave": octave, "semitones": sign * semis})
+
+
+def _lua_note(n):
+    return "{name=%s, accidental=%s, octave=%s}" % (_lua(n["name"]), _lua(n["accidental"]), _lua(str(n["octave"])))
+
+
+def _lua_list(items):
+    return "{" + ",".join(_lua(x) for x in items) + "}"
+
+
+def _lua_value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    return _lua(str(v))

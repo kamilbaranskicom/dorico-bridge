@@ -1,0 +1,233 @@
+"""
+dorico-bridge command line.
+
+  File (no Dorico needed):
+    dorico-bridge info     PROJECT [--json]
+    dorico-bridge notes    PROJECT [--instrument NAME] [--bars A-B]
+    dorico-bridge ranges   PROJECT [--transpose N] [--errors-only] [--json]
+    dorico-bridge compare  PROJECT N [N ...]            compare global transpositions (semitones)
+    dorico-bridge check    PROJECT                      parse + byte-identical round trip
+    dorico-bridge dump     PROJECT [PATH-PREFIX] [DEPTH]
+    dorico-bridge shift    PROJECT OUT --instrument NAME --bars A-B --semitones +-12 [--only-outside]
+    dorico-bridge breaks   PROJECT OUT --layout NAME --bars 1,5,9 [--frame]
+    dorico-bridge chords   PROJECT OUT --player NAME --mode show|hide|default
+
+    dorico-bridge diff     BEFORE AFTER [--member scorelibrary.dtn]   what changed in the tree
+    dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned]
+
+  Live Dorico (Hammerspoon: --base DIR [--mac-base DIR] [--module LUA] [--dorico-script LUA]):
+    dorico-bridge live --via remote      command CMD [CMD ...]
+    dorico-bridge live --via hammerspoon ... command|open|close [discard]|save|export-pdf|windows|layout|
+                                             transpose INTERVAL up|down|menu-tree|dialog MENU>PATH TITLE|
+                                             mark|since MARK|command-names|
+                                             remote MESSAGE|JSON ... [ARGS]
+    dorico-bridge transpose-score PROJECT INTERVAL up|down --base DIR [--mac-path PATH] [--layout NAME]
+                                  [--editable galley|condensing]
+    dorico-bridge learn begin SOURCE NAME --base DIR [--mac-path PATH]   copy + open; then do ONE thing in Dorico
+    dorico-bridge learn end NAME --base DIR [--describe "what I did"]    commands + tree diff -> FINDING.md
+    dorico-bridge learn list
+"""
+import argparse
+import json
+import sys
+
+from .dtn import Doc
+from .model import Project, pitch_name
+from . import ranges, edit
+
+
+def _instrument(p, name):
+    for i in p.instruments.values():
+        if name in (i.player_name, i.name, i.id):
+            return i
+    raise SystemExit("no instrument/player %r; try: %s" % (name, ", ".join(sorted({i.player_name for i in p.instruments.values()}))))
+
+
+def _bars(spec):
+    a, _, b = spec.partition("-")
+    return a, (b or a)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="dorico-bridge", description="Read, analyse and edit Dorico projects; drive Dorico.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("info"); s.add_argument("project"); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("notes"); s.add_argument("project"); s.add_argument("--instrument"); s.add_argument("--bars")
+    s = sub.add_parser("ranges"); s.add_argument("project"); s.add_argument("--transpose", type=int, default=0)
+    s.add_argument("--errors-only", action="store_true"); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("compare"); s.add_argument("project"); s.add_argument("semitones", type=int, nargs="+")
+    s = sub.add_parser("check"); s.add_argument("project")
+    s = sub.add_parser("dump"); s.add_argument("project"); s.add_argument("prefix", nargs="?", default="kScore")
+    s.add_argument("depth", nargs="?", type=int, default=2)
+    s = sub.add_parser("shift"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--instrument", required=True)
+    s.add_argument("--bars", required=True); s.add_argument("--semitones", type=int, required=True)
+    s.add_argument("--only-outside", action="store_true")
+    s = sub.add_parser("breaks"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--layout", required=True)
+    s.add_argument("--bars", required=True); s.add_argument("--frame", action="store_true")
+    s = sub.add_parser("chords"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--player", required=True)
+    s.add_argument("--mode", choices=["show", "hide", "default"], required=True)
+    s = sub.add_parser("diff"); s.add_argument("before"); s.add_argument("after"); s.add_argument("--member", default="score.dtn")
+    s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
+    for name in ("live", "transpose-score", "learn"):
+        s = sub.add_parser(name)
+        s.add_argument("--base"); s.add_argument("--mac-base"); s.add_argument("--module"); s.add_argument("--dorico-script")
+        if name == "live":
+            s.add_argument("--via", choices=["remote", "hammerspoon"], default="hammerspoon")
+            s.add_argument("action"); s.add_argument("args", nargs="*")
+        elif name == "learn":
+            s.add_argument("phase", choices=["begin", "end", "list"]); s.add_argument("args", nargs="*")
+            s.add_argument("--mac-path"); s.add_argument("--describe", default="")
+        else:
+            s.add_argument("project"); s.add_argument("interval"); s.add_argument("direction", choices=["up", "down"])
+            s.add_argument("--mac-path"); s.add_argument("--layout", default="Full score")
+            s.add_argument("--editable", choices=["galley", "condensing"], default="galley")
+    a = ap.parse_args(argv)
+
+    if a.cmd == "info":
+        p = Project(a.project)
+        sm = p.summary()
+        if a.json:
+            print(json.dumps(sm, indent=1, ensure_ascii=False))
+        else:
+            print("%s: %d bars %s, %d players" % (a.project, sm["bars"], ",".join(sm["time_signatures"]), sm["players"]))
+            print("marks: " + ", ".join("%s %s" % (m["bar"], m["name"]) for m in sm["rehearsal_marks"]))
+            for i in sm["instruments"]:
+                print("  %-28s %-28s range %s / %s%s" % (i["player"], i["name"], "-".join(i["standard_range"] or []),
+                      "-".join(i["advanced_range"] or []), " (unpitched)" if i["unpitched"] else ""))
+    elif a.cmd == "notes":
+        p = Project(a.project)
+        iid = _instrument(p, a.instrument).id if a.instrument else None
+        lo = hi = None
+        if a.bars:
+            b0, b1 = _bars(a.bars)
+            lo = edit.bar_position(p, b0)
+            lb = next(b for b in p.bars if b.label == b1)
+            hi = lb.start + lb.length
+        for n in p.notes(iid):
+            if lo is not None and not (lo <= n.position < hi):
+                continue
+            print("%-24s %-8s %-6s dur %-5s" % (p.instruments[n.instrument_id].player_name, p.where(n.position),
+                                               pitch_name(n.pitch, n.spelling), n.duration))
+    elif a.cmd == "ranges":
+        p = Project(a.project)
+        r = ranges.check_ranges(p, transpose=a.transpose, include_warnings=not a.errors_only)
+        print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else ranges.format_report(r))
+    elif a.cmd == "compare":
+        p = Project(a.project)
+        for row in ranges.compare_transpositions(p, a.semitones):
+            print("%+3d semitones: %3d errors, %3d warnings  %s" % (row["transpose_semitones"], row["errors"], row["warnings"],
+                                                                   ", ".join(row["instruments_affected"])))
+    elif a.cmd == "check":
+        for m in ("score.dtn", "scorelibrary.dtn"):
+            d = Doc(a.project, m)
+            print("%-17s records %8d  round trip %s" % (m, sum(1 for _ in d.walk()), "identical" if d.to_bytes() == d.raw else "DIFFERENT"))
+    elif a.cmd == "dump":
+        d = Doc(a.project)
+        def walk(n, path, depth):
+            here = path + "/" + d.name(n) if path else d.name(n)
+            if here.startswith(a.prefix) or a.prefix.startswith(here):
+                if here.startswith(a.prefix):
+                    lvl = here.count("/") - a.prefix.count("/")
+                    print("  " * lvl + (d.name(n) + " = " + repr(d.val(n)) if n[0] == "a" else d.name(n) + ("" if n[0] == "n" else " [%s]" % ("list %d" % len(n[3]) if n[0] == "l" else "empty"))))
+                    if lvl >= a.depth:
+                        return
+                for c in d.children(n):
+                    walk(c, here, depth + 1)
+        walk(d.root, "", 0)
+    elif a.cmd == "shift":
+        p = Project(a.project)
+        b0, b1 = _bars(a.bars)
+        n = edit.shift_notes(p, _instrument(p, a.instrument).id, b0, b1, a.semitones, a.only_outside)
+        p.doc.save(a.out)
+        print("%d note(s) moved %+d semitones -> %s" % (n, a.semitones, a.out))
+    elif a.cmd == "breaks":
+        p = Project(a.project)
+        added = edit.add_system_breaks(p, a.layout, a.bars.split(","), "kFrameBreak" if a.frame else "kSystemBreak")
+        p.doc.save(a.out)
+        print("breaks added before bars %s -> %s" % (", ".join(added) or "(none, already there)", a.out))
+    elif a.cmd == "chords":
+        p = Project(a.project)
+        if not edit.set_chord_symbols(p, a.player, a.mode):
+            raise SystemExit("no player %r" % a.player)
+        p.doc.save(a.out)
+        print("chord symbols for %s: %s -> %s" % (a.player, a.mode, a.out))
+    elif a.cmd == "live":
+        from .live import RemoteControl, Hammerspoon
+        if a.via == "remote":
+            rc = RemoteControl()
+            rc.connect()
+            if a.action == "command":
+                print(json.dumps(rc.command(*a.args), indent=1))
+            else:
+                print(json.dumps(rc.request(a.action, **dict(x.split("=", 1) for x in a.args)), indent=1)[:20000])
+            rc.close()
+        else:
+            hs = _hs(a)
+            k = None
+            def learn(fn):
+                from .knowledge import Knowledge
+                kk = Knowledge(dorico_version=hs.dorico_version())
+                return fn(kk)
+            act = {"command": lambda: hs.command(*a.args), "open": lambda: hs.open(a.args[0]),
+                   "close": lambda: hs.close_all(discard=("discard" in a.args)), "save": hs.save,
+                   "export-pdf": hs.export_pdf, "windows": hs.windows,
+                   "layout": lambda: hs.switch_layout(a.args[0]) if a.args else (True, hs.current_layout()),
+                   "transpose": lambda: (True, hs.transpose(a.args[0], a.args[1])),
+                   "menu-tree": lambda: (True, learn(lambda kk: "%d items stored in %s" % (kk.store_menus(hs.menu_tree()), kk.folder))),
+                   "dialog": lambda: (True, learn(lambda kk: kk.store_dialog(a.args[1], hs.inspect_dialog(a.args[0].split(">"), a.args[1])))),
+                   "mark": lambda: (True, hs.log_mark()),
+                   "since": lambda: (True, learn(lambda kk: (kk.add_commands(hs.commands_since(int(a.args[0])), "observed"),
+                                                             hs.commands_since(int(a.args[0])))[1])),
+                   "command-names": lambda: (True, learn(lambda kk: "%d commands from the Remote Control API" % kk.add_command_list(hs.remote_commands()))),
+                   "command-names-app": lambda: (True, learn(lambda kk: "%d names, %d new" % (len(n := hs.app_command_names()),
+                                                                                               kk.add_commands(n, "application")))),
+                   "remote": lambda: (True, hs.remote([json.loads(x) if x.startswith("{") else {"message": x} for x in a.args])),
+                   }[a.action]
+            ok, text = act()
+            print(text if isinstance(text, str) else json.dumps(text, indent=1, ensure_ascii=False, default=str))
+            sys.exit(0 if ok else 1)
+    elif a.cmd == "transpose-score":
+        from .workflows import transpose_score
+        r = transpose_score(_hs(a), a.project, a.interval, a.direction, mac_path=a.mac_path, layout=a.layout, editable=a.editable)
+        rep = r.pop("range_report", "")
+        print(json.dumps(r, indent=1, ensure_ascii=False, default=str))
+        print(rep)
+        sys.exit(0 if r.get("ok") else 1)
+    elif a.cmd == "learn":
+        from .knowledge import Knowledge
+        from .workflows import learn_begin, learn_end
+        hs = _hs(a)
+        k = Knowledge()
+        if a.phase == "begin":
+            if len(a.args) != 2:
+                raise SystemExit("learn begin SOURCE.dorico NAME [--mac-path PATH]")
+            r = learn_begin(hs, k, a.args[0], a.args[1], a.mac_path)
+        elif a.phase == "end":
+            r = learn_end(hs, k, a.args[0], a.describe)
+        else:
+            r = k.load("sessions.json", {})
+        print(json.dumps(r, indent=1, ensure_ascii=False))
+        sys.exit(0 if r.get("ok", True) else 1)
+    elif a.cmd == "diff":
+        from .diff import diff
+        for line in diff(a.before, a.after, a.member):
+            print(line)
+    elif a.cmd == "caps":
+        from .catalog import catalog
+        from .knowledge import Knowledge
+        items = catalog(Knowledge(), a.layer, a.status)
+        if a.json:
+            print(json.dumps(items, indent=1, ensure_ascii=False))
+        else:
+            for c in items:
+                print("%-30s %-6s %-11s %-14s %s" % (c["id"], c["layer"], c["status"], c["tested"], c["title"]))
+
+
+def _hs(a):
+    from .live import Hammerspoon
+    if not a.base:
+        raise SystemExit("--base (Hammerspoon bridge folder) is required")
+    return Hammerspoon(a.base, a.mac_base, module=a.module, dorico_script=a.dorico_script)
+
+if __name__ == "__main__":
+    main()

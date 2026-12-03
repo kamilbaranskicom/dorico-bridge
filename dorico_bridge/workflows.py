@@ -1,0 +1,222 @@
+"""
+Multi-step operations that combine the live layer (Dorico running) with file analysis.
+
+Every workflow works on a NEW copy of the project (never on the original), checks its own result by
+reading the saved file, and returns a report an agent can act on.
+"""
+import collections
+import os
+import shutil
+import time
+
+from .model import Project
+from . import ranges as _ranges
+
+
+def next_version_path(path, tag):
+    """'/x/Song_k10.dorico', 'TR-m3' -> '/x/Song_k10_TR-m3.dorico' (with _2, _3 ... if taken)."""
+    base, ext = os.path.splitext(path)
+    out = "%s_%s%s" % (base, tag, ext)
+    n = 2
+    while os.path.exists(out):
+        out = "%s_%s_%d%s" % (base, tag, n, ext)
+        n += 1
+    return out
+
+
+def layout_condensing(project, layout_name):
+    d = project.doc
+    for l in d.children(d.child(d.child(d.root, "layouts"), "array")):
+        if d.get(l, "layoutName") == layout_name:
+            for x in d.walk(l):
+                if x[0] == "a" and d.name(x) == "enableCondensing":
+                    return d.val(x) == "true"
+            return False
+    raise KeyError("no layout named %r" % layout_name)
+
+
+def pitch_shift_report(before, after):
+    """Per instrument: Counter of pitch differences between two versions of a project (same note order)."""
+    out = {}
+    for k, ins in before.instruments.items():
+        if k not in after.instruments:
+            continue
+        c = collections.Counter(y.pitch - x.pitch for x, y in zip(before.notes(k), after.notes(k)))
+        out[ins.player_name + (" / " + ins.name if ins.name != ins.player_name else "")] = (ins.unpitched, dict(c))
+    return out
+
+
+def transpose_score(hs, local_path, interval, direction, mac_path=None, layout="Full score",
+                    check_ranges=True, out_path=None, editable="galley"):
+    """
+    Transpose a whole project in Dorico and check the result.
+
+    hs          live.Hammerspoon
+    local_path  the project as seen by this process; mac_path: the same file as seen by the Mac
+                (default: local_path, when running on the Mac)
+    interval    'm3', 'P5', ...; direction 'up' / 'down'
+
+    Steps: copy -> open copy -> switch to `layout` -> make every staff editable -> select all ->
+    Write > Transpose -> restore the view -> save -> verify every pitched note moved by the interval ->
+    range check with proposals.
+
+    editable: how condensed staves (which Dorico does not edit) are opened up:
+      "galley"     - View > Galley View, which shows every instrument on its own staff (default)
+      "condensing" - switch the layout's condensing off and on again (Edit.ToggleLayoutCondensing)
+    """
+    from .live import interval_notes
+    semis = interval_notes(interval, direction)[1]["semitones"]
+    out_local = out_path or next_version_path(local_path, "TR%s%s" % ("-" if semis < 0 else "+", interval))
+    shutil.copy2(local_path, out_local)
+    mac_dir = os.path.dirname(mac_path or local_path)
+    out_mac = os.path.join(mac_dir, os.path.basename(out_local))
+    before = Project(local_path)
+    condensed = layout_condensing(before, layout)
+    steps = []
+
+    def step(name, result):
+        steps.append((name, result))
+        return result
+
+    ok, wins = step("check open projects", hs.windows())
+    if any(w.startswith("Flow ") for w in wins.splitlines()):
+        return {"ok": False, "error": "another project is open in Dorico (%s); close it first - the bridge works on one "
+                "project at a time and never closes the user's work" % wins.strip(), "steps": steps}
+    ok, text = step("open copy", hs.open(out_mac))
+    if not ok or "ERROR" in text:
+        return {"ok": False, "error": "could not open %s: %s" % (out_mac, text), "steps": steps}
+    nlayouts = len(before.doc.find("layout")) + 2
+    sw = step("switch layout", hs.switch_layout(layout, nlayouts))
+    if not sw[0]:
+        return {"ok": False, "error": "could not show layout %r: %s" % (layout, sw[1]), "steps": steps}
+    if editable == "galley":
+        step("galley view", hs.run("return tostring(DB.selectMenu({'View', 'Galley View'}))", 30))
+    elif condensed:
+        step("condensing off", hs.command("Edit.ToggleLayoutCondensing"))
+    r = step("transpose", hs.transpose(interval, direction))
+    if editable == "galley":
+        step("page view", hs.run("return tostring(DB.selectMenu({'View', 'Page View'}))", 30))
+    elif condensed:
+        step("condensing on", hs.command("Edit.ToggleLayoutCondensing"))
+    if not r or not r.get("ok"):
+        hs.close_all(discard=True)
+        return {"ok": False, "error": "transpose dialog: %s" % (r or {}).get("error"), "steps": steps}
+    sv = step("save", hs.save())
+    if not sv[0]:
+        return {"ok": False, "error": "Dorico did not save: %s (project left open, unsaved)" % sv[1], "steps": steps}
+    time.sleep(2)
+    after = Project(out_local)
+    shifts = pitch_shift_report(before, after)
+    wrong = {k: c for k, (unp, c) in shifts.items() if c and ((not unp and set(c) != {semis}) or (unp and set(c) != {0}))}
+    report = {"ok": not wrong, "file": out_local, "interval": interval, "direction": direction, "semitones": semis,
+              "condensing_was_on": condensed, "editable_via": editable, "instruments_checked": len(shifts), "not_transposed_as_expected": wrong,
+              "steps": [(n, str(x)[:200]) for n, x in steps]}
+    if check_ranges:
+        res = _ranges.check_ranges(after)
+        report["range_errors"] = res["summary"]["errors"]
+        report["range_warnings"] = res["summary"]["warnings"]
+        report["range_report"] = _ranges.format_report(res)
+    return report
+
+
+# ---------------------------------------------------------------------- learning sessions
+
+NOISE_COMMANDS = ("View.CentreSelection", "Edit.GoToPage", "Edit.GoTo?", "File.AutoSave", "Script.RunLastScript",
+                  "Play.SetProjectAudioEngineState", "Play.PostLoadFixup", "Video.ShowWindow", "Window.ShowToolbar",
+                  "Play.StopScrubPlayback")
+NOISE_PATHS = ("/playModeData", "/printingModeData", "/playModeDataExtra", "/cycleLocators", "/info/lastSavedDate")
+
+
+def _sessions(knowledge):
+    return knowledge.load("sessions.json", {})
+
+
+def learn_begin(hs, knowledge, source_local, name, source_mac=None):
+    """
+    Start a learning session: copy `source` to <dir>/_learning/<name>/work.dorico, open the copy in Dorico,
+    keep a 'before' copy and mark the log. The user then does ONE thing in Dorico (by hand); learn_end()
+    records what Dorico executed and what changed in the file. The original is never opened.
+    """
+    ok, wins = hs.windows()
+    if any(w.startswith("Flow ") for w in wins.splitlines()):
+        return {"ok": False, "error": "close the open project first (%s)" % wins.strip()}
+    d_local = os.path.join(os.path.dirname(source_local), "_learning", name)
+    d_mac = os.path.join(os.path.dirname(source_mac or source_local), "_learning", name)
+    if os.path.exists(d_local):
+        return {"ok": False, "error": "session %r exists (%s); choose another name" % (name, d_local)}
+    os.makedirs(d_local)
+    work = os.path.join(d_local, "work.dorico")
+    shutil.copy2(source_local, work)
+    ok, text = hs.open(os.path.join(d_mac, "work.dorico"))
+    if not ok or "ERROR" in text:
+        return {"ok": False, "error": "could not open the copy: %s" % text}
+    ok, text = hs.save()                         # the 'before' state is what Dorico itself writes
+    if not ok:
+        return {"ok": False, "error": "could not save the copy before the session: %s" % text}
+    time.sleep(1)
+    shutil.copy2(work, os.path.join(d_local, "before.dorico"))
+    mark = hs.log_mark()
+    knowledge.version = knowledge.version or hs.dorico_version()
+    s = _sessions(knowledge)
+    s[name] = {"dir": d_local, "mac_dir": d_mac, "mark": mark, "source": source_local,
+               "dorico": knowledge.version, "started": time.strftime("%Y-%m-%d %H:%M")}
+    knowledge.save("sessions.json", s)
+    return {"ok": True, "session": name, "dir": d_local,
+            "next": "Do the one thing you want the bridge to learn in Dorico now (in this copy), then run learn_end(%r)." % name}
+
+
+def learn_end(hs, knowledge, name, description=""):
+    """Finish a session: commands from the log, save, tree diff, draft FINDING.md. Leaves the copy open."""
+    from .diff import diff
+    s = _sessions(knowledge)
+    if name not in s:
+        return {"ok": False, "error": "no session %r" % name}
+    sess = s[name]
+    cmds = [c["command"] for c in (hs.commands_since(int(sess["mark"])) or [])]
+    useful = [c for c in cmds if not c.startswith(NOISE_COMMANDS)]
+    ok, text = hs.save()
+    if not ok:
+        return {"ok": False, "error": "Dorico did not save: %s" % text, "commands": useful}
+    time.sleep(1)
+    d = sess["dir"]
+    after = os.path.join(d, "after.dorico")
+    shutil.copy2(os.path.join(d, "work.dorico"), after)
+    before = os.path.join(d, "before.dorico")
+    changes = {}
+    for member in ("score.dtn", "scorelibrary.dtn"):
+        lines = [l for l in diff(before, after, member) if not any(x in l.split(" ", 2)[1] for x in NOISE_PATHS)]
+        changes[member] = lines
+    knowledge.add_commands(useful, "observed")
+    gen = [l for l in changes["score.dtn"] if "/idGenerators/" in l]
+    body = [l for l in changes["score.dtn"] if "/idGenerators/" not in l]
+    md = ["# Finding: %s" % name, "",
+          "- Dorico: %s" % sess.get("dorico"), "- Date: %s" % sess.get("started"),
+          "- What was done: %s" % (description or "(describe the action here)"),
+          "- Files: `before.dorico`, `after.dorico` (Dorico saved both)", "",
+          "## Commands Dorico executed", "", "```"] + (useful or ["(none logged - dialog commands are logged without parameters)"]) + ["```", "",
+          "## What changed in score.dtn (%d lines; id counters: %d)" % (len(body), len(gen)), "", "```"] + body[:400] + \
+         (["... %d more lines" % (len(body) - 400)] if len(body) > 400 else []) + ["```", ""]
+    if changes["scorelibrary.dtn"]:
+        md += ["## What changed in scorelibrary.dtn", "", "```"] + changes["scorelibrary.dtn"][:200] + ["```", ""]
+    md += ["## Draft for dorico-file-format/SPEC.md", "",
+           "### XXX-n · <one-line claim>",
+           "`Hypothesis` · %s · fixture: <F..> · check `XXX-n` · repro: pending" % sess.get("dorico"), "",
+           "<What the change above shows, in one paragraph. Name the records and values.>", "",
+           "*Verify:* repeat this session on the fixture: `dorico-bridge learn begin FIXTURE NAME`, do the same action, "
+           "`learn end NAME`; the diff must show the lines above.", "",
+           "## Draft for dorico-bridge", "",
+           "- KNOWLEDGE.md row if Dorico behaved unexpectedly (status Observed).",
+           "- Catalog entry: live (command%s above) or file (edit the records above), status implemented until tested.",
+           "",
+           "## Checklist", "",
+           "- [ ] Claim written as one testable sentence; status Hypothesis",
+           "- [ ] Check added to experiments/run.py",
+           "- [ ] Fixture recipe exists or added",
+           "- [ ] Repeated once more (same result) -> Observed; predicted and written by a tool, Dorico agrees -> Confirmed"]
+    path = os.path.join(d, "FINDING.md")
+    with open(path, "w") as f:
+        f.write("\n".join(md) + "\n")
+    sess["finished"] = time.strftime("%Y-%m-%d %H:%M")
+    knowledge.save("sessions.json", s)
+    return {"ok": True, "finding": path, "commands": useful, "changed_lines": len(body),
+            "library_changed_lines": len(changes["scorelibrary.dtn"]), "id_counter_changes": gen}

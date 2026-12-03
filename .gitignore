@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+.mcp.json
+out/
+_learning/
+*.egg-info/

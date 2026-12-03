@@ -68,11 +68,13 @@ skill support should read the matching file before such a task.
 - **Invitations to share** must be seen: after a finding, end the reply with a short block of its own (a
   bold line or small heading) that says what would be shared, that sharing is optional, and how (`contribute`).
   Once per finding, not in every reply; nothing is sent without the user's yes.
+- **Tests that need fixtures** read them from a dorico-file-format checkout next to this one (GitHub clones
+  it), so they run on every pull request; do not make them skip silently.
 - **Status follows the evidence.** Confirmed / verified only when Dorico shows, plays or exports exactly
   the predicted result. A file that opens without errors and keeps the values on saving is Observed /
   implemented. The entry says what was checked.
-- **Name the agent.** A change made with an AI agent says so (a `Co-Authored-By:` trailer or a line in the
-  pull request).
+- **Name the agent.** Every change says who made it: `dorico-bridge contribute --made-with "<agent and model>"`
+  (or "<name>, by hand"); commits made without `contribute` carry a `Co-Authored-By:` trailer.
 
 ## Privacy (non-negotiable)
 

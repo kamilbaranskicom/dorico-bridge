@@ -35,5 +35,5 @@ teach it something, and an AI agent can do the coding part with you.
   implemented. The entry says what was checked.
 - **Name the agent.** A change made with an AI agent says so (a `Co-Authored-By:` trailer or a line in the
   pull request).
-- **Code:** Python 3.9 compatible (no `X | None` in annotations); file edits never write over their input;
-  every capability in both the CLI and the MCP server. GitHub tests Python 3.9 and 3.12.
+- **Code:** Python 3.10 or newer (GitHub tests 3.10 and 3.12); file edits never write over their input;
+  every capability in both the CLI and the MCP server.

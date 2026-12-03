@@ -104,6 +104,12 @@ def main(argv=None):
     s.add_argument("--map", help="JSON file mapping eventID -> velocity (1..127 or null)")
     s = sub.add_parser("breaks"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--layout", required=True)
     s.add_argument("--bars", required=True); s.add_argument("--frame", action="store_true")
+    s.add_argument("--wait-for-next", action="store_true", help="set kWaitForSystemBreak on each added break")
+    s = sub.add_parser("system-indent"); s.add_argument("project"); s.add_argument("out")
+    s.add_argument("--layout", required=True); s.add_argument("--bar", required=True)
+    s.add_argument("--left", type=float, default=0); s.add_argument("--right", type=float, default=0)
+    s.add_argument("--clear", action="store_true", help="remove an existing indent at --bar")
+    s.add_argument("--flow", type=int, default=1)
     s = sub.add_parser("chords"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--player", required=True)
     s.add_argument("--mode", choices=["show", "hide", "default"], required=True)
     s = sub.add_parser("chords-erase-background"); s.add_argument("project"); s.add_argument("out")
@@ -240,9 +246,28 @@ def main(argv=None):
         print("%d note(s) velocity updated -> %s" % (n, a.out))
     elif a.cmd == "breaks":
         p = Project(a.project)
-        added = edit.add_system_breaks(p, a.layout, a.bars.split(","), "kFrameBreak" if a.frame else "kSystemBreak")
+        added = edit.add_system_breaks(
+            p, a.layout, a.bars.split(","),
+            "kFrameBreak" if a.frame else "kSystemBreak",
+            wait_for_next=a.wait_for_next,
+        )
         p.doc.save(a.out)
         print("breaks added before bars %s -> %s" % (", ".join(added) or "(none, already there)", a.out))
+    elif a.cmd == "system-indent":
+        p = Project(a.project)
+        def _fmt(v):
+            return str(int(v)) if float(v).is_integer() else str(v)
+        pos = edit.set_system_indent(
+            p, a.layout, a.bar,
+            None if a.clear else _fmt(a.left),
+            None if a.clear else _fmt(a.right),
+            flow=a.flow,
+        )
+        p.doc.save(a.out)
+        print("system indent %s at bar %s (pos %s) -> %s" % (
+            "cleared" if a.clear else ("left=%s right=%s" % (_fmt(a.left), _fmt(a.right))),
+            a.bar, pos, a.out,
+        ))
     elif a.cmd == "chords":
         p = Project(a.project)
         if not edit.set_chord_symbols(p, a.player, a.mode):

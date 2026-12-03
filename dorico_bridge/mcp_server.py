@@ -142,13 +142,35 @@ def set_note_velocities(path: str, out_path: str, instrument: str = "", velocity
 
 
 @mcp.tool()
-def add_breaks(path: str, out_path: str, layout: str, bars: list[str], frame_break: bool = False) -> str:
-    """Add system (or frame) breaks before the given bars in one layout. Writes out_path."""
+def add_breaks(path: str, out_path: str, layout: str, bars: list[str], frame_break: bool = False,
+               wait_for_next: bool = False) -> str:
+    """Add system (or frame) breaks before the given bars in one layout (optionally with kWaitForSystemBreak). Writes out_path."""
     _guard(out_path, path)
     p = Project(path)
-    added = _edit.add_system_breaks(p, layout, bars, "kFrameBreak" if frame_break else "kSystemBreak")
+    added = _edit.add_system_breaks(
+        p, layout, bars, "kFrameBreak" if frame_break else "kSystemBreak", wait_for_next=wait_for_next
+    )
     p.doc.save(out_path)
     return "added before bars %s; written %s" % (added, out_path)
+
+
+@mcp.tool()
+def set_system_indent(path: str, out_path: str, layout: str, bar: str,
+                      left_indent: float = 0, right_indent: float = 0,
+                      clear: bool = False, flow: int = 1) -> str:
+    """Set or clear a per-system horizontal indent (in staff spaces) at `bar` in one layout (e.g. narrowing a short system). Writes out_path."""
+    _guard(out_path, path)
+    p = Project(path)
+    def _fmt(v):
+        return str(int(v)) if float(v).is_integer() else str(v)
+    pos = _edit.set_system_indent(
+        p, layout, bar,
+        None if clear else _fmt(left_indent),
+        None if clear else _fmt(right_indent),
+        flow=flow,
+    )
+    p.doc.save(out_path)
+    return "system indent at bar %s (pos %s) updated; written %s" % (bar, pos, out_path)
 
 
 @mcp.tool()

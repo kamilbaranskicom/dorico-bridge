@@ -43,8 +43,10 @@ def bar_position(p, label):
 
 # ---------------------------------------------------------------- breaks, marks, chords
 
-def add_system_breaks(p: Project, layout_name, bars, kind="kSystemBreak"):
-    """Add system (or frame: kind='kFrameBreak') breaks before the given displayed bars in one layout."""
+def add_system_breaks(p: Project, layout_name, bars, kind="kSystemBreak", wait_for_next=False):
+    """Add system (or frame: kind='kFrameBreak') breaks before the given displayed bars in one layout.
+    With wait_for_next=True, sets kWaitForSystemBreak on each added break (keeps bars on one system until
+    the next break)."""
     d = p.doc
     lid = layout_id(p, layout_name)
     lay = "steamVariantList:list: {int: %s}, {int: 0}, {bool: false}" % lid
@@ -55,13 +57,128 @@ def add_system_breaks(p: Project, layout_name, bars, kind="kSystemBreak"):
         pos = str(bar_position(p, bar))
         if (pos, lay) in have:
             continue
+        if wait_for_next:
+            pt = d.Node("propertyTable", [["l", d.key("entries"), 0, [
+                d.Node("entry", [
+                    d.A("propertyType", "kWaitForSystemBreak"),
+                    d.A("value", "null: "),
+                    d.Node("context", [
+                        d.A("layoutIDWithFrameChainID", lay),
+                        d.A("blockInstanceID", "-1"),
+                        d.A("propertyOffset", ""),
+                    ]),
+                ])
+            ]]])
+        else:
+            pt = d.Node("propertyTable", [d.E("entries")])
         node = d.Node("BreakEventDefinition", [
             d.A("eventID", _new_event_id(d)), d.A("position", pos), d.A("secondaryPosition", "0"), d.A("duration", "0"),
-            d.A("secondaryEndOffset", "0"), d.Node("propertyTable", [d.E("entries")]),
+            d.A("secondaryEndOffset", "0"), pt,
             d.A("layoutIDWithFrameChainID", lay), d.A("breakType", kind), d.E("hideEmptyStaveOverrides")])
         _insert_sorted(d, ev, node)
         added.append(bar)
     return added
+
+
+def _layout_node(p: Project, layout_name):
+    d = p.doc
+    for l in d.find("layout"):
+        if d.get(l, "layoutName") == layout_name:
+            return l
+    raise KeyError("no layout named %r" % layout_name)
+
+
+def _flow_id(p: Project, flow=1):
+    d = p.doc
+    fls = d.find("flow")
+    idx = int(flow) - 1
+    if idx < 0 or idx >= len(fls):
+        raise IndexError("flow %r out of range (1..%d)" % (flow, len(fls)))
+    return d.get(fls[idx], "flowID") or str(idx)
+
+
+def system_indents(p: Project, layout_name, flow=1):
+    """Read per-system horizontal indents (LAY-7) for one layout and flow (1-based).
+    Returns [{'position': str, 'left_indent': str, 'right_indent': str}, ...]."""
+    d = p.doc
+    lay = _layout_node(p, layout_name)
+    fid = _flow_id(p, flow)
+    sa = d.child(lay, "spacingAdjustments")
+    if sa is None or sa[0] == "e":
+        return []
+    out = []
+    for fsa in d.children(sa):
+        if d.name(fsa) == "flowSpacingAdjustments" and d.get(fsa, "flowID") == fid:
+            for si in d.find("systemIndents", fsa):
+                out.append({
+                    "position": d.get(si, "position"),
+                    "left_indent": d.get(si, "leftIndent"),
+                    "right_indent": d.get(si, "rightIndent"),
+                })
+    return out
+
+
+def set_system_indent(p: Project, layout_name, bar, left_indent=0, right_indent=0, flow=1):
+    """Set, update, or clear a per-system horizontal indent (LAY-7, in staff spaces) at the start of `bar`.
+    Pass left_indent=None and right_indent=None to remove an existing indent at `bar`.
+    Returns the bar start position string."""
+    d = p.doc
+    lay = _layout_node(p, layout_name)
+    fid = _flow_id(p, flow)
+    pos = str(bar_position(p, bar))
+    clearing = (left_indent is None and right_indent is None)
+
+    sa_list = d.list_of(lay, "spacingAdjustments")
+    fsa = next((x for x in sa_list if d.name(x) == "flowSpacingAdjustments" and d.get(x, "flowID") == fid), None)
+    if fsa is None:
+        if clearing:
+            return pos
+        fsa = d.Node("flowSpacingAdjustments", [
+            d.A("flowID", fid),
+            d.Node("flowAdjustments", [d.E("adjustments"), d.E("horizontalAdjustments")]),
+        ])
+        sa_list.append(fsa)
+
+    fa = d.child(fsa, "flowAdjustments")
+    ha_list = d.list_of(fa, "horizontalAdjustments")
+    adj = None
+    for x in ha_list:
+        loc = d.child(x, "location")
+        fc = d.child(loc, "frameChainID") if loc else None
+        if fc is not None and d.get(fc, "frameChainDefinitionID") == "0" and d.get(fc, "isLayoutSpecific") == "false":
+            adj = x
+            break
+    if adj is None:
+        if clearing:
+            return pos
+        adj = d.Node("adjustment", [
+            d.Node("location", [
+                d.Node("frameChainID", [
+                    d.A("frameChainDefinitionID", "0"),
+                    d.A("isLayoutSpecific", "false"),
+                ])
+            ]),
+            d.E("adjustments"),
+            d.E("systemIndentsList"),
+        ])
+        ha_list.append(adj)
+
+    si_list = d.list_of(adj, "systemIndentsList")
+    existing = next((i for i, x in enumerate(si_list) if d.get(x, "position") == pos), None)
+    if clearing:
+        if existing is not None:
+            si_list.pop(existing)
+        return pos
+
+    li = "0" if left_indent is None else str(left_indent)
+    ri = "0" if right_indent is None else str(right_indent)
+    if existing is not None:
+        d.set(si_list[existing], "leftIndent", li)
+        d.set(si_list[existing], "rightIndent", ri)
+    else:
+        node = d.Node("systemIndents", [d.A("position", pos), d.A("leftIndent", li), d.A("rightIndent", ri)])
+        _insert_sorted(d, si_list, node)
+    return pos
 
 
 def set_rehearsal_mark_suffix(p: Project, bar, suffix):

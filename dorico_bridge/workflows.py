@@ -220,3 +220,44 @@ def learn_end(hs, knowledge, name, description=""):
     knowledge.save("sessions.json", s)
     return {"ok": True, "finding": path, "commands": useful, "changed_lines": len(body),
             "library_changed_lines": len(changes["scorelibrary.dtn"]), "id_counter_changes": gen}
+
+
+# ---------------------------------------------------------------------- fixtures (dorico-file-format)
+
+def make_fixture(hs, build_dir_mac, name, bars, out_mac, steps_local=None, step_delay=0.6):
+    """
+    Build a dorico-file-format fixture: Hub > Empty project (4/4, `bars` bars), run build/<name>.lua through
+    Dorico's Lua, send the Remote Control commands of build/<name>.steps.json (if any), save to `out_mac`.
+    Requires no other project open. Returns a report dict.
+    """
+    import json as _json
+    if hs.projects():
+        return {"ok": False, "error": "close the open project first (%s)" % ", ".join(hs.projects())}
+    ok, title = hs.run("return tostring(DB.newProject({bars = %d}))" % int(bars), 150)
+    if not ok or title.strip() == "nil":
+        return {"ok": False, "error": "new project: %s" % title}
+    out_file = out_mac.rsplit("/", 1)[0] + "/.fixture_result.txt"
+    lua = ('FX_DIR = %s\nNO_SAVE = true\nlocal r = dofile(FX_DIR .. %s)\n'
+           'local f = io.open(%s, "w"); f:write(tostring(r)); f:close()'
+           % (_json.dumps(build_dir_mac.rstrip("/") + "/", ensure_ascii=False), _json.dumps(name + ".lua"),
+              _json.dumps(out_file, ensure_ascii=False)))
+    ok, res = hs.run("return tostring(DB.doricoLua(%s, %s, 60))" % (_json.dumps(lua, ensure_ascii=False),
+                                                                   _json.dumps(out_file, ensure_ascii=False)), 120)
+    report = {"ok": False, "project": title.strip(), "build": res.strip(), "steps": []}
+    if steps_local and os.path.exists(steps_local):
+        steps = _json.load(open(steps_local))["steps"]
+        hs.run("DB.activate(); return 1", 20)
+        for c in steps:
+            r = hs.remote([{"command": c}])[0] or {}
+            report["steps"].append((c, r.get("code"), r.get("detail")))
+            time.sleep(step_delay)
+    save_lua = ('dofile(%s .. "_lib.lua")\nlocal ok = FX.app:save(FX.score, %s)\n'
+                'local f = io.open(%s, "w"); f:write(tostring(ok)); f:close()'
+                % (_json.dumps(build_dir_mac.rstrip("/") + "/", ensure_ascii=False), _json.dumps(out_mac, ensure_ascii=False),
+                   _json.dumps(out_file, ensure_ascii=False)))
+    ok, saved = hs.run("return tostring(DB.doricoLua(%s, %s, 60))" % (_json.dumps(save_lua, ensure_ascii=False),
+                                                                     _json.dumps(out_file, ensure_ascii=False)), 120)
+    report["saved"] = saved.strip()
+    report["ok"] = saved.strip() == "true"
+    hs.close_all(discard=True)
+    return report

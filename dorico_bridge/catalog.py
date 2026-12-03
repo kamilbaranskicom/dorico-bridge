@@ -59,8 +59,11 @@ BUILTIN = [
     C("file.chords.visibility", "Chord-symbol visibility per player", "file", "verified", "6.2.31", ["PLY-2"], "edit.set_chord_symbols"),
     C("file.cues.add", "Cue regions (e.g. click track) in every part, octave and stem direction", "file", "recipe", "6.2.31-6.2.40",
       ["CUE-1", "CUE-2", "TIME-4"], None, "done with project scripts; not yet ported"),
-    C("file.lyrics.edit", "Lyric syllable text, hyphenation and melisma duration", "file", "recipe", "6.2.31",
-      ["LYR-1", "LYR-2", "LYR-3"], None, "done with project scripts; not yet ported"),
+    C("file.lyrics.check", "Lyrics per voice; differences between voices (words, syllables, hyphenation, melisma); "
+      "broken hyphenation; likely typos (optionally against a word list)", "file", "verified", "6.2.40",
+      ["LYR-1", "LYR-2"], "lyrics.compare_voices / hyphenation_issues / suspicious_words"),
+    C("file.lyrics.edit", "Fix a syllable: text (+ rich text), hyphenation type, melisma duration", "file", "implemented", "6.2.31",
+      ["LYR-1", "LYR-2", "LYR-3"], "lyrics.set_syllable"),
     C("file.players.rename", "Player/instrument names; keep names fixed (automaticBaseName)", "file", "recipe", "6.2.31",
       ["PLY-1", "PLY-3"], None, "Double Bass naming"),
     C("file.players.copy", "Copy a player with its music from another project (all ids remapped)", "file", "recipe", "6.2.40",

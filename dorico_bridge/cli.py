@@ -12,6 +12,8 @@ dorico-bridge command line.
     dorico-bridge breaks   PROJECT OUT --layout NAME --bars 1,5,9 [--frame]
     dorico-bridge chords   PROJECT OUT --player NAME --mode show|hide|default
 
+    dorico-bridge lyrics   PROJECT show|compare|hyphenation|typos|set [--players A,B] [--wordlist F] [--json]
+                           set: --event ID [--text T] [--type kStart|kMiddle|kEnd|kWholeWord] [--duration 0] --out NEW
     dorico-bridge diff     BEFORE AFTER [--member scorelibrary.dtn]   what changed in the tree
     dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned]
 
@@ -66,6 +68,12 @@ def main(argv=None):
     s.add_argument("--bars", required=True); s.add_argument("--frame", action="store_true")
     s = sub.add_parser("chords"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--player", required=True)
     s.add_argument("--mode", choices=["show", "hide", "default"], required=True)
+    s = sub.add_parser("lyrics"); s.add_argument("project")
+    s.add_argument("action", choices=["show", "compare", "hyphenation", "typos", "set"])
+    s.add_argument("--players", help="comma-separated, e.g. Soprano,Alto,Tenor")
+    s.add_argument("--wordlist", help="word list or hunspell .dic for 'typos'")
+    s.add_argument("--event"); s.add_argument("--text"); s.add_argument("--type"); s.add_argument("--duration")
+    s.add_argument("--out", help="new file for 'set'"); s.add_argument("--json", action="store_true")
     s = sub.add_parser("diff"); s.add_argument("before"); s.add_argument("after"); s.add_argument("--member", default="score.dtn")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn"):
@@ -208,6 +216,33 @@ def main(argv=None):
             r = k.load("sessions.json", {})
         print(json.dumps(r, indent=1, ensure_ascii=False))
         sys.exit(0 if r.get("ok", True) else 1)
+    elif a.cmd == "lyrics":
+        from . import lyrics as L
+        p = Project(a.project)
+        pl = a.players.split(",") if a.players else None
+        if a.action == "show":
+            print(L.format_report(p, pl))
+        elif a.action == "set":
+            if not a.out or not a.event:
+                raise SystemExit("lyrics PROJECT set --event ID [--text T] [--type kStart|kMiddle|kEnd|kWholeWord] [--duration 0] --out NEW")
+            if a.out == a.project:
+                raise SystemExit("--out must be a new file")
+            L.set_syllable(p, a.event, a.text, a.type, a.duration)
+            p.doc.save(a.out)
+            print("changed lyric event %s -> %s" % (a.event, a.out))
+        else:
+            if a.action == "compare":
+                r = L.compare_voices(p, pl or sorted({k[0] for k in L.read_lyrics(p)}))
+            elif a.action == "hyphenation":
+                r = L.hyphenation_issues(p)
+            else:
+                r = L.suspicious_words(p, L.load_wordlist(a.wordlist) if a.wordlist else None)
+            if a.json:
+                print(json.dumps(r, indent=1, ensure_ascii=False, default=str))
+            else:
+                print("%d item(s)" % len(r))
+                for i in r:
+                    print("  " + "; ".join("%s=%s" % (k, v) for k, v in i.items() if k not in ("event_ids",)))
     elif a.cmd == "diff":
         from .diff import diff
         for line in diff(a.before, a.after, a.member):

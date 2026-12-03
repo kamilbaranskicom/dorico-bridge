@@ -140,6 +140,44 @@ def set_chord_symbols(path: str, out_path: str, player: str, mode: str) -> str:
     p.doc.save(out_path)
     return "written %s" % out_path
 
+# ------------------------------------------------------------------ lyrics
+
+@mcp.tool()
+def lyrics_check(path: str, players: list[str] = [], what: str = "all", wordlist: str = "") -> str:
+    """
+    Check lyrics: what = "show" (text per voice), "compare" (voices that should sing the same words:
+    word and syllable differences incl. hyphenation and melisma), "hyphenation" (broken words),
+    "typos" (likely misspellings; give a word list / hunspell .dic for a dictionary check), or "all".
+    Each finding has bar:beat and the lyric event id for lyrics_set_syllable.
+    """
+    from . import lyrics as L
+    p = _project(path)
+    names = players or sorted({k[0] for k in L.read_lyrics(p)})
+    out = {}
+    if what in ("show", "all"):
+        out["text"] = L.format_report(p, players or None)
+    if what in ("compare", "all"):
+        out["compare"] = L.compare_voices(p, names)
+    if what in ("hyphenation", "all"):
+        out["hyphenation"] = L.hyphenation_issues(p)
+    if what in ("typos", "all"):
+        out["typos"] = L.suspicious_words(p, L.load_wordlist(wordlist) if wordlist else None)
+    return json.dumps(out, ensure_ascii=False, default=str)
+
+
+@mcp.tool()
+def lyrics_set_syllable(path: str, out_path: str, event_id: str, text: str = "", syllable_type: str = "",
+                        melisma_duration: str = "") -> str:
+    """Fix one syllable (text, syllableType kStart|kMiddle|kEnd|kWholeWord, melisma duration in quarters; 0 = none)
+    and write a new file. Open it in Dorico to check."""
+    from . import lyrics as L
+    _guard(out_path, path)
+    p = Project(path)
+    L.set_syllable(p, event_id, text or None, syllable_type or None, melisma_duration or None)
+    p.doc.save(out_path)
+    return "written %s" % out_path
+
+
 # ------------------------------------------------------------------ live Dorico
 
 def _hs():

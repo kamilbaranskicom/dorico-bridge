@@ -1,0 +1,244 @@
+"""
+Lyrics: read, compare between voices, find likely typos, and fix syllables in the file.
+
+Format: dorico-file-format SPEC LYR-1..LYR-4. A LyricEventDefinition in a voice stream (position, duration,
+lyricElementID) points at a LyricElementDefinition (text, syllableType, lineNumber, richText...).
+
+    lines = read_lyrics(project)                        # {(player, instrument, line): [Syllable, ...]}
+    words(lines[key])                                    # syllables joined into words
+    compare_voices(project, ["Soprano", "Alto"])         # where voices that should match do not
+    suspicious_words(project)                            # words that look like typos of more frequent words
+    set_syllable(project, event_id, text="ku", syllable_type="kEnd", duration=0)   # then project.doc.save(out)
+"""
+import collections
+import difflib
+from dataclasses import dataclass
+from fractions import Fraction
+
+SYLLABLE_JOIN = {"kWholeWord": (True, True), "kStart": (True, False), "kMiddle": (False, False), "kEnd": (False, True)}
+
+
+@dataclass
+class Syllable:
+    player: str
+    instrument: str
+    line: str
+    position: Fraction
+    duration: Fraction
+    text: str
+    syllable_type: str
+    event_id: str
+    element_id: str
+    where: str
+
+
+def _elements(project):
+    d = project.doc
+    out = {}
+    for e in d.find("LyricElementDefinition"):
+        out[d.get(e, "elementID")] = e
+    return out
+
+
+def read_lyrics(project):
+    """{(player, instrument, line): [Syllable sorted by position]}. line = lineType/lineNumber, e.g. kVerse/1."""
+    d = project.doc
+    els = _elements(project)
+    out = collections.defaultdict(list)
+    for iid, streams in project.voice_streams.items():
+        inst = project.instruments.get(iid)
+        if inst is None:
+            continue
+        for sid in streams:
+            for pos, e in project.events(sid):
+                if d.name(e) != "LyricEventDefinition":
+                    continue
+                el = els.get(d.get(e, "lyricElementID"))
+                if el is None:
+                    continue
+                line = "%s/%s" % ((d.get(el, "lineType") or "kVerse").replace("k", "", 1), d.get(el, "lineNumber") or "1")
+                out[(inst.player_name, inst.name, line)].append(Syllable(
+                    inst.player_name, inst.name, line, pos, Fraction(d.get(e, "duration") or "0"),
+                    d.get(el, "text") or "", d.get(el, "syllableType") or "kWholeWord",
+                    d.get(e, "eventID"), d.get(el, "elementID"), project.where(pos)))
+    for k in out:
+        out[k].sort(key=lambda s: s.position)
+    return dict(out)
+
+
+def words(syllables):
+    """Join syllables into words: [(word, first_syllable)]. Broken hyphenation is kept visible with '?'."""
+    out, cur, first = [], [], None
+    for s in syllables:
+        starts, ends = SYLLABLE_JOIN.get(s.syllable_type, (True, True))
+        if starts and cur:                       # a new word starts while the previous did not end
+            out.append(("".join(cur) + "?", first))
+            cur = []
+        if not cur:
+            first = s
+        cur.append(s.text.replace("_", " "))
+        if ends:
+            out.append(("".join(cur), first))
+            cur = []
+    if cur:
+        out.append(("".join(cur) + "?", first))
+    return out
+
+
+def lyrics_text(syllables):
+    return " ".join(w for w, _ in words(syllables))
+
+
+def compare_voices(project, players, line=None):
+    """
+    For voices that should sing the same words (e.g. a choir in homophony): differences in the word
+    sequence, and syllables at the same position with different text, hyphenation or melisma.
+    """
+    lines = read_lyrics(project)
+    if line is None:                                   # first line that all the given players have
+        common = None
+        for pl in players:
+            have = {ln for (p2, _, ln) in lines if p2 == pl}
+            common = have if common is None else common & have
+        line = sorted(common or [""])[0]
+    seqs = {}
+    for (pl, _, ln), syl in lines.items():
+        if pl in players and ln == line and pl not in seqs:
+            seqs[pl] = syl
+    issues = []
+    names = [p for p in players if p in seqs]
+    if len(names) < 2:
+        return issues
+    ref = names[0]
+    for other in names[1:]:
+        a = [w for w, _ in words(seqs[ref])]
+        b = [w for w, _ in words(seqs[other])]
+        wa, wb = words(seqs[ref]), words(seqs[other])
+        sm = difflib.SequenceMatcher(a=[x.lower().strip(",.;:!?") for x in a], b=[x.lower().strip(",.;:!?") for x in b], autojunk=False)
+        for op, i1, i2, j1, j2 in sm.get_opcodes():
+            if op == "equal":
+                continue
+            issues.append({"kind": "words", "voices": (ref, other),
+                           "where": (wa[i1][1].where if i1 < len(wa) else (wb[j1][1].where if j1 < len(wb) else "")),
+                           ref: " ".join(a[i1:i2]), other: " ".join(b[j1:j2])})
+        by_pos = {s.position: s for s in seqs[other]}
+        for s in seqs[ref]:
+            t = by_pos.get(s.position)
+            if t is None:
+                continue
+            diff = []
+            if s.text.strip(",.;:!?").lower() != t.text.strip(",.;:!?").lower():
+                diff.append("text")
+            if s.syllable_type != t.syllable_type:
+                diff.append("hyphenation")
+            if (s.duration > 0) != (t.duration > 0):
+                diff.append("melisma")
+            if diff:
+                issues.append({"kind": "syllable", "voices": (ref, other), "where": s.where, "differs": diff,
+                               ref: (s.text, s.syllable_type, str(s.duration)), other: (t.text, t.syllable_type, str(t.duration)),
+                               "event_ids": (s.event_id, t.event_id)})
+    return issues
+
+
+def hyphenation_issues(project):
+    """Syllables whose type breaks a word: a word that never ends, or a middle/end syllable with no start."""
+    out = []
+    for key, syl in read_lyrics(project).items():
+        open_word = None
+        for s in syl:
+            starts, ends = SYLLABLE_JOIN.get(s.syllable_type, (True, True))
+            if starts and open_word is not None:
+                out.append({"player": key[0], "line": key[2], "where": open_word.where,
+                            "problem": "word '%s...' does not end (next syllable '%s' %s starts a new word)"
+                                       % (open_word.text, s.text, s.syllable_type), "event_id": open_word.event_id})
+                open_word = None
+            if not starts and open_word is None:
+                out.append({"player": key[0], "line": key[2], "where": s.where,
+                            "problem": "syllable '%s' (%s) continues a word that never started" % (s.text, s.syllable_type),
+                            "event_id": s.event_id})
+            if ends:
+                open_word = None
+            elif open_word is None:
+                open_word = s
+        if open_word is not None:
+            out.append({"player": key[0], "line": key[2], "where": open_word.where,
+                        "problem": "word '%s...' does not end before the lyrics end" % open_word.text, "event_id": open_word.event_id})
+    return out
+
+
+def suspicious_words(project, dictionary=None, max_ratio=0.25, min_length=4):
+    """
+    Likely typos. With a `dictionary` (set of lower-case words): every word not in it. Without: words of at
+    least `min_length` letters that are one small edit away from a word used at least twice as often in
+    the project (often the same word in another voice). Broken words (see hyphenation_issues) are skipped.
+    """
+    lines = read_lyrics(project)
+    occ = collections.defaultdict(list)
+    for key, syl in lines.items():
+        for w, first in words(syl):
+            if "?" in w:
+                continue
+            occ[w.strip(",.;:!\"'()").lower()].append((key, first))
+    counts = {w: len(v) for w, v in occ.items() if w}
+    out = []
+    for w, n in counts.items():
+        if dictionary is not None:
+            if w in dictionary or not w.replace("-", "").isalpha():
+                continue
+            best = difflib.get_close_matches(w, list(dictionary), n=1, cutoff=0.8)
+            out.append({"word": w, "count": n, "maybe": best[0] if best else None,
+                        "where": ["%s %s @ %s" % (k[0], k[2], f.where) for k, f in occ[w][:5]]})
+            continue
+        if len(w) < min_length:
+            continue
+        best = None
+        for other, m in counts.items():
+            if other == w or m < 2 * n or abs(len(other) - len(w)) > 1:
+                continue
+            r = 1 - difflib.SequenceMatcher(a=w, b=other).ratio()
+            if r <= max_ratio and (best is None or r < best[1]):
+                best = (other, r)
+        if best:
+            out.append({"word": w, "count": n, "maybe": best[0],
+                        "where": ["%s %s @ %s" % (k[0], k[2], f.where) for k, f in occ[w][:5]]})
+    return sorted(out, key=lambda x: x["word"])
+
+
+def load_wordlist(path):
+    """A plain word list or a hunspell .dic file -> set of lower-case words."""
+    out = set()
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            w = line.strip().split("/")[0].lower()
+            if w and not w.isdigit():
+                out.add(w)
+    return out
+
+
+def set_syllable(project, event_id, text=None, syllable_type=None, duration=None):
+    """Change one syllable in the file tree (save with project.doc.save(new_path)). Keeps text and richText in step."""
+    d = project.doc
+    ev = next((e for e in d.find("LyricEventDefinition") if d.get(e, "eventID") == str(event_id)), None)
+    if ev is None:
+        raise KeyError("no lyric event %s" % event_id)
+    el = _elements(project).get(d.get(ev, "lyricElementID"))
+    if text is not None:
+        d.set(el, "text", text)
+        for x in d.walk(el):
+            if x[0] == "a" and d.name(x) == "content":
+                x[2] = d.value(text)
+    if syllable_type is not None:
+        d.set(el, "syllableType", syllable_type)
+    if duration is not None:
+        d.set(ev, "duration", str(duration))
+    return True
+
+
+def format_report(project, players=None):
+    lines = read_lyrics(project)
+    out = []
+    for (pl, inst, ln), syl in sorted(lines.items()):
+        if players and pl not in players:
+            continue
+        out.append("%s (%s) %s: %s" % (pl, inst, ln, lyrics_text(syl)))
+    return "\n".join(out)

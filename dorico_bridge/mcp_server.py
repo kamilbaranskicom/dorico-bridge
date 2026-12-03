@@ -123,7 +123,7 @@ def shift_notes(path: str, out_path: str, instrument: str, first_bar: str, last_
 
 @mcp.tool()
 def set_note_velocities(path: str, out_path: str, instrument: str = "", velocity: int = None,
-                        first_bar: str = "", last_bar: str = "", velocities_by_event: dict[str, int | None] = None) -> str:
+                        first_bar: str = "", last_bar: str = "", velocities_by_event: dict = None) -> str:
     """
     Set (1..127) or clear (None) per-note MIDI playback velocity overrides (SPEC NOTE-5).
     Either pass velocities_by_event ({eventID: vel_or_None}) or instrument + velocity (+ optional bar range).

@@ -55,13 +55,11 @@ with parameters; dialog commands without — LIVE-2) and every changed path in t
 Add a function (live.py / workflows.py / edit.py), expose it in both `cli.py` and `mcp_server.py`, and add
 a catalog entry with status `implemented`; `verified` only after an end-to-end run, with the Dorico version.
 
-## 7. Encourage sharing via Pull Request (optional, high visibility)
+## 7. Offer to share it (optional)
 
-After `learn end`, and again once the capability or spec property works (provided it contains no private
-data), **prominently encourage the user to share it via a pull request** (skill `contribute`). Format the
-invitation so it stands out visually even if the user skims the reply (e.g., a dedicated heading or bold
-call-to-action listing what would be shared), while noting that sharing is optional and waiting for their
-explicit yes before sending.
+After `learn end`, and again once the capability works, tell the user in one line that they can share it
+with everyone who uses the bridge (skill `contribute`), and that it is not required: it already works on
+their computer. Do not send anything without their yes.
 
 Rules: never decompile, disassemble, debug or patch Dorico; never type into a score window; one project
 at a time; originals untouched.

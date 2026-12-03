@@ -290,6 +290,77 @@ def set_syllable(project, event_id, text=None, syllable_type=None, duration=None
     return True
 
 
+def _event_slot(project, event_id):
+    """(events_list_node, event_node, block_offset) of a lyric event."""
+    d = project.doc
+    for sid, inst in project.instances.items():
+        for bid, off in inst:
+            ev = d.child(project.blocks[bid], "events")
+            for e in d.children(ev):
+                if d.name(e) == "LyricEventDefinition" and d.get(e, "eventID") == str(event_id):
+                    return ev, e, off
+    raise KeyError("no lyric event %s" % event_id)
+
+
+def move_syllable(project, event_id, position):
+    """Move a lyric event to another absolute position (quarter notes) in the same block; keeps the block sorted."""
+    d = project.doc
+    ev, e, off = _event_slot(project, event_id)
+    rel = Fraction(position) - off
+    if rel < 0:
+        raise ValueError("position is before the start of the event's block")
+    d.set(e, "position", str(rel))
+    kids = d.children(ev)
+    kids.remove(e)
+    i = 0
+    for i0, x in enumerate(kids):
+        if Fraction(d.get(x, "position") or "0") <= rel:
+            i = i0 + 1
+    kids.insert(i, e)
+    return True
+
+
+def delete_syllable(project, event_id):
+    """Remove a lyric event and its lyric element (the only places that refer to it)."""
+    d = project.doc
+    ev, e, off = _event_slot(project, event_id)
+    elid = d.get(e, "lyricElementID")
+    d.children(ev).remove(e)
+    for x in d.walk():
+        if x[0] in "nl":
+            for c in list(d.children(x)):
+                if d.name(c) == "LyricElementDefinition" and d.get(c, "elementID") == elid:
+                    if (d.get(c, "referencingEventIDs") or "") != str(event_id):
+                        raise NotImplementedError("lyric element %s is shared by other events" % elid)
+                    d.children(x).remove(c)
+                    return True
+    return True
+
+
+def orphan_syllables(project):
+    """Lyrics that sit where their instrument has no note starting: they print, but belong to no note."""
+    d = project.doc
+    onsets = {}
+    for n in project.notes():
+        onsets.setdefault(n.instrument_id, set()).add(n.position)
+    els = _elements(project)
+    out = []
+    for iid, streams in project.voice_streams.items():
+        inst = project.instruments.get(iid)
+        if inst is None:
+            continue
+        for sid in streams:
+            for pos, e in project.events(sid):
+                if d.name(e) == "LyricEventDefinition" and pos not in onsets.get(iid, ()):
+                    el = els.get(d.get(e, "lyricElementID"))
+                    nxt = min((p for p in onsets.get(iid, ()) if p > pos), default=None)
+                    out.append({"player": inst.player_name, "where": project.where(pos), "position": str(pos),
+                                "text": d.get(el, "text") if el is not None else None,
+                                "event": d.get(e, "eventID"),
+                                "next_note": project.where(nxt) if nxt is not None else None})
+    return out
+
+
 def format_report(project, players=None):
     lines = read_lyrics(project)
     out = []

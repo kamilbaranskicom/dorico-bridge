@@ -258,9 +258,11 @@ class Doc:
         """Write a new .dorico: this member (and members of `others`) replaced, everything else copied."""
         self.bump_id_generators()
         data = {d.member: d.to_bytes() for d in (self,) + others}
-        zin = zipfile.ZipFile(self.path)
-        with zipfile.ZipFile(out_path, "w") as zout:
+        import os
+        tmp = str(out_path) + ".part"     # never write over the file being read (out_path may be self.path)
+        with zipfile.ZipFile(self.path) as zin, zipfile.ZipFile(tmp, "w") as zout:
             for info in zin.infolist():
                 zout.writestr(info, data.get(info.filename) or zin.read(info.filename),
                               compress_type=info.compress_type)
+        os.replace(tmp, out_path)
 

@@ -13,6 +13,8 @@ dorico-bridge command line.
     dorico-bridge chords   PROJECT OUT --player NAME --mode show|hide|default
 
     dorico-bridge chords-erase-background PROJECT OUT [--layout NAME]    Erase background on all chord symbols
+    dorico-bridge chords-simplify PROJECT OUT --players A,B [--max k7] [--keep kSuspended]
+                           simplified instrument-specific chord symbols for the given players
     dorico-bridge lyrics   PROJECT show|compare|hyphenation|typos|reference|set [--players A,B]
                            reference: --reference FILE (a published version; only differences are printed) [--wordlist F] [--json]
                            set: --event ID [--text T] [--type kStart|kMiddle|kEnd|kWholeWord] [--duration 0] --out NEW
@@ -73,6 +75,10 @@ def main(argv=None):
     s.add_argument("--mode", choices=["show", "hide", "default"], required=True)
     s = sub.add_parser("chords-erase-background"); s.add_argument("project"); s.add_argument("out")
     s.add_argument("--layout", help="local to this layout (default: global)")
+    s = sub.add_parser("chords-simplify"); s.add_argument("project"); s.add_argument("out")
+    s.add_argument("--players", required=True, help="comma-separated player names, e.g. 'Bass Guitar,Electric Guitar'")
+    s.add_argument("--max", default="k7", choices=["kNone", "k6", "k7", "k9", "k11", "k13"])
+    s.add_argument("--keep", default="kSuspended", help="alteration types to keep (comma-separated; empty = drop all)")
     s = sub.add_parser("lyrics"); s.add_argument("project")
     s.add_argument("action", choices=["show", "compare", "hyphenation", "typos", "reference", "set"])
     s.add_argument("--reference", help="text file with a reference version of the lyrics, for 'reference'")
@@ -229,9 +235,16 @@ def main(argv=None):
         if a.out == a.project:
             raise SystemExit("out must be a new file")
         p = Project(a.project)
-        n = edit.chords_erase_background(p, a.layout)
+        n, staves = edit.chords_erase_background(p, a.layout)
         p.doc.save(a.out)
-        print("%d chord symbol(s) changed (%s) -> %s" % (n, "local: " + a.layout if a.layout else "global", a.out))
+        print("%d chord symbol(s) changed (%s; staves %s) -> %s" % (n, "local: " + a.layout if a.layout else "global", ",".join(staves), a.out))
+    elif a.cmd == "chords-simplify":
+        if a.out == a.project:
+            raise SystemExit("out must be a new file")
+        p = Project(a.project)
+        n = edit.chords_for_instruments(p, [x.strip() for x in a.players.split(",")], a.max, tuple(a.keep.split(",")) if a.keep else ())
+        p.doc.save(a.out)
+        print("%d instrument-specific chord symbol(s) added -> %s" % (n, a.out))
     elif a.cmd == "lyrics":
         from . import lyrics as L
         p = Project(a.project)

@@ -146,9 +146,25 @@ def chords_erase_background(path: str, out_path: str, layout: str = "") -> str:
     layout (by name). Writes the same records Dorico writes. Use for many files at once."""
     _guard(out_path, path)
     p = Project(path)
-    n = _edit.chords_erase_background(p, layout or None)
+    n, staves = _edit.chords_erase_background(p, layout or None)
     p.doc.save(out_path)
-    return "%d chord symbol(s) changed -> %s" % (n, out_path)
+    return "%d chord symbol(s) changed (staves %s) -> %s. Prefer dorico_set_property in Dorico when unsure which staves show chords." % (n, ",".join(staves), out_path)
+
+
+@mcp.tool()
+def chords_simplify_for(path: str, out_path: str, players: list[str], max_interval: str = "k7",
+                        keep_alterations: list[str] = ["kSuspended"]) -> str:
+    """
+    File edit: give the named players their own simplified chord symbols (Dorico's 'input to one
+    instrument only'), e.g. C13(#11) -> C7, while the score keeps the full chords. max_interval: kNone
+    (triads), k6, k7, k9, k11, k13. Alterations are dropped except the types in keep_alterations.
+    Only chords that actually change get a copy.
+    """
+    _guard(out_path, path)
+    p = Project(path)
+    n = _edit.chords_for_instruments(p, players, max_interval, tuple(keep_alterations))
+    p.doc.save(out_path)
+    return "%d instrument-specific chord symbol(s) added -> %s" % (n, out_path)
 
 
 # ------------------------------------------------------------------ lyrics

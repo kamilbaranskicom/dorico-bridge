@@ -128,21 +128,118 @@ def _context(d, layout_id, offset):
 def chords_erase_background(p, layout=None):
     """
     Switch Erase background on for every chord symbol, globally (layout=None) or locally in the layout with
-    that name. Writes the same records Dorico writes from the Properties panel (global: two entries per
-    chord symbol, propertyOffset 2:0:0:0 and 2:2:0:0; local: one, 2:2:0:0). Returns the number changed.
+    that name. Dorico writes one entry per staff that shows the chord symbols (propertyOffset
+    "2:<staveID>:0:0"); which staves those are cannot be derived reliably from the file, so this reuses
+    the staves of entries Dorico already wrote and otherwise uses the first staff of every player set to
+    show chord symbols for all instruments. Prefer the live method (live.Hammerspoon.chords_erase_background),
+    which lets Dorico decide. Returns (number changed, staves used).
     """
     d = p.doc
     lid = layout_id(p, layout) if layout else None
     want = "steamVariantList:list: {int: -1}" if lid is None else "steamVariantList:list: {int: %s}" % lid
+    events = d.find("ChordSymbolEventDefinition")
+    staves = []
+    for e in events:
+        for x in d.walk(e):
+            if x[0] == "n" and d.name(x) == "entry" and d.get(x, "propertyType") == "kChordSymbolEraseBackground":
+                off = (d.get(d.child(x, "context"), "propertyOffset") or "").split('"')[1:2]
+                if off and off[0].split(":")[1] not in staves:
+                    staves.append(off[0].split(":")[1])
+    if not staves:
+        shown = {d.get(x, "playerID") for x in d.children(d.child(d.child(d.root, "scorePlayers"), "array"))
+                 if d.get(x, "chordSymbolPlayerInstrumentVisibility") == "kShowForAllInstruments"}
+        for iid, ins in p.instruments.items():
+            if ins.player_id in shown:
+                first = sorted(p.stave_streams.get(iid, []))
+                if first and first[0][2] not in staves:
+                    staves.append(first[0][2])
     n = 0
-    for e in d.find("ChordSymbolEventDefinition"):
+    for e in events:
         ent = d.list_of(d.child(e, "propertyTable"), "entries")
         have = [x for x in ent if d.get(x, "propertyType") == "kChordSymbolEraseBackground"
                 and (d.get(d.child(x, "context"), "layoutIDWithFrameChainID") or "").startswith(want)]
         if have:
             continue
-        for off in (("2:0:0:0", "2:2:0:0") if lid is None else ("2:2:0:0",)):
+        for st in staves:
             ent.append(d.Node("entry", [d.A("propertyType", "kChordSymbolEraseBackground"), d.A("value", "null: "),
-                                        _context(d, lid, off)]))
+                                        _context(d, lid, "2:%s:0:0" % st)]))
         n += 1
-    return n
+    return n, staves
+
+
+# chord-symbol intervals in order of size (SPEC CHORD-1)
+INTERVAL_ORDER = ["kNone", "k6", "k7", "k9", "k11", "k13"]
+
+
+def _first(d, node, name):
+    for x in d.walk(node):
+        if d.name(x) == name:
+            return x
+    return None
+
+
+def chords_for_instruments(p, players, max_interval="k7", keep_alterations=("kSuspended",), only_if_changed=True):
+    """
+    Instrument-specific chord symbols (what Dorico writes for "input to one instrument only"): for every
+    chord symbol, the given players get their own simplified copy at the same position, e.g. C13(#11) ->
+    C7 for bass and guitar, while the score and other players keep the full chord.
+      max_interval      highest interval kept ("kNone" = triads, "k7" = sevenths, ...)
+      keep_alterations  alteration types kept (default: suspensions); "kAltered", "kAdded", ... are dropped
+      only_if_changed   add a copy only where the simplified chord differs from the original
+    Players are matched by player name. Returns the number of chord symbols added.
+    """
+    d = p.doc
+    targets = []
+    for iid, ins in p.instruments.items():
+        if ins.player_name in players and p.stave_streams.get(iid):
+            sid = sorted(p.stave_streams[iid])[0][1]
+            blocks = p.instances.get(sid, [])
+            if blocks:
+                targets.append((ins.player_name, blocks[0][0], blocks[0][1]))
+    if not targets:
+        raise KeyError("no players named %s" % players)
+    next_id = d.max_id("eventID") + 1
+    added = 0
+    limit = INTERVAL_ORDER.index(max_interval)
+    for e in d.find("ChordSymbolEventDefinition"):
+        new = d.clone(e)
+        new[1] = d.key("ChordSymbolInInstrumentStaveStreamEventDefinition")
+        de = _first(d, new, "definition")
+        changed = False
+        iv = _first(d, de, "interval")
+        if iv is not None and d.val(iv) in INTERVAL_ORDER and INTERVAL_ORDER.index(d.val(iv)) > limit:
+            iv[2] = d.value(max_interval)
+            changed = True
+        alts = d.child(de, "alterations")
+        if alts is not None and alts[0] == "l":
+            keep = [a for a in alts[3] if d.get(a, "type") in keep_alterations]
+            if len(keep) != len(alts[3]):
+                changed = True
+                if keep:
+                    alts[3] = keep
+                else:
+                    alts[0], alts[2] = "e", 0
+                    del alts[3]
+        if only_if_changed and not changed:
+            continue
+        for x in d.walk(new):                    # fresh copy: no overrides, no played pitches
+            if x[0] == "l" and d.name(x) in ("entries", "playedPrimaryPitches", "playedSecondaryPitches"):
+                x[0], x[2] = "e", 0
+                del x[3]
+        pos = Fraction(d.get(e, "position"))
+        for name, bid, off in targets:
+            ev = d.child(p.blocks[bid], "events")
+            if ev[0] == "e":
+                ev[0] = "l"; ev.append([])
+            if any(d.name(x) == "ChordSymbolInInstrumentStaveStreamEventDefinition"
+                   and Fraction(d.get(x, "position")) == pos - off for x in ev[3]):
+                continue                          # this player already has its own chord symbol here
+            c = d.clone(new)
+            d.set(c, "eventID", str(next_id)); next_id += 1
+            d.set(c, "position", str(pos - off))
+            i = 0
+            while i < len(ev[3]) and Fraction(d.get(ev[3][i], "position") or "0") <= pos - off:
+                i += 1
+            ev[3].insert(i, c)
+            added += 1
+    return added

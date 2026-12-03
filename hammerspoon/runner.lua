@@ -62,6 +62,8 @@ if DORICO_BRIDGE_MENU then
 end
 
 local function run(n)
+  -- modules to load fresh for every job (e.g. a module you are editing): DORICO_BRIDGE_FRESH_MODULES = {"name"}
+  for _, m in ipairs(DORICO_BRIDGE_FRESH_MODULES or {}) do package.loaded[m] = nil end
   local path = jobs .. "/" .. n
   local name = n:gsub("%.lua$", "")
   local t0 = hs.timer.secondsSinceEpoch()

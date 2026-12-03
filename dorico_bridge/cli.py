@@ -12,7 +12,8 @@ dorico-bridge command line.
     dorico-bridge breaks   PROJECT OUT --layout NAME --bars 1,5,9 [--frame]
     dorico-bridge chords   PROJECT OUT --player NAME --mode show|hide|default
 
-    dorico-bridge lyrics   PROJECT show|compare|hyphenation|typos|set [--players A,B] [--wordlist F] [--json]
+    dorico-bridge lyrics   PROJECT show|compare|hyphenation|typos|reference|set [--players A,B]
+                           reference: --reference FILE (a published version; only differences are printed) [--wordlist F] [--json]
                            set: --event ID [--text T] [--type kStart|kMiddle|kEnd|kWholeWord] [--duration 0] --out NEW
     dorico-bridge diff     BEFORE AFTER [--member scorelibrary.dtn]   what changed in the tree
     dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned]
@@ -69,7 +70,8 @@ def main(argv=None):
     s = sub.add_parser("chords"); s.add_argument("project"); s.add_argument("out"); s.add_argument("--player", required=True)
     s.add_argument("--mode", choices=["show", "hide", "default"], required=True)
     s = sub.add_parser("lyrics"); s.add_argument("project")
-    s.add_argument("action", choices=["show", "compare", "hyphenation", "typos", "set"])
+    s.add_argument("action", choices=["show", "compare", "hyphenation", "typos", "reference", "set"])
+    s.add_argument("--reference", help="text file with a reference version of the lyrics, for 'reference'")
     s.add_argument("--players", help="comma-separated, e.g. Soprano,Alto,Tenor")
     s.add_argument("--wordlist", help="word list or hunspell .dic for 'typos'")
     s.add_argument("--event"); s.add_argument("--text"); s.add_argument("--type"); s.add_argument("--duration")
@@ -235,6 +237,10 @@ def main(argv=None):
                 r = L.compare_voices(p, pl or sorted({k[0] for k in L.read_lyrics(p)}))
             elif a.action == "hyphenation":
                 r = L.hyphenation_issues(p)
+            elif a.action == "reference":
+                if not a.reference:
+                    raise SystemExit("lyrics PROJECT reference --reference FILE [--players ...]")
+                r = L.compare_reference(p, open(a.reference, encoding="utf-8").read(), pl)
             else:
                 r = L.suspicious_words(p, L.load_wordlist(a.wordlist) if a.wordlist else None)
             if a.json:

@@ -166,6 +166,17 @@ def lyrics_check(path: str, players: list[str] = [], what: str = "all", wordlist
 
 
 @mcp.tool()
+def lyrics_compare_reference(path: str, reference_text: str, players: list[str] = []) -> str:
+    """
+    Compare the lyrics of each voice with a reference version of the song text (found by you on the web or
+    given by the user). Returns only differences (single words with bar:beat) and a match summary per voice.
+    Use public-domain or user-provided texts; do not store or reproduce the reference text.
+    """
+    from . import lyrics as L
+    return json.dumps(L.compare_reference(_project(path), reference_text, players or None), ensure_ascii=False, default=str)
+
+
+@mcp.tool()
 def lyrics_set_syllable(path: str, out_path: str, event_id: str, text: str = "", syllable_type: str = "",
                         melisma_duration: str = "") -> str:
     """Fix one syllable (text, syllableType kStart|kMiddle|kEnd|kWholeWord, melisma duration in quarters; 0 = none)

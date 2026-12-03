@@ -204,6 +204,46 @@ def suspicious_words(project, dictionary=None, max_ratio=0.25, min_length=4):
     return sorted(out, key=lambda x: x["word"])
 
 
+def _norm(w):
+    return "".join(ch for ch in w.lower() if ch.isalnum())
+
+
+def compare_reference(project, reference_text, players=None, line=None, context=2):
+    """
+    Compare each voice's lyrics with a reference text (e.g. a published version of the song that the
+    agent or user found). Only differences are returned, as single words with bar:beat, never the
+    reference text itself. Repeats and refrains are handled by aligning against the reference word
+    sequence repeated as often as the voice needs.
+    """
+    ref = [_norm(w) for w in reference_text.split() if _norm(w)]
+    if not ref:
+        return []
+    lines = read_lyrics(project)
+    out = []
+    for (pl, inst, ln), syl in sorted(lines.items()):
+        if players and pl not in players or line and ln != line:
+            continue
+        ws = [(w, f) for w, f in words(syl) if "?" not in w and _norm(w)]
+        mine = [_norm(w) for w, _ in ws]
+        if not mine:
+            continue
+        reps = max(1, -(-len(mine) // len(ref)) + 1)
+        sm = difflib.SequenceMatcher(a=mine, b=ref * reps, autojunk=False)
+        blocks = sm.get_matching_blocks()
+        covered = sum(b.size for b in blocks)
+        for op, i1, i2, j1, j2 in sm.get_opcodes():
+            if op == "equal" or op == "insert":
+                continue                       # reference words the voice does not sing are not errors
+            got = " ".join(w for w, _ in ws[i1:i2])
+            exp = " ".join((ref * reps)[j1:j2]) if op == "replace" else ""
+            if op == "replace" and (i2 - i1) > 6:
+                continue                       # a long different passage: another verse or ad lib, not a typo
+            out.append({"player": pl, "line": ln, "where": ws[i1][1].where, "sung": got,
+                        "reference": exp[:60], "kind": "different" if op == "replace" else "not in reference"})
+        out.append({"player": pl, "line": ln, "summary": "%d of %d words match the reference" % (covered, len(mine))})
+    return out
+
+
 def load_wordlist(path):
     """A plain word list or a hunspell .dic file -> set of lower-case words."""
     out = set()

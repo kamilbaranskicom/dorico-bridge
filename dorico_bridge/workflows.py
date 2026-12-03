@@ -248,8 +248,13 @@ def make_fixture(hs, build_dir_mac, name, bars, out_mac, steps_local=None, step_
         steps = _json.load(open(steps_local))["steps"]
         hs.run("DB.activate(); return 1", 20)
         for c in steps:
-            r = hs.remote([{"command": c}])[0] or {}
-            report["steps"].append((c, r.get("code"), r.get("detail")))
+            if isinstance(c, dict) and "press" in c:          # {"press": "OK", "window": "<dialog title>"}
+                ok2, t2 = hs.run("local w = DB.findWindow(%s, 40); if not w then return 'no window' end "
+                                 "return tostring(DB.pressTitled(w, %s))" % (_json.dumps(c["window"]), _json.dumps(c["press"])), 60)
+                report["steps"].append((c, t2.strip(), None))
+            else:
+                r = hs.remote([{"command": c}])[0] or {}
+                report["steps"].append((c, r.get("code"), r.get("detail")))
             time.sleep(step_delay)
     save_lua = ('dofile(%s .. "_lib.lua")\nlocal ok = FX.app:save(FX.score, %s)\n'
                 'local f = io.open(%s, "w"); f:write(tostring(ok)); f:close()'

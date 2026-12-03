@@ -24,6 +24,11 @@ dorico-bridge command line.
                            set: --event ID [--text T] [--type kStart|kMiddle|kEnd|kWholeWord] [--duration 0] --out NEW
                            move: --event ID (--position QUARTERS | --to-next-note) --out NEW
                            delete: --event ID[,ID...] --out NEW
+    dorico-bridge layout   PROJECT list | get LAYOUT [OPTION/PATH] | set LAYOUTS OPTION/PATH VALUE --out NEW |
+                           page-size LAYOUTS A4|A3|Letter|WxH|WxHmm [--landscape] --out NEW | headers LAYOUT [--flow N] | tokens
+                           LAYOUTS: a name, names joined by commas, '*', kPartLayout or kFullScoreLayout
+                           e.g. set kPartLayout barNumberLayoutOptions/barNumberFrequency kEveryBar --out NEW
+    dorico-bridge project-info PROJECT [--flow N] [--set FIELD=VALUE ...] [--out NEW]   Project Info (project or flow N)
     dorico-bridge diff     BEFORE AFTER [--member scorelibrary.dtn]   what changed in the tree
     dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned]
 
@@ -39,6 +44,8 @@ dorico-bridge command line.
     dorico-bridge learn begin SOURCE NAME --base DIR [--mac-path PATH]   copy + open; then do ONE thing in Dorico
     dorico-bridge learn end NAME --base DIR [--describe "what I did"]    commands + tree diff -> FINDING.md
     dorico-bridge learn list
+    dorico-bridge export-pdfs PROJECT DEST --base DIR [--dest-mac PATH] [--layouts A,B]
+                           PDFs of a copy into DEST; the project and its own export folder are untouched
 
   Sharing (optional; see dorico_bridge/contribute.py):
     dorico-bridge contribute [NAME] [--repo DIR] [--title T] [--only PATH ...] [--include-diff] [--trailer T] [--yes]
@@ -104,6 +111,12 @@ def main(argv=None):
     s.add_argument("--strict", action="store_true", help="for 'hyphenation --language': also the stricter convention")
     s.add_argument("--position", help="for 'move': absolute position in quarter notes, as printed by 'orphans'")
     s.add_argument("--to-next-note", action="store_true", help="for 'move': the first note of the lyric's instrument after it")
+    s = sub.add_parser("layout"); s.add_argument("project")
+    s.add_argument("action", choices=["list", "get", "set", "page-size", "headers", "tokens"]); s.add_argument("args", nargs="*")
+    s.add_argument("--out"); s.add_argument("--landscape", action="store_true"); s.add_argument("--flow", type=int, default=1)
+    s.add_argument("--json", action="store_true")
+    s = sub.add_parser("project-info"); s.add_argument("project"); s.add_argument("--flow", type=int)
+    s.add_argument("--set", nargs="*", default=[]); s.add_argument("--out")
     s = sub.add_parser("diff"); s.add_argument("before"); s.add_argument("after"); s.add_argument("--member", default="score.dtn")
     s = sub.add_parser("contribute"); s.add_argument("name", nargs="?", help="learning session (learn begin/end)")
     s.add_argument("--repo", help="repository with the changes (default: this dorico-bridge checkout)")
@@ -114,12 +127,14 @@ def main(argv=None):
     s.add_argument("--trailer", action="append", default=[], help="line added to the commit message, e.g. 'Signed-off-by: ...'")
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
-    for name in ("live", "transpose-score", "learn"):
+    for name in ("live", "transpose-score", "learn", "export-pdfs"):
         s = sub.add_parser(name)
         s.add_argument("--base"); s.add_argument("--mac-base"); s.add_argument("--module"); s.add_argument("--dorico-script")
         if name == "live":
             s.add_argument("--via", choices=["remote", "hammerspoon"], default="hammerspoon")
             s.add_argument("action"); s.add_argument("args", nargs="*")
+        elif name == "export-pdfs":
+            s.add_argument("project"); s.add_argument("dest"); s.add_argument("--dest-mac"); s.add_argument("--layouts")
         elif name == "learn":
             s.add_argument("phase", choices=["begin", "end", "list"]); s.add_argument("args", nargs="*")
             s.add_argument("--mac-path"); s.add_argument("--describe", default="")
@@ -327,6 +342,61 @@ def main(argv=None):
                 print("%d item(s)" % len(r))
                 for i in r:
                     print("  " + "; ".join("%s=%s" % (k, v) for k, v in i.items() if k not in ("event_ids",)))
+    elif a.cmd == "layout":
+        from . import layout as LY
+        d = Doc(a.project)
+        act, args = a.action, a.args
+        if act in ("set", "page-size"):
+            if not a.out or a.out == a.project:
+                raise SystemExit("--out NEW (a new file) is required")
+            if act == "set":
+                if len(args) != 3:
+                    raise SystemExit("layout PROJECT set LAYOUTS OPTION/PATH VALUE --out NEW")
+                r = LY.set_option(d, args[0], args[1], args[2])
+            else:
+                if len(args) != 2:
+                    raise SystemExit("layout PROJECT page-size LAYOUTS SIZE [--landscape] --out NEW")
+                r = LY.set_page_size(d, args[0], args[1], a.landscape)
+            d.save(a.out)
+            for lay, old, new in r:
+                print("%-28s %s -> %s" % (lay, old, new))
+            print("-> %s" % a.out)
+        else:
+            if act == "list":
+                r = LY.layouts(d)
+            elif act == "get":
+                r = LY.get_option(d, args[0], args[1] if len(args) > 1 else "")
+            elif act == "headers":
+                r = LY.headers(d, args[0], a.flow)
+            else:
+                r = LY.tokens_used(d)
+            if a.json or act in ("get", "tokens"):
+                print(json.dumps(r, indent=1, ensure_ascii=False))
+            elif act == "list":
+                for x in r:
+                    print("%-30s %-17s %-22s bars %-14s %s" % (x["name"], x["type"], x["page"], x["bar_numbers"], x["page_template_set"]))
+            else:
+                for x in r:
+                    print("frame %-3s %-26s %s%s" % (x["frame"], x["style"], x["shown"],
+                                                   "   (unresolved: %s)" % ", ".join(x["unresolved"]) if x["unresolved"] else ""))
+    elif a.cmd == "project-info":
+        from . import layout as LY
+        d = Doc(a.project)
+        if a.set:
+            if not a.out or a.out == a.project:
+                raise SystemExit("--out NEW (a new file) is required with --set")
+            for kv in a.set:
+                k, _, v = kv.partition("=")
+                print("%s: %r -> %r" % (k, LY.set_info(d, k, v, a.flow), v))
+            d.save(a.out)
+            print("-> %s" % a.out)
+        else:
+            print(json.dumps(LY.project_info(d), indent=1, ensure_ascii=False))
+    elif a.cmd == "export-pdfs":
+        from .workflows import export_pdfs
+        r = export_pdfs(_hs(a), a.project, a.dest, a.dest_mac or a.dest, a.layouts.split(",") if a.layouts else None)
+        print(json.dumps(r, indent=1, ensure_ascii=False))
+        sys.exit(0 if r.get("ok") else 1)
     elif a.cmd == "diff":
         from .diff import diff
         for line in diff(a.before, a.after, a.member):

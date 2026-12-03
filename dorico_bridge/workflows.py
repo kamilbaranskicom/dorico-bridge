@@ -269,3 +269,34 @@ def make_fixture(hs, build_dir_mac, name, bars, out_mac, steps_local=None, step_
     report["ok"] = saved.strip() == "true"
     hs.close_all(discard=True)
     return report
+
+
+# ---------------------------------------------------------------------- PDF export into a chosen folder
+
+def export_pdfs(hs, source_local, dest_local, dest_mac, layouts=None):
+    """
+    Export the PDFs of a project into `dest` without touching the project or its usual export folder:
+    copy it into dest/_source/ with every export folder set to dest (KNOWLEDGE LIVE-24), open the copy,
+    Print.ExportAllLayoutsAsPDF, close the copy. layouts: report only these layouts' files (all are exported).
+    Requires no other project open. Returns {'ok', 'pdfs': [file names], 'log_errors'}.
+    """
+    from .layout import copy_with_export_folder
+    if hs.projects():
+        return {"ok": False, "error": "close the open project first (%s)" % ", ".join(hs.projects())}
+    os.makedirs(os.path.join(dest_local, "_source"), exist_ok=True)
+    name = os.path.basename(source_local)
+    copy_local = os.path.join(dest_local, "_source", name)
+    copy_with_export_folder(source_local, copy_local, dest_mac.rstrip("/"))
+    before = set(os.listdir(dest_local))
+    ok, text = hs.open(dest_mac.rstrip("/") + "/_source/" + name)
+    if not ok or "ERROR" in text:
+        return {"ok": False, "error": "could not open the copy: %s" % text}
+    ok, text = hs.command("Print.ExportAllLayoutsAsPDF", wait=240, via="auto")
+    hs.close_all(discard=[os.path.splitext(name)[0]])
+    stray = [f for f in os.listdir(os.path.join(dest_local, "_source")) if f.endswith(".pdf")]
+    for f in stray:                                   # layouts without an export entry go next to the project
+        os.replace(os.path.join(dest_local, "_source", f), os.path.join(dest_local, f))
+    pdfs = sorted(f for f in set(os.listdir(dest_local)) - before if f.endswith(".pdf"))
+    if layouts:                                       # Dorico names files "<project> [NN <layout>].pdf"
+        pdfs = [f for f in pdfs if any(f[:-4].endswith(" %s]" % l) or f[:-4].endswith("[%s]" % l) for l in layouts)]
+    return {"ok": ok and text.startswith("done"), "pdfs": pdfs, "dest": dest_local, "log": text.strip()[:300]}

@@ -258,6 +258,76 @@ def lyrics_delete_syllable(path: str, out_path: str, event_ids: list[str]) -> st
     return "deleted %d lyric event(s); written %s" % (len(event_ids), out_path)
 
 
+# ------------------------------------------------------------------ layouts, page templates, Project Info
+
+@mcp.tool()
+def layout_list(path: str) -> str:
+    """Layouts with type, page size, bar-number frequency and page template set."""
+    from . import layout as LY
+    from .dtn import Doc
+    return json.dumps(LY.layouts(Doc(path)), ensure_ascii=False)
+
+
+@mcp.tool()
+def layout_get_option(path: str, layout: str, option: str = "") -> str:
+    """A Layout Options value or group, e.g. option="barNumberLayoutOptions" or
+    "pageSizeAndMarginOptions/pageWidth" ('' = every option of the layout). Names as in the dialog (SPEC LAY-3)."""
+    from . import layout as LY
+    from .dtn import Doc
+    return json.dumps(LY.get_option(Doc(path), layout, option), ensure_ascii=False)
+
+
+@mcp.tool()
+def layout_set_option(path: str, out_path: str, layouts: str, option: str, value: str) -> str:
+    """Change an existing Layout Options value and write a new file. layouts: a name, names joined by commas,
+    '*', 'kPartLayout' or 'kFullScoreLayout'. Enum values are Dorico names (kEveryBar); read them first with
+    layout_get_option. Check the result in an exported PDF."""
+    from . import layout as LY
+    from .dtn import Doc
+    _guard(out_path, path)
+    d = Doc(path)
+    r = LY.set_option(d, layouts, option, value)
+    d.save(out_path)
+    return json.dumps({"changed": r, "written": out_path}, ensure_ascii=False)
+
+
+@mcp.tool()
+def layout_page_size(path: str, out_path: str, layouts: str, size: str, landscape: bool = False) -> str:
+    """Set the page size (A4, A3, A5, B4, Letter, Tabloid, Concert, 'WxH' points or 'WxHmm') and write a new file."""
+    from . import layout as LY
+    from .dtn import Doc
+    _guard(out_path, path)
+    d = Doc(path)
+    r = LY.set_page_size(d, layouts, size, landscape)
+    d.save(out_path)
+    return json.dumps({"changed": r, "written": out_path}, ensure_ascii=False)
+
+
+@mcp.tool()
+def layout_headers(path: str, layout: str, flow: int = 1) -> str:
+    """What the layout's page templates print: every text frame with its paragraph style, raw text with tokens
+    ({@flowComposer@}), the text shown (tokens resolved from Project Info) and tokens the bridge cannot resolve."""
+    from . import layout as LY
+    from .dtn import Doc
+    return json.dumps(LY.headers(Doc(path), layout, flow), ensure_ascii=False)
+
+
+@mcp.tool()
+def project_info(path: str, set_fields: dict = {}, flow: int = 0, out_path: str = "") -> str:
+    """Read Project Info (project and every flow); with set_fields {field: value} change fields of the project
+    (flow=0) or of flow N and write out_path. Fields: title, subtitle, composer, arranger, lyricist, artist,
+    copyist, publisher, editor, copyright, dedication, workNumber, composerDates, compositionYear, otherInfo."""
+    from . import layout as LY
+    from .dtn import Doc
+    d = Doc(path)
+    if not set_fields:
+        return json.dumps(LY.project_info(d), ensure_ascii=False)
+    _guard(out_path, path)
+    old = {k: LY.set_info(d, k, v, flow or None) for k, v in set_fields.items()}
+    d.save(out_path)
+    return json.dumps({"old": old, "written": out_path}, ensure_ascii=False)
+
+
 # ------------------------------------------------------------------ live Dorico
 
 def _hs():
@@ -342,6 +412,14 @@ def dorico_save() -> str:
 def dorico_export_pdf() -> str:
     """Export every layout of the active project to PDF (Dorico's current export folder)."""
     return _hs().export_pdf()[1]
+
+
+@mcp.tool()
+def dorico_export_pdfs(path: str, dest: str, layouts: list[str] = []) -> str:
+    """Export the PDFs of a project into folder `dest` from a copy, so neither the project nor its usual export
+    folder changes (KNOWLEDGE LIVE-24). Requires no other project open. layouts: report only these."""
+    from .workflows import export_pdfs
+    return json.dumps(export_pdfs(_hs(), path, dest, _mac_path(dest), layouts or None), ensure_ascii=False)
 
 
 @mcp.tool()

@@ -65,6 +65,14 @@ BUILTIN = [
     C("file.chords.visibility", "Chord-symbol visibility per player", "file", "verified", "6.2.31", ["PLY-2"], "edit.set_chord_symbols"),
     C("file.cues.add", "Cue regions (e.g. click track) in every part, octave and stem direction", "file", "recipe", "6.2.31-6.2.40",
       ["CUE-1", "CUE-2", "TIME-4"], None, "done with project scripts; not yet ported"),
+    C("file.layout.options", "Read and change any Layout Options value per layout (bar numbers, page numbers, "
+      "staff spacing, ...)", "file", "verified", "6.2.40", ["LAY-3"], "layout.get_option / set_option"),
+    C("file.layout.page_size", "Page size per layout (presets, points or mm, landscape)", "file", "verified", "6.2.40",
+      ["LAY-4"], "layout.set_page_size"),
+    C("file.layout.headers", "What page templates print: text frames, tokens, resolved text", "file", "verified",
+      "6.2.40", ["LAY-5", "INFO-1"], "layout.headers / tokens_used"),
+    C("file.project_info", "Read and set Project Info of the project and of each flow", "file", "verified", "6.2.40",
+      ["INFO-1"], "layout.project_info / set_info"),
     C("file.lyrics.check", "Lyrics per voice; differences between voices (words, syllables, hyphenation, melisma); "
       "broken hyphenation; likely typos (optionally against a word list)", "file", "verified", "6.2.40",
       ["LYR-1", "LYR-2"], "lyrics.compare_voices / hyphenation_issues / suspicious_words"),
@@ -88,6 +96,8 @@ BUILTIN = [
     C("live.open", "Open a project (answers 'older version' and activation prompts)", "live", "verified", "6.2.40", [], "live.Hammerspoon.open"),
     C("live.close_all", "Close projects (optionally discarding changes)", "live", "verified", "6.2.40", [], "live.Hammerspoon.close_all"),
     C("live.save", "File > Save", "live", "verified", "6.2.40", [], "live.Hammerspoon.save"),
+    C("live.export_pdfs_to", "Export all PDFs from a copy into a chosen folder (project and its export folder untouched)",
+      "live", "verified", "6.2.40", ["LAY-6"], "workflows.export_pdfs"),
     C("live.export_pdf", "Export all layouts as PDF", "live", "verified", "6.2.31-6.2.40", [], "live.Hammerspoon.export_pdf"),
     C("live.command", "Run any Dorico command by name (see knowledge: commands)", "live", "verified", "6.2.40", [], "live.Hammerspoon.command",
       "kOK / log line means executed, not that it did what you expected: check the result"),

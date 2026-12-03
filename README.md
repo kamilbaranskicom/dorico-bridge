@@ -4,7 +4,7 @@ Tools that let scripts and AI agents work with Steinberg Dorico projects: read a
 them safely, drive a running Dorico, and learn new parts of Dorico as they go.
 
 The file-format knowledge comes from the separate specification
-[**dorico-file-format**](../dorico-file-format) (SPEC.md). Capabilities here cite its property ids.
+[**dorico-file-format**](https://github.com/kamilbaranskicom/dorico-file-format) (SPEC.md). Capabilities here cite its property ids.
 
 ## How it works
 

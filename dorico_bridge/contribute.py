@@ -226,12 +226,30 @@ def private_terms(knowledge=None):
     return pt
 
 
-def check(repo=None, base=None, only=(), knowledge=None):
+AGENT_FILES = ("AGENTS.md", "CLAUDE.md", ".claude/")
+
+
+def instruction_problems(files, allowed=False, base=None):
+    """Agent instructions change only when the owner asked, and never together with code."""
+    instr = [p for p, _ in files if p.startswith(AGENT_FILES)]
+    if not instr:
+        return []
+    code = [p for p, _ in files if not p.startswith(AGENT_FILES) and not p.endswith(".md")]
+    if code:
+        return [("error", ", ".join(instr), "agent instructions and code in one change; send them separately")]
+    if allowed:
+        return []
+    level = "warning" if base else "error"          # on GitHub the owner decides while reviewing
+    return [(level, ", ".join(instr), "agent instructions change only when the owner asked for it "
+             "(then: --agent-instructions); see AGENTS.md, Rules for changes")]
+
+
+def check(repo=None, base=None, only=(), knowledge=None, agent_instructions=False):
     """All checks for the changes in `repo` (uncommitted, or commits since `base`). Returns a report dict."""
     repo = os.path.abspath(repo or default_repo() or ".")
     files = changed_files(repo, base, only)
     private = private_terms(knowledge)
-    probs = check_files(repo, files, base, private)
+    probs = check_files(repo, files, base, private) + instruction_problems(files, agent_instructions, base)
     tests = run_tests(repo)
     probs += [("error", name, "tests failed:\n" + out) for name, ok, out in tests if not ok]
     return {"repo": repo, "files": files, "tests": [(n, ok) for n, ok, _ in tests],
@@ -303,7 +321,8 @@ def _origin(repo):
     return m.group(1), m.group(2)
 
 
-def contribute(name=None, repo=None, title=None, only=(), include_diff=False, send=False, knowledge=None, trailers=()):
+def contribute(name=None, repo=None, title=None, only=(), include_diff=False, send=False, knowledge=None, trailers=(),
+               agent_instructions=False):
     """
     Check the changes and, with send=True, open a pull request. Returns a report dict; nothing is sent
     when a check fails or send is False (then 'result' says what would happen). trailers: lines added at
@@ -316,7 +335,7 @@ def contribute(name=None, repo=None, title=None, only=(), include_diff=False, se
             from .knowledge import Knowledge
             knowledge = Knowledge()
         finding = read_finding(knowledge, name)
-    rep = check(repo, None, only, knowledge)
+    rep = check(repo, None, only, knowledge, agent_instructions)
     private = rep.pop("_private")
     files = rep["files"]
     if include_diff and finding:

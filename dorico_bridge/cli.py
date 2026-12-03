@@ -137,6 +137,8 @@ def main(argv=None):
     s.add_argument("--include-diff", action="store_true", help="put the file-tree diff from FINDING.md in the description")
     s.add_argument("--yes", action="store_true", help="send: branch, commit, push, pull request")
     s.add_argument("--check-only", action="store_true"); s.add_argument("--base", help="with --check-only: check commits since REF")
+    s.add_argument("--agent-instructions", action="store_true",
+                   help="the change edits AGENTS.md, CLAUDE.md or .claude/ because the owner asked for it")
     s.add_argument("--trailer", action="append", default=[], help="line added to the commit message, e.g. 'Signed-off-by: ...'")
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("setup"); s.add_argument("--check", action="store_true"); s.add_argument("--mcp")
@@ -161,6 +163,10 @@ def main(argv=None):
             s.add_argument("--mac-path"); s.add_argument("--layout", default="Full score")
             s.add_argument("--editable", choices=["galley", "condensing"], default="galley")
     a = ap.parse_args(argv)
+    import os
+    src = getattr(a, "project", None) or getattr(a, "src", None)
+    if src and getattr(a, "out", None) and os.path.abspath(a.out) == os.path.abspath(src):
+        raise SystemExit("the output must be a new file (the input is never overwritten)")
 
     if a.cmd == "info":
         p = Project(a.project)
@@ -437,7 +443,8 @@ def main(argv=None):
         if a.check_only:
             r = C.check(a.repo, a.base, a.only)
         else:
-            r = C.contribute(a.name, a.repo, a.title, a.only, a.include_diff, send=a.yes, trailers=a.trailer)
+            r = C.contribute(a.name, a.repo, a.title, a.only, a.include_diff, send=a.yes, trailers=a.trailer,
+                             agent_instructions=a.agent_instructions)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else C.format_report(r))
         sys.exit(0 if r["ok"] else 1)
     elif a.cmd == "setup":

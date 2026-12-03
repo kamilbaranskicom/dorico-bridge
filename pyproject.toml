@@ -8,7 +8,7 @@ version = "0.3.0"
 description = "Read, analyse and edit Dorico projects, drive a running Dorico, and learn new Dorico features (CLI, library, MCP server)."
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]

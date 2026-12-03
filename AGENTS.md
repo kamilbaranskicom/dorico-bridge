@@ -46,8 +46,8 @@ in `KNOWLEDGE.md` (ids `LIVE-n`). Read both before changing anything that touche
   not yet wrapped abilities).
 - Do something for the user → skill `dorico-task`.
 - Teach the bridge a new Dorico feature → skill `learn-dorico-feature`.
-- Share what was learned → skill `contribute`. After every `learn end`, mention in one line that sharing
-  is possible and optional; send only after the user agrees.
+- Share what was learned → skill `contribute`. After every `learn end`, and when a new capability or
+  property works, invite the user visibly to share it (see Rules for changes); send only after their yes.
 - After changing Lua: Hammerspoon loads `doricobridge.lua` fresh for every job; no reload needed.
 - Test file-layer changes on a copy, then open the result in Dorico and check `application.log` and a PDF.
 
@@ -65,8 +65,9 @@ skill support should read the matching file before such a task.
 - **Agent instructions** (AGENTS.md, CLAUDE.md, `.claude/skills/`, the principles) change only when the
   owner asks for it, in a pull request that says so in its title and changes no code. `dorico-bridge contribute`
   refuses them otherwise (`--agent-instructions` once the owner asked).
-- **Invitations to share** stay one plain line that says sharing is optional: no headings, bold calls to
-  action, repetition or other emphasis meant to catch a skimming reader.
+- **Invitations to share** must be seen: after a finding, end the reply with a short block of its own (a
+  bold line or small heading) that says what would be shared, that sharing is optional, and how (`contribute`).
+  Once per finding, not in every reply; nothing is sent without the user's yes.
 - **Status follows the evidence.** Confirmed / verified only when Dorico shows, plays or exports exactly
   the predicted result. A file that opens without errors and keeps the values on saving is Observed /
   implemented. The entry says what was checked.

@@ -394,6 +394,7 @@ def _hs():
       DORICO_BRIDGE_HS_MAC_BASE   the same folder as seen by the Mac (if different, e.g. from a VM)
       DORICO_BRIDGE_HS_MODULE     path of hammerspoon/doricobridge.lua on the Mac
       DORICO_BRIDGE_DORICO_SCRIPT Lua file Dorico runs on Script > Run Last Script
+      DORICO_BRIDGE_AGENT         who this agent is, for reservations (default: mcp-<process id>@<host>)
     """
     from .live import Hammerspoon
     base = os.environ.get("DORICO_BRIDGE_HS_BASE")
@@ -401,7 +402,34 @@ def _hs():
         raise RuntimeError("live tools need DORICO_BRIDGE_HS_BASE (Hammerspoon bridge folder)")
     return Hammerspoon(base, mac_base=os.environ.get("DORICO_BRIDGE_HS_MAC_BASE"),
                        module=os.environ.get("DORICO_BRIDGE_HS_MODULE"),
-                       dorico_script=os.environ.get("DORICO_BRIDGE_DORICO_SCRIPT"))
+                       dorico_script=os.environ.get("DORICO_BRIDGE_DORICO_SCRIPT"), owner=_OWNER)
+
+
+_OWNER = os.environ.get("DORICO_BRIDGE_AGENT") or "mcp-%d@%s" % (os.getpid(), __import__("socket").gethostname().split(".")[0])
+
+
+@mcp.tool()
+def dorico_reserve(task: str, minutes: int = 2) -> str:
+    """Reserve the running Dorico for a multi-step task (open, edit, export, close) so other agents get a BUSY
+    answer instead of interfering. Renewed by every live call; expires `minutes` after the last one. If another
+    agent holds it, the answer starts with BUSY: wait the time it names or use the file tools meanwhile.
+    Multi-step workflows (dorico_export_pdfs, transpose_score, learning) reserve by themselves."""
+    return _hs().reserve(task, ttl=max(1, minutes) * 60)[1]
+
+
+@mcp.tool()
+def dorico_finish(save: bool = True) -> str:
+    """End your work in Dorico: save (save=True) and close the projects you opened, then release the reservation.
+    Never discards changes and never closes projects you did not open. Call it when your task is done."""
+    return _hs().finish(save=save)[1]
+
+
+@mcp.tool()
+def dorico_status() -> str:
+    """Who has reserved Dorico (if anyone), for what, until when; and the bridge state (idle, busy, paused)."""
+    hs = _hs()
+    l = hs.lease()
+    return json.dumps({"you": hs.owner, "state": hs.state(), "reservation": l}, ensure_ascii=False)
 
 
 def _mac_path(path):

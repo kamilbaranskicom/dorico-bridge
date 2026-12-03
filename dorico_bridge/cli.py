@@ -39,7 +39,8 @@ dorico-bridge command line.
 
   Live Dorico (Hammerspoon: --base DIR [--mac-base DIR] [--module LUA] [--dorico-script LUA]):
     dorico-bridge live --via remote      command CMD [CMD ...]
-    dorico-bridge live --via hammerspoon ... command|open|close [discard]|save|export-pdf|windows|layout|
+    dorico-bridge live --via hammerspoon ... reserve TASK|release [force]|finish [no-save]|lease|
+                                             command|open|close [discard]|save|export-pdf|windows|layout|
                                              transpose INTERVAL up|down|menu-tree|dialog MENU>PATH TITLE|
                                              mark|since MARK|command-names|set-property FILTER TYPE [VALUE] [global|local] [LAYOUT]|
                                              chords-erase-background [global|local LAYOUT]|
@@ -157,6 +158,7 @@ def main(argv=None):
     for name in ("live", "transpose-score", "learn", "export-pdfs"):
         s = sub.add_parser(name)
         s.add_argument("--base"); s.add_argument("--mac-base"); s.add_argument("--module"); s.add_argument("--dorico-script")
+        s.add_argument("--owner", help="who you are, for reservations (default: $DORICO_BRIDGE_AGENT or program@host)")
         if name == "live":
             s.add_argument("--via", choices=["remote", "hammerspoon"], default="hammerspoon")
             s.add_argument("action"); s.add_argument("args", nargs="*")
@@ -295,6 +297,10 @@ def main(argv=None):
             act = {"command": lambda: hs.command(*a.args), "open": lambda: hs.open(a.args[0]),
                    "close": lambda: hs.close_all(discard=("discard" in a.args)), "save": hs.save,
                    "export-pdf": hs.export_pdf, "windows": hs.windows,
+                   "reserve": lambda: hs.reserve(" ".join(a.args) or "work in Dorico"),
+                   "release": lambda: hs.release(force="force" in a.args),
+                   "finish": lambda: hs.finish(save="no-save" not in a.args),
+                   "lease": lambda: (True, hs.lease() or "not reserved"),
                    "layout": lambda: hs.switch_layout(a.args[0]) if a.args else (True, hs.current_layout()),
                    "transpose": lambda: (True, hs.transpose(a.args[0], a.args[1])),
                    "menu-tree": lambda: (True, learn(lambda kk: "%d items stored in %s" % (kk.store_menus(hs.menu_tree()), kk.folder))),
@@ -515,7 +521,7 @@ def _hs(a):
     from .live import Hammerspoon
     if not a.base:
         raise SystemExit("--base (Hammerspoon bridge folder) is required")
-    return Hammerspoon(a.base, a.mac_base, module=a.module, dorico_script=a.dorico_script)
+    return Hammerspoon(a.base, a.mac_base, module=a.module, dorico_script=a.dorico_script, owner=a.owner)
 
 if __name__ == "__main__":
     main()

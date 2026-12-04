@@ -9,6 +9,8 @@ Config (env):  DORICO_BRIDGE_HS_BASE   bridge folder of hammerspoon/doricobridge
 
 All file tools take absolute paths of .dorico files and never overwrite their input:
 edits are written to `out_path` (a new file). Positions and bars are Dorico's displayed bar numbers.
+Steinberg does not support projects changed outside Dorico: an edited copy is an experiment for the user to
+open and check in Dorico (README, "A note on file edits").
 """
 import json
 import os

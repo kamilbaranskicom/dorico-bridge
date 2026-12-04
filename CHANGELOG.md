@@ -5,6 +5,9 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- README and `--help` of the file-edit commands: Steinberg does not support projects changed outside
+  Dorico; an edited copy is an experiment to open and check in Dorico.
+
 - Jobs without Dorico (`Hammerspoon.run(..., dorico=False)`) pass another agent's reservation; the runner
   shows 🎼○ while one runs. **Reload Hammerspoon** after updating to get the new runner.
 

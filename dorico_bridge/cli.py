@@ -171,6 +171,13 @@ def main(argv=None):
             s.add_argument("project"); s.add_argument("interval"); s.add_argument("direction", choices=["up", "down"])
             s.add_argument("--mac-path"); s.add_argument("--layout", default="Full score")
             s.add_argument("--editable", choices=["galley", "condensing"], default="galley")
+    edits_note = ("Edits write a new file (OUT / --out) and never change the input. Steinberg does not support "
+                  "projects changed outside Dorico: treat the new file as an experiment, open it in Dorico and "
+                  "check it before you rely on it.")
+    for name in ("shift", "velocity", "breaks", "system-indent", "chords", "chords-erase-background",
+                 "chords-simplify", "lyrics", "layout", "project-info"):
+        sub.choices[name].epilog = edits_note
+    ap.epilog = edits_note
     a = ap.parse_args(argv)
     import os
     src = getattr(a, "project", None) or getattr(a, "src", None)

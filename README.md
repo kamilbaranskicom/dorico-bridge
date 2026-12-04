@@ -314,4 +314,12 @@ accessibility), its scripting and Remote Control features, its log, and text tha
 application files (it reads command names from them on the user's own Mac; the list stays local). It does
 not decompile, disassemble, debug or patch Dorico; contributions must follow the same rule. The file-format side follows the principles of dorico-file-format.
 
+## A note on file edits
+
+Steinberg advises against changing Dorico projects with any software other than Dorico, and cannot support
+projects that were changed that way ([Steinberg's reply on the forum](https://forums.steinberg.net/t/free-tools-to-check-and-script-dorico-projects-and-a-shared-map-of-the-file-format-help-wanted/1047863/3)).
+We respect that. The checks only read a project. The file edits always write a new copy and never touch the
+original: treat that copy as an experiment, open it in Dorico and check it before you rely on it. Where Dorico
+can make a change itself, the live layer asks it to, through its own commands, menus and dialogs.
+
 Not affiliated with Steinberg. Dorico is a trademark of Steinberg Media Technologies GmbH.

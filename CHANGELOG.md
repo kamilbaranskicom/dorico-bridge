@@ -5,6 +5,9 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Published on PyPI: `pipx install dorico-bridge` (`[mcp]` for the MCP server); `dorico-bridge update`
+  upgrades a package installation from PyPI.
+
 ## 0.3.1 (2026-12-04)
 
 - README: who the bridge is for, a five-minute start without Dorico running, what works on which operating

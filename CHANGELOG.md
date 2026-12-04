@@ -5,6 +5,9 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Jobs without Dorico (`Hammerspoon.run(..., dorico=False)`) pass another agent's reservation; the runner
+  shows 🎼○ while one runs. **Reload Hammerspoon** after updating to get the new runner.
+
 - README: a short demo of the range check (`docs/demo.gif`, recorded on a copy of fixture F02).
 
 - Published on PyPI: `pipx install dorico-bridge` (`[mcp]` for the MCP server); `dorico-bridge update`

@@ -40,6 +40,22 @@ class Reservation(unittest.TestCase):
         self.assertTrue(job.startswith("-- dorico-bridge owner: Agent A\n"))
         self.assertGreater(self.a.lease()["expires"], before)
 
+    def test_jobs_without_dorico_pass_a_reservation(self):
+        self.a.reserve("export PDFs of Song", ttl=60)
+        before = self.a.lease()["expires"]
+        ok, text = self.b.run("return 1", timeout=0.2, dorico=False)   # no runner here: TIMEOUT, but queued
+        self.assertFalse(text.startswith("BUSY"), text)
+        job = open(os.path.join(self.base, "jobs", self.jobs()[0])).read()
+        self.assertTrue(job.startswith("-- dorico-bridge owner: Agent B\n-- dorico-bridge uses-dorico: no\n"))
+        self.assertEqual(self.a.lease()["owner"], "Agent A")
+        self.a.run("return 1", timeout=0.1, dorico=False)               # the owner's no-Dorico job does not renew
+        self.assertEqual(self.a.lease()["expires"], before)
+
+    def test_runner_reads_the_header(self):
+        lua = open(os.path.join(os.path.dirname(__file__), "..", "hammerspoon", "runner.lua")).read()
+        self.assertIn('uses%-dorico: no', lua)
+        self.assertIn('l.owner ~= owner and not withoutDorico', lua)
+
     def test_expired_and_released(self):
         self.a.reserve("task", ttl=1)
         with open(os.path.join(self.base, "out", "_lease.json")) as f:

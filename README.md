@@ -291,6 +291,10 @@ learning sessions, fixtures) reserve by themselves. The Hammerspoon runner refus
 its menu shows who works on what and can release a forgotten reservation. MCP tools: `dorico_reserve`,
 `dorico_status`, `dorico_finish`.
 
+Jobs that never touch Dorico (reading files, git, a shell command) can pass a reservation:
+`Hammerspoon.run(lua, dorico=False)` marks the job `-- dorico-bridge uses-dorico: no`, the runner runs it between
+the reserving agent's jobs and shows 🎼○ meanwhile. Keep such jobs short: the runner does one job at a time.
+
 ## Safety rules (built in)
 
 - File edits always write a new file; tools refuse `out_path == input`.

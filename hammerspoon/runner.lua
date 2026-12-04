@@ -11,6 +11,8 @@
 -- out/_state.txt = idle | busy | paused (clients refuse to queue while paused).
 -- out/_lease.json = the reservation of Dorico by one agent ({owner, task, since, expires}); jobs from other
 -- owners are answered "BUSY: ..." instead of being run, until the owner releases it or it expires.
+-- A job whose header says "-- dorico-bridge uses-dorico: no" (files, git, shell; never Dorico) runs whatever
+-- the reservation; the menu bar shows "🎼○" while it runs, since keyboard and mouse are not in use.
 local base = assert(DORICO_BRIDGE_BASE, "set DORICO_BRIDGE_BASE before loading runner.lua")
 local jobs, out = base .. "/jobs", base .. "/out"
 hs.fs.mkdir(jobs); hs.fs.mkdir(jobs .. "/done"); hs.fs.mkdir(out)
@@ -23,14 +25,24 @@ end
 DORICO_BRIDGE_PAUSED = DORICO_BRIDGE_PAUSED or false
 local busy = false
 
-local function show(state)
+local function show(state, withoutDorico)
   write("_state", state .. "\n")
   if not DORICO_BRIDGE_MENU then return end
+  if state == "busy" and withoutDorico then
+    DORICO_BRIDGE_MENU:setTitle("🎼○")
+    DORICO_BRIDGE_MENU:setTooltip("dorico-bridge: running a job that does not use Dorico")
+    return
+  end
   DORICO_BRIDGE_MENU:setTitle(({ idle = "🎼", busy = "🎼●", paused = "🎼⏸" })[state] or "🎼")
   DORICO_BRIDGE_MENU:setTooltip(({
     idle = "dorico-bridge: waiting (click to pause)",
     busy = "dorico-bridge: WORKING in Dorico - do not touch keyboard or mouse",
     paused = "dorico-bridge: PAUSED (click to resume)" })[state])
+end
+
+local function header(path)
+  local fh = io.open(path); local head = fh and fh:read(300) or ""; if fh then fh:close() end
+  return head:match("%-%- dorico%-bridge owner: ([^\r\n]+)"), head:match("%-%- dorico%-bridge uses%-dorico: no") ~= nil
 end
 
 -- <base>/config.json: {"screen_uuid": "...", "screen_name": "..."} = screen for the Dorico windows the
@@ -85,10 +97,9 @@ local function run1(n)
   local path = jobs .. "/" .. n
   local name = n:gsub("%.lua$", "")
   local t0 = hs.timer.secondsSinceEpoch()
-  local fh = io.open(path); local head = fh and fh:read(300) or ""; if fh then fh:close() end
-  local owner = head:match("%-%- dorico%-bridge owner: ([^\r\n]+)")
+  local owner, withoutDorico = header(path)
   local l = lease()
-  if l and l.owner ~= owner then
+  if l and l.owner ~= owner and not withoutDorico then
     os.rename(path, jobs .. "/done/" .. n)
     write(name, busyText(l) .. "\n")
     busy = false
@@ -122,8 +133,9 @@ local function tick()
   table.sort(names)
   if not names[1] then return end
   busy = true
-  show("busy")
   local n = names[1]
+  local _, withoutDorico = header(jobs .. "/" .. n)
+  show("busy", withoutDorico)
   hs.timer.doAfter(0.3, function() run(n) end)   -- let the menu bar redraw before the job blocks Hammerspoon
 end
 

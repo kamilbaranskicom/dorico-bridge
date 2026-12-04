@@ -294,18 +294,22 @@ class Hammerspoon:
         except OSError:
             return "unknown"
 
-    def run(self, lua_body, timeout=None, name=None):
+    def run(self, lua_body, timeout=None, name=None, dorico=True):
         """Run Lua in Hammerspoon. `DB` is bound to the doricobridge module. Returns (ok, text).
-        Refuses to queue anything while the user has paused the bridge (menu-bar icon)."""
+        Refuses to queue anything while the user has paused the bridge (menu-bar icon).
+        dorico=False: the job does not touch Dorico (files, git, a shell command), so another agent's
+        reservation does not block it and it does not renew this agent's reservation. Keep such jobs short:
+        the runner does one job at a time, so a long one makes the reserving agent wait."""
         if self.state() == "paused":
             return False, "PAUSED: the user paused the bridge in the menu bar; nothing was sent to Dorico"
         l = self.lease()
-        if l and l["owner"] != self.owner:
+        if dorico and l and l["owner"] != self.owner:
             return False, busy_message(l)
-        if l:                                              # renew this owner's reservation
+        if dorico and l:                                   # renew this owner's reservation
             self._write_lease(dict(l, expires=time.time() + float(l.get("ttl") or LEASE_TTL)))
         name = name or "job_" + time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6]
-        code = '-- dorico-bridge owner: %s\n' % self.owner.replace("\n", " ") + 'local DB = dofile(%s)\nDB.base = DB.base or %s\nDB.script = %s or (DB.base .. "/dorico_command.lua")\n%s\n' % (
+        code = '-- dorico-bridge owner: %s\n' % self.owner.replace("\n", " ") + (
+            "" if dorico else "-- dorico-bridge uses-dorico: no\n") + 'local DB = dofile(%s)\nDB.base = DB.base or %s\nDB.script = %s or (DB.base .. "/dorico_command.lua")\n%s\n' % (
             _lua(self.module), _lua(self.mac_base), _lua(self.dorico_script) if self.dorico_script else "nil", lua_body)
         tmp = os.path.join(self.base, "jobs", ".%s.tmp" % name)
         with open(tmp, "w") as f:

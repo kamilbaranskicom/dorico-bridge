@@ -4,7 +4,7 @@ Set up and update dorico-bridge on this computer.
     dorico-bridge setup --check          # what is ready and what is missing; changes nothing
     dorico-bridge setup                  # create the folders, the Hammerspoon hook (macOS) and the Dorico script file
     dorico-bridge setup --mcp DIR        # also write DIR/.mcp.json for MCP clients (Claude Code and others)
-    dorico-bridge update [--check]       # newer version from GitHub (git checkout: pull; pip install: upgrade)
+    dorico-bridge update [--check]       # newer version (git checkout: pull; pip install: upgrade from PyPI)
 
 Layers: the file layer needs only Python. Live control needs Dorico's Remote Control API (Preferences, any
 platform); dialogs and menus additionally use Hammerspoon on macOS. On Windows only the Remote Control API
@@ -176,7 +176,7 @@ def update(check=False):
     repos = [REPO_DIR, os.path.join(os.path.dirname(REPO_DIR), "dorico-file-format")]
     repos = [r for r in repos if os.path.isdir(os.path.join(r, ".git"))]
     if not repos:
-        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "git+%s" % REPO_URL]
+        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "dorico-bridge"]   # from PyPI
         if check:
             return ["installed as a package; `dorico-bridge update` runs: " + " ".join(cmd),
                     "(pipx users: pipx upgrade dorico-bridge)"]

@@ -24,7 +24,7 @@ The file layer needs only Python 3.10 or newer: no Hammerspoon, no Remote Contro
 It never changes the project you give it.
 
 ```sh
-pipx install git+https://github.com/kamilbaranskicom/dorico-bridge
+pipx install dorico-bridge
 dorico-bridge info   MyProject.dorico          # bars, time signature, players, instrument ranges
 dorico-bridge ranges MyProject.dorico          # notes out of range, grouped into phrases, with fixes
 dorico-bridge lyrics MyProject.dorico hyphenation    # broken word division (add --language pl for Polish rules)
@@ -142,8 +142,8 @@ with `--ignore`. Rules live in `lyrics.HYPHENATION_RULES`: add a language there,
 ## Install
 
 ```sh
-pipx install git+https://github.com/kamilbaranskicom/dorico-bridge   # or: git clone ... && pip install -e ".[mcp]"
-pipx inject dorico-bridge mcp   # only for AI assistants (MCP server)
+pipx install "dorico-bridge[mcp]"   # [mcp]: the MCP server for AI assistants; without it, the CLI and library only
+# development version: git clone https://github.com/kamilbaranskicom/dorico-bridge && pip install -e ".[mcp]"
 dorico-bridge setup --check     # what is ready and what is missing (changes nothing)
 dorico-bridge setup             # folders, Hammerspoon hook on macOS (backup of init.lua), Dorico script file
 dorico-bridge setup --mcp .     # also .mcp.json for MCP clients in this folder
@@ -189,7 +189,7 @@ Preferences and click "Allow" once; the session token is kept in `~/.dorico-brid
 DORICO_BRIDGE_HS_BASE=/path/to/bridge dorico-bridge-mcp     # or: python3 -m dorico_bridge.mcp_server
 ```
 
-The server needs the `mcp` package (`pipx inject dorico-bridge mcp`). `dorico-bridge setup --mcp DIR` writes a
+The server needs the `mcp` package (`pipx install "dorico-bridge[mcp]"`, or `pipx inject dorico-bridge mcp` for an existing installation). `dorico-bridge setup --mcp DIR` writes a
 ready `.mcp.json`; other MCP clients (Claude Desktop, Gemini CLI, Cursor, ...) take the same `mcpServers`
 entry in their own settings file, see [`.mcp.json.example`](.mcp.json.example).
 

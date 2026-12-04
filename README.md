@@ -23,6 +23,8 @@ The file-format knowledge comes from the separate specification
 The file layer needs only Python 3.10 or newer: no Hammerspoon, no Remote Control, any operating system.
 It never changes the project you give it.
 
+![A range check in the terminal: a note below the flute's range is found, the phrase is moved an octave up into a new file, and the check passes](docs/demo.gif)
+
 ```sh
 pipx install dorico-bridge
 dorico-bridge info   MyProject.dorico          # bars, time signature, players, instrument ranges

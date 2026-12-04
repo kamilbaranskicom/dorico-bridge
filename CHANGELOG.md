@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- README: a short demo of the range check (`docs/demo.gif`, recorded on a copy of fixture F02).
+
 - Published on PyPI: `pipx install dorico-bridge` (`[mcp]` for the MCP server); `dorico-bridge update`
   upgrades a package installation from PyPI.
 

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or idea
+    url: https://github.com/kamilbaranskicom/dorico-bridge/discussions
+    about: 'Questions ("How do I ...?", "Can the bridge do ...?"), ideas and show-and-tell go to Discussions.'
+  - name: Something about the file format itself
+    url: https://github.com/kamilbaranskicom/dorico-file-format/issues/new/choose
+    about: A property of .dorico files, or a result on another Dorico version, belongs to the specification.

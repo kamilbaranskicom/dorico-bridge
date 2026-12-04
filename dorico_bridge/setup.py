@@ -124,7 +124,7 @@ def setup(check=False, hs_dir=HS_DIR, mcp_dir=None):
     except ImportError:
         has_mcp = False
     _row(rows, has_mcp, "MCP server (for AI agents)", "python package mcp" + ("" if has_mcp else " missing"),
-         "" if has_mcp else "%s -m pip install mcp" % os.path.basename(sys.executable))
+         "" if has_mcp else _mcp_install_hint())
     if mcp_dir:
         cfg = mcp_config(hs_dir)
         path = os.path.join(mcp_dir, ".mcp.json")
@@ -135,6 +135,13 @@ def setup(check=False, hs_dir=HS_DIR, mcp_dir=None):
     src = "git checkout %s" % REPO_DIR if os.path.isdir(os.path.join(REPO_DIR, ".git")) else "installed package"
     _row(rows, True, "installed from", src)
     return rows
+
+
+def _mcp_install_hint():
+    """How to add the mcp package to the Python that runs the bridge (pipx keeps it in its own environment)."""
+    if "pipx" in sys.prefix.replace("\\", "/").split("/"):
+        return "pipx inject dorico-bridge mcp"
+    return '"%s" -m pip install mcp' % sys.executable
 
 
 def mcp_config(hs_dir=HS_DIR):

@@ -23,3 +23,25 @@ jobs:
       - name: Contribution checks (English, projects, private data, size)
         if: github.event_name == 'pull_request'
         run: python3 -m dorico_bridge.cli contribute --check-only --base "origin/${{ github.base_ref }}"
+
+  # The file layer must work wherever Dorico runs. Not a required check yet: see the results before requiring it.
+  other-systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fixtures for the tests (dorico-file-format next to this checkout)
+        run: git clone --depth 1 https://github.com/kamilbaranskicom/dorico-file-format ../dorico-file-format
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Install as a user would, and run the file layer on a fixture
+        run: |
+          python -m pip install .
+          dorico-bridge check ../dorico-file-format/fixtures/F02-flute.dorico
+          dorico-bridge notes ../dorico-file-format/fixtures/F02-flute.dorico

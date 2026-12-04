@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to dorico-bridge. Versions follow [Semantic Versioning](https://semver.org/); until 1.0
+a minor version may change command-line options or MCP tool arguments.
+
+## Unreleased
+
+- README: who the bridge is for, a five-minute start without Dorico running, what works on which operating
+  system, installing the MCP server (`pipx inject dorico-bridge mcp`, `dorico-bridge-mcp`).
+- `setup --check` suggests the right command to add the `mcp` package (pipx or the exact Python in use).
+- Tests also run on macOS and Windows; releases are built and published from version tags.
+- SECURITY.md, CODE_OF_CONDUCT.md, CODEOWNERS, links to Discussions in the issue chooser.
+
+## 0.3.0 (2026-12-03): first public release
+
+- **File layer** (no Dorico needed): project summary, notes with displayed bar:beat, range check with ranked
+  fixes, transposition comparison, Layout Options and Project Info (read and change), headers with tokens
+  resolved, system and frame breaks, chord-symbol visibility, simplified and background-free chord symbols,
+  octave shifts, note velocities, lyrics checks and edits (voices, hyphenation with Polish rules, orphans,
+  typos, published reference), tree dump and diff.
+- **Live layer** (macOS, Hammerspoon and Dorico's Remote Control API): open, close, save, PDF export of all
+  layouts, any Dorico command, dialogs by control id, whole-project transposition with verification.
+- **Learning**: menu tree, dialog inspection, recording commands from Dorico's log, guided learning sessions
+  that write a FINDING.md, sharing as a pull request (`contribute`) with privacy and size checks.
+- **Several agents at once**: reservations of Dorico (`reserve`, `lease`, `finish`; MCP `dorico_reserve`,
+  `dorico_status`, `dorico_finish`).
+- CLI, Python library and MCP server with the same capabilities; `setup` and `update` commands.

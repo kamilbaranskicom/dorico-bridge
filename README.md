@@ -6,6 +6,60 @@ them safely, drive a running Dorico, and learn new parts of Dorico as they go.
 The file-format knowledge comes from the separate specification
 [**dorico-file-format**](https://github.com/kamilbaranskicom/dorico-file-format) (SPEC.md). Capabilities here cite its property ids.
 
+## Who it is for
+
+- **Arrangers, copyists and engravers** who want checks Dorico does not do for them: every note outside an
+  instrument's range with a ranked fix, lyrics that differ between voices that sing together, broken or
+  wrong word division, syllables that print under no note, what each layout's headers will actually print.
+- **Anyone with repetitive Dorico chores**: export the PDFs of every layout of a project in one command,
+  change one Layout Options value in all part layouts, transpose a whole project and verify every note.
+- **People who work with an AI assistant** (Claude, Gemini, local models): the bridge is an MCP server, so the
+  assistant can read your project, change a copy and check the result instead of guessing.
+- **Developers** who need to read or write `.dorico` files: a dependency-free Python reader and writer that
+  round-trips projects byte for byte.
+
+## Try it in five minutes (Dorico does not need to be running)
+
+The file layer needs only Python 3.10 or newer: no Hammerspoon, no Remote Control, any operating system.
+It never changes the project you give it.
+
+```sh
+pipx install git+https://github.com/kamilbaranskicom/dorico-bridge
+dorico-bridge info   MyProject.dorico          # bars, time signature, players, instrument ranges
+dorico-bridge ranges MyProject.dorico          # notes out of range, grouped into phrases, with fixes
+dorico-bridge lyrics MyProject.dorico hyphenation    # broken word division (add --language pl for Polish rules)
+dorico-bridge layout MyProject.dorico list     # every layout: page size, bar numbers, page template set
+```
+
+For example, on a small test project from the specification:
+
+```text
+$ dorico-bridge notes F02-flute.dorico
+Flute                    1:1      C5     dur 1
+Flute                    1:2      D5     dur 1/2
+Flute                    1:2.50   E5     dur 1/2
+Flute                    1:3      F#5    dur 2
+Flute                    2:1      G5     dur 4
+$ dorico-bridge layout F08-chords.dorico list
+Full score                     kFullScoreLayout  A4 594x841             bars kEverySystem   pageset.fullscore
+Piano                          kPartLayout       A4 594x841             bars kEveryBar      pageset.part
+```
+
+On macOS the system `python3` may be older than 3.10; install a current Python from
+[python.org](https://www.python.org/downloads/) or with Homebrew (`brew install python pipx`).
+
+### What works where
+
+| | macOS | Windows | Linux |
+|---|---|---|---|
+| File layer (read, check, edit copies) | yes | yes | yes |
+| Remote Control API (commands, status) | yes | should work, not yet tested | (no Dorico) |
+| Menus and dialogs, PDF export, transposition, learning | yes (Hammerspoon) | not yet: [help wanted](https://github.com/kamilbaranskicom/dorico-bridge/issues?q=is%3Aissue+is%3Aopen+label%3Awindows) | (no Dorico) |
+
+Questions, ideas and "can it do X?" go to
+[Discussions](https://github.com/kamilbaranskicom/dorico-bridge/discussions); bugs to
+[Issues](https://github.com/kamilbaranskicom/dorico-bridge/issues).
+
 ## How it works
 
 Three layers, from safest to most powerful:
@@ -88,7 +142,8 @@ with `--ignore`. Rules live in `lyrics.HYPHENATION_RULES`: add a language there,
 ## Install
 
 ```sh
-pipx install git+https://github.com/kamilbaranskicom/dorico-bridge   # or: git clone ... && pip install -e .
+pipx install git+https://github.com/kamilbaranskicom/dorico-bridge   # or: git clone ... && pip install -e ".[mcp]"
+pipx inject dorico-bridge mcp   # only for AI assistants (MCP server)
 dorico-bridge setup --check     # what is ready and what is missing (changes nothing)
 dorico-bridge setup             # folders, Hammerspoon hook on macOS (backup of init.lua), Dorico script file
 dorico-bridge setup --mcp .     # also .mcp.json for MCP clients in this folder
@@ -131,8 +186,12 @@ Preferences and click "Allow" once; the session token is kept in `~/.dorico-brid
 ## MCP server
 
 ```sh
-DORICO_BRIDGE_HS_BASE=/path/to/bridge python3 -m dorico_bridge.mcp_server
+DORICO_BRIDGE_HS_BASE=/path/to/bridge dorico-bridge-mcp     # or: python3 -m dorico_bridge.mcp_server
 ```
+
+The server needs the `mcp` package (`pipx inject dorico-bridge mcp`). `dorico-bridge setup --mcp DIR` writes a
+ready `.mcp.json`; other MCP clients (Claude Desktop, Gemini CLI, Cursor, ...) take the same `mcpServers`
+entry in their own settings file, see [`.mcp.json.example`](.mcp.json.example).
 
 Optional: `DORICO_BRIDGE_HS_MAC_BASE`, `DORICO_BRIDGE_HS_MODULE`, `DORICO_BRIDGE_DORICO_SCRIPT` (when the
 agent runs in a VM that sees the folder under another path), `DORICO_BRIDGE_PATH_MAP=<local>=<mac>`,
@@ -203,6 +262,13 @@ The bridge and the format specification grow with every Dorico user who teaches 
 [CONTRIBUTING.md](CONTRIBUTING.md). In short: `learn begin` / `learn end`, turn the finding into a function
 and a test, `dorico-bridge contribute NAME --yes`. Shared changes describe Dorico and its format, never
 your music: `contribute` refuses titles, names, lyrics and projects (see `dorico-bridge private-terms`).
+
+**No code needed** to help: run the bridge on your Dorico version and operating system and report what works,
+or check the format specification on your version (dorico-file-format, `experiments/run.py`). Issues marked
+[good first issue](https://github.com/kamilbaranskicom/dorico-bridge/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+and [help wanted](https://github.com/kamilbaranskicom/dorico-bridge/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)
+are good places to start; Windows support is the biggest open piece. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Several agents at once
 

@@ -52,7 +52,7 @@ class Reservation(unittest.TestCase):
         self.assertEqual(self.a.lease()["expires"], before)
 
     def test_runner_reads_the_header(self):
-        lua = open(os.path.join(os.path.dirname(__file__), "..", "hammerspoon", "runner.lua")).read()
+        lua = open(os.path.join(os.path.dirname(__file__), "..", "hammerspoon", "runner.lua"), encoding="utf-8").read()
         self.assertIn('uses%-dorico: no', lua)
         self.assertIn('l.owner ~= owner and not withoutDorico', lua)
 

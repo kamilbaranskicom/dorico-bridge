@@ -21,6 +21,7 @@ Status: what holds on every file of a corpus is at most `Observed` (SPEC.md, Sta
 needs an experiment in Dorico; public reproduction needs a fixture.
 """
 import ast
+import collections
 import datetime as dt
 import glob
 import json
@@ -198,6 +199,70 @@ def corpus_files(paths=(), spec=None, fixtures=True):
     return sorted(res)
 
 
+def saved_version(path):
+    """Dorico version that last saved a project (scoreinfo.xml; '?' before Dorico 6.0.22 or if unreadable)."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            s = z.read("supplementary_data/scoreinfo/scoreinfo.xml").decode("utf-8", "replace")
+        m = re.search(r"<lastSavedVersion>([\d.]+)</lastSavedVersion>", s)
+        return ".".join(m.group(1).split(".")[:2]) if m else "?"
+    except (KeyError, OSError, zipfile.BadZipFile, ValueError):
+        return "?"
+
+
+def stratified_sample(files, n, seed=None):
+    """Up to n files, spread over the Dorico versions that saved them and over their folders, so that a
+    property is tested on many versions and projects, not on many revisions of one project."""
+    if n is not None and n <= 0:
+        return []
+    if not n or len(files) <= n:
+        return list(files)
+    rnd = random.Random(seed)
+    groups = collections.defaultdict(list)
+    for f in files:
+        groups[(saved_version(f), os.path.dirname(f))].append(f)
+    for g in groups.values():
+        rnd.shuffle(g)
+    order = sorted(groups, key=lambda k: rnd.random())
+    out = []
+    while len(out) < n:
+        for k in order:
+            if groups[k] and len(out) < n:
+                out.append(groups[k].pop())
+        if not any(groups.values()):
+            break
+    return sorted(out)
+
+
+# areas the catalogue (dorico-file-format/docs) already describes in bulk get fewer tries
+FOCUS_WEIGHTS = ((re.compile(r"/scoreOptions/|/layoutOptions/|Options$|Options/"), 0.15),
+                 (re.compile(r"kScore/library|kScoreLibrary|/playModeData|/events|/blocks|/elementTables|"
+                             r"/scorePlayers|/layouts/array/layout/[a-z]+(?!Options)"), 2.0))
+
+
+def focus_weight(path):
+    for rx, w in FOCUS_WEIGHTS:
+        if rx.search(path):
+            return w
+    return 1.0
+
+
+def catalogue_note(spec):
+    """What dorico-file-format already lists in bulk (docs/catalogue*.md), so the agent looks elsewhere."""
+    if not spec or not os.path.isdir(os.path.join(spec, "docs")):
+        return ""
+    have = sorted(os.path.basename(p) for p in glob.glob(os.path.join(spec, "docs", "catalogue*.md")))
+    if not have:
+        return ""
+    return ("\nAlready catalogued from about 2000 projects (%s): every tree path, the kind of every option value "
+            "(bool, enum, int, rational, decimal), every enum value, the most common option values, integer id "
+            "references, library entity id prefixes, references by entity id and parentEntityID. Do NOT propose "
+            "properties that only restate these (value kinds or spellings, that an option key is present, that "
+            "enum values start with k, that ids are unique). Look for relations between values: one value "
+            "computed from others, counts that must agree, order, references between parts of the tree, "
+            "what changes together.\n" % ", ".join(have))
+
+
 def spec_titles(spec):
     if not spec:
         return []
@@ -347,7 +412,7 @@ def prompt(files, spec=None, focus=None, known=(), rnd=None):
     src = rnd.choice(files)
     d = Doc(src)
     paths = focus_paths(d)
-    path = focus if focus else rnd.choice(paths)
+    path = focus if focus else rnd.choices(paths, weights=[focus_weight(p) for p in paths])[0]
     n = node_at(d, path)
     if n is None:
         raise ValueError("no node %s in the sample file; e.g. %s" % (path, ", ".join(paths[:5])))
@@ -362,6 +427,7 @@ def prompt(files, spec=None, focus=None, known=(), rnd=None):
     redact = lambda k, v: "<hidden>" if v and (k in hide or private.find(v)) else v  # noqa: E731
     system = SYSTEM % {"imports": ", ".join(sorted(ALLOWED_IMPORTS)),
                        "known": "\n".join(known) or "(no dorico-file-format checkout found: none listed)"}
+    system += catalogue_note(spec)
     return system, ASK % {"path": path, "excerpt": dump(d, n, redact=redact)}, path
 
 
@@ -653,14 +719,17 @@ class Discovery:
     try), check survivors on the whole corpus, record everything in out/candidates.jsonl and out/report.md.
     Stop at `until` (datetime), after `max_tries` tries or `max_calls` answers, or when a file STOP appears in out.
     """
-    def __init__(self, agent, files, out, spec=None, quick=12, rounds=4, seed=None, log=None, status=None):
+    def __init__(self, agent, files, out, spec=None, quick=12, rounds=4, seed=None, log=None, status=None,
+                 sample=None):
         self.agent, self.files, self.out, self.spec = agent, list(files), out, spec
         self.status_path = status            # None: no status file (tests, library use)
         self.rounds = rounds
         self.rnd = random.Random(seed)
         fixtures = [f for f in self.files if spec and os.path.dirname(f) == os.path.join(spec, "fixtures")]
         rest = [f for f in self.files if f not in fixtures]
-        self.quick = fixtures + self.rnd.sample(rest, min(len(rest), max(0, quick - len(fixtures))))
+        self.full = fixtures + stratified_sample(rest, sample - len(fixtures), seed) if sample else list(self.files)
+        spread = stratified_sample(rest, max(0, quick - len(fixtures)), seed)     # many versions in the sample too
+        self.quick = fixtures + spread
         self.samples = rest or fixtures
         os.makedirs(out, exist_ok=True)
         self._print = log
@@ -698,8 +767,8 @@ class Discovery:
         guard = guard or MemoryGuard(self.agent, log=self.log,
                                      on_change=lambda p, why: self.status("paused" if p else "running", why))
         self.status("running")
-        self.log("start: agent %s, %d files (quick sample %d), sandbox %s" % (
-            self.agent.made_with, len(self.files), len(self.quick), sandbox()[0]))
+        self.log("start: agent %s, %d files (checked on %d, quick sample %d), sandbox %s" % (
+            self.agent.made_with, len(self.files), len(self.full), len(self.quick), sandbox()[0]))
         stop = lambda: self._stop(until, max_tries, max_calls)  # noqa: E731
         inner = lambda: self._stop(until, None, max_calls)       # noqa: E731  (a started try may finish)
         while not stop():
@@ -755,7 +824,7 @@ class Discovery:
                 break
             msgs.append({"role": "user", "content": fb})
         if status == "holds-sample":
-            full = run_check(ans["code"], self.files, per_file=30, budget=3600)
+            full = run_check(ans["code"], self.full, per_file=30, budget=3600)
             status = "holds" if feedback(full) is None else "holds-sample-only"
             self.log("  whole corpus: %s" % (full.get("rejected") or
                      "pass %(pass)d fail %(fail)d skip %(skip)d error %(error)d" % full))
@@ -770,7 +839,7 @@ class Discovery:
                                         sample=quick, corpus=full), ensure_ascii=False) + "\n")
 
     def report(self, finished=None):
-        write_report(self.out, self.stats, len(self.files), finished)
+        write_report(self.out, self.stats, len(self.full), finished)
 
 
 def read_candidates(out):

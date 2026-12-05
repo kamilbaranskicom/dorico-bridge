@@ -11,7 +11,9 @@ a minor version may change command-line options or MCP tool arguments.
   until it holds. Local report; `discover promote` drafts a SPEC.md entry and a run.py check. CLI
   `dorico-bridge discover run|check|prompt|report|promote|agents|sandbox`, MCP `discover_prompt`,
   `discover_check`, `examples/agents.json`. On macOS a local model pauses before it pushes other programs
-  into swap.
+  into swap. Menu bar (🎼 > Discover): project folders, stop time, start with an agent, progress, stop,
+  report; `discover config | status | stop` for the same from the command line. **Reload Hammerspoon**
+  after updating to get the new menu.
 
 - README and `--help` of the file-edit commands: Steinberg does not support projects changed outside
   Dorico; an edited copy is an experiment to open and check in Dorico.

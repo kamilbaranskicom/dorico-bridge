@@ -520,8 +520,9 @@ class MemoryGuard:
     """macOS: stop a local model from pushing other programs into swap. Pause (and unload the model) when the
     system writes more than `swap_mb` to swap between checks; load it again only with `load_free` % free.
     Elsewhere it never pauses."""
-    def __init__(self, agent, swap_mb=64, load_free=65, log=print, sleep=120):
+    def __init__(self, agent, swap_mb=64, load_free=65, log=print, sleep=120, on_change=None):
         self.agent, self.swap_mb, self.load_free, self.log, self.sleep = agent, swap_mb, load_free, log, sleep
+        self.on_change = on_change or (lambda paused, why: None)
         self.enabled = agent.local and sys.platform == "darwin" and _swapouts() is not None
         self.loaded = self.enabled and agent.is_loaded()
         self.last = _swapouts() if self.enabled else None
@@ -541,15 +542,93 @@ class MemoryGuard:
             else:
                 if paused:
                     self.log("resume (%s%% memory free)" % free)
+                    self.on_change(False, "")
                 self.loaded = True
                 return True
             if not paused:
                 self.log("pause: " + why)
+                self.on_change(True, why)
                 self.agent.unload()
                 self.loaded, paused = False, True
             time.sleep(self.sleep)
             self.last = _swapouts()
         return False
+
+
+# ------------------------------------------------------------------ settings and status (CLI, menu bar)
+
+DISCOVER_DIR = os.environ.get("DORICO_BRIDGE_DISCOVER", os.path.expanduser("~/.dorico-bridge/discover"))
+CONFIG_FILE = os.path.join(os.path.dirname(DISCOVER_DIR), "discover.json")
+STATUS_FILE = os.path.join(DISCOVER_DIR, "current.json")
+
+
+def load_config(path=None):
+    """Defaults for `discover run` and the menu bar: {"corpus": [...], "agent", "until", "spec", "python",
+    "pythonpath"}."""
+    try:
+        with open(path or CONFIG_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(changes, path=None):
+    """Merge `changes` into the settings. Also records how to start dorico-bridge (this Python and this
+    package), so the menu bar can start a run without a shell."""
+    c = load_config(path)
+    c.update({k: v for k, v in changes.items() if v is not None})
+    c["python"] = sys.executable
+    c["pythonpath"] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if os.environ.get("PATH"):                # so the menu bar finds command-line agents (claude, gemini, ...)
+        c["path"] = os.environ["PATH"]
+    path = path or CONFIG_FILE
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(c, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, path)
+    return c
+
+
+def _alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+    except SystemError:                       # Windows: os.kill(pid, 0) is not a liveness test
+        return True
+
+
+def read_status(path=None):
+    """The current or last run: {"state": running | paused | finished, "pid", "out", "agent", "stats", "until",
+    "note", "updated"}; a run whose process is gone counts as finished."""
+    try:
+        with open(path or STATUS_FILE, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if st.get("state") in ("running", "paused") and not _alive(st.get("pid")):
+        st["state"], st["note"] = "finished", "the process ended"
+    return st
+
+
+def write_status(st, path=None):
+    path = path or STATUS_FILE
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".%d.tmp" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(dict(st, updated=time.strftime("%Y-%m-%d %H:%M:%S")), f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def stop_current(path=None):
+    """Ask the current run to stop (it finishes the step it is in and unloads a local model)."""
+    st = read_status(path)
+    if st.get("state") not in ("running", "paused") or not st.get("out"):
+        return False
+    open(os.path.join(st["out"], "STOP"), "w").close()
+    return True
 
 
 # ------------------------------------------------------------------ the loop
@@ -560,8 +639,9 @@ class Discovery:
     try), check survivors on the whole corpus, record everything in out/candidates.jsonl and out/report.md.
     Stop at `until` (datetime), after `max_tries` tries or `max_calls` answers, or when a file STOP appears in out.
     """
-    def __init__(self, agent, files, out, spec=None, quick=12, rounds=4, seed=None, log=None):
+    def __init__(self, agent, files, out, spec=None, quick=12, rounds=4, seed=None, log=None, status=None):
         self.agent, self.files, self.out, self.spec = agent, list(files), out, spec
+        self.status_path = status            # None: no status file (tests, library use)
         self.rounds = rounds
         self.rnd = random.Random(seed)
         fixtures = [f for f in self.files if spec and os.path.dirname(f) == os.path.join(spec, "fixtures")]
@@ -572,6 +652,7 @@ class Discovery:
         self._print = log
         self.stats = dict(tries=0, calls=0, abandoned=0, broken=0, full_fail=0, holds=0)
         self.known = []
+        self.until = None
 
     def log(self, *a):
         line = time.strftime("%H:%M:%S ") + " ".join(str(x) for x in a)
@@ -591,9 +672,18 @@ class Discovery:
             return "%d answers used" % max_calls
         return None
 
+    def status(self, state, note=""):
+        if self.status_path:
+            write_status({"state": state, "pid": os.getpid(), "out": os.path.abspath(self.out),
+                          "agent": self.agent.made_with, "stats": self.stats, "note": note,
+                          "until": self.until.strftime("%H:%M") if self.until else ""}, self.status_path)
+
     def run(self, until=None, max_tries=None, max_calls=None, focus=None, guard=None):
         max_calls = max_calls if max_calls is not None else self.agent.conf.get("max_calls")
-        guard = guard or MemoryGuard(self.agent, log=self.log)
+        self.until = until
+        guard = guard or MemoryGuard(self.agent, log=self.log,
+                                     on_change=lambda p, why: self.status("paused" if p else "running", why))
+        self.status("running")
         self.log("start: agent %s, %d files (quick sample %d), sandbox %s" % (
             self.agent.made_with, len(self.files), len(self.quick), sandbox()[0]))
         stop = lambda: self._stop(until, max_tries, max_calls)  # noqa: E731
@@ -603,9 +693,11 @@ class Discovery:
                 break
             self.one(focus, inner, guard)
             self.report()
+            self.status("running")
         self.agent.unload()
         self.report(finished=stop() or "done")
         self.log("end (%s): %s" % (stop() or "done", self.stats))
+        self.status("finished", stop() or "done")
         return self.stats
 
     def one(self, focus, stop, guard):
@@ -743,7 +835,7 @@ def promote(out, n, private=None):
 
 
 def default_out():
-    return os.path.join(os.path.expanduser("~/.dorico-bridge/discover"), time.strftime("%Y%m%d-%H%M"))
+    return os.path.join(DISCOVER_DIR, time.strftime("%Y%m%d-%H%M"))
 
 
 def parse_until(s):

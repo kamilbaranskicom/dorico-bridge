@@ -6,7 +6,8 @@
 -- Anyone who can write into jobs/ can run code on this Mac: keep the folder private.
 --
 -- Menu bar: "🎼" waiting, "🎼●" working in Dorico (do not touch keyboard or mouse), "🎼⏸" paused.
--- Click for a menu: pause/resume, and the screen for the Dorico windows the bridge opens.
+-- Click for a menu: pause/resume, the screen for the Dorico windows the bridge opens, and Discover (an AI
+-- agent maps the file format on your projects; "🔎" in the menu bar while it runs; see discover.py).
 -- While paused, jobs wait in the queue; the current one finishes first.
 -- out/_state.txt = idle | busy | paused (clients refuse to queue while paused).
 -- out/_lease.json = the reservation of Dorico by one agent ({owner, task, since, expires}); jobs from other
@@ -24,16 +25,20 @@ end
 
 DORICO_BRIDGE_PAUSED = DORICO_BRIDGE_PAUSED or false
 local busy = false
+local discoverOn = false                 -- a discover run is going on (checked every 20 s)
+local lastState, lastWithout = "idle", false
 
 local function show(state, withoutDorico)
+  lastState, lastWithout = state, withoutDorico
   write("_state", state .. "\n")
   if not DORICO_BRIDGE_MENU then return end
+  local mark = discoverOn and "🔎" or ""
   if state == "busy" and withoutDorico then
-    DORICO_BRIDGE_MENU:setTitle("🎼○")
+    DORICO_BRIDGE_MENU:setTitle("🎼○" .. mark)
     DORICO_BRIDGE_MENU:setTooltip("dorico-bridge: running a job that does not use Dorico")
     return
   end
-  DORICO_BRIDGE_MENU:setTitle(({ idle = "🎼", busy = "🎼●", paused = "🎼⏸" })[state] or "🎼")
+  DORICO_BRIDGE_MENU:setTitle((({ idle = "🎼", busy = "🎼●", paused = "🎼⏸" })[state] or "🎼") .. mark)
   DORICO_BRIDGE_MENU:setTooltip(({
     idle = "dorico-bridge: waiting (click to pause)",
     busy = "dorico-bridge: WORKING in Dorico - do not touch keyboard or mouse",
@@ -62,6 +67,125 @@ local cfgPath = base .. "/config.json"
 local function cfg() return hs.json.read(cfgPath) or {} end
 local function setCfg(t) hs.json.write(t, cfgPath, true, true) end
 
+
+-- Discover (dorico_bridge/discover.py): settings ~/.dorico-bridge/discover.json (written by
+-- `dorico-bridge setup` and `discover config`), agents ~/.dorico-bridge/agents.json, current run
+-- ~/.dorico-bridge/discover/current.json. The menu starts `python -m dorico_bridge.cli discover run` in the
+-- background; Stop asks the run to finish its current step.
+local home = os.getenv("HOME")
+local dDir = home .. "/.dorico-bridge"
+local dConfPath, dStatusPath, dAgentsPath = dDir .. "/discover.json", dDir .. "/discover/current.json", dDir .. "/agents.json"
+local dTask
+
+local function alive(pid)
+  return pid and os.execute("kill -0 " .. math.floor(tonumber(pid) or 0) .. " 2>/dev/null") == true
+end
+local function dStatus()
+  local st = hs.json.read(dStatusPath)
+  if st and (st.state == "running" or st.state == "paused") and not alive(st.pid) then
+    st.state, st.note = "finished", "the process ended"
+  end
+  return st
+end
+local function dConf() return hs.json.read(dConfPath) or {} end
+local function sq(p) return "'" .. p:gsub("'", "'\\''") .. "'" end
+local function dSetConf(changes)
+  local c = dConf()
+  for k, v in pairs(changes) do c[k] = v end
+  hs.fs.mkdir(dDir)
+  hs.json.write(c, dConfPath, true, true)
+end
+local function dAgents()
+  local a = hs.json.read(dAgentsPath) or {}
+  local out, names = a.agents or a, {}
+  for k in pairs(out) do if k:sub(1, 1) ~= "_" then names[#names + 1] = k end end
+  table.sort(names)
+  return names
+end
+
+local function dStart(agent)
+  local c = dConf()
+  if not c.python then
+    hs.alert.show("dorico-bridge: run `dorico-bridge discover config --corpus FOLDER` once in Terminal", 4)
+    return
+  end
+  local env = {}
+  for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
+  env.PYTHONPATH = c.pythonpath
+  env.PATH = c.path or ("/opt/homebrew/bin:/usr/local/bin:" .. home .. "/.local/bin:" .. (env.PATH or "/usr/bin:/bin"))
+  local args = { "-m", "dorico_bridge.cli", "discover", "run", "--agent", agent }
+  dTask = hs.task.new(c.python, function(code, out, err)
+    discoverOn = false; show(lastState, lastWithout)
+    if code ~= 0 then hs.alert.show("dorico-bridge discover: " .. ((err or ""):match("([^\n]+)\n?$") or "ended with an error"), 6) end
+  end, args)
+  dTask:setEnvironment(env)
+  if dTask:start() then
+    discoverOn = true; show(lastState, lastWithout)
+    hs.alert.show("dorico-bridge: discover started (" .. agent .. ")", 2)
+  else
+    hs.alert.show("dorico-bridge: could not start " .. c.python, 4)
+  end
+end
+
+local function dMenu()
+  local st, c = dStatus(), dConf()
+  local running = st and (st.state == "running" or st.state == "paused")
+  local items = {}
+  if running then
+    local s = st.stats or {}
+    items[#items + 1] = { title = string.format("%s: %s, %d tries, %d hold%s", st.state == "paused" and "Paused" or "Running",
+      st.agent or "?", s.tries or 0, s.holds or 0, (st["until"] or "") ~= "" and (", until " .. st["until"]) or ""), disabled = true }
+    if st.note and st.note ~= "" then items[#items + 1] = { title = "   " .. st.note, disabled = true } end
+    items[#items + 1] = { title = "Stop (after the current step)", fn = function()
+      local f = io.open(st.out .. "/STOP", "w"); if f then f:close() end
+      hs.alert.show("dorico-bridge: discover stops after the current step", 2) end }
+  else
+    if st and st.out then
+      items[#items + 1] = { title = string.format("Last run: %s, %d hold (%s)", st.agent or "?",
+        (st.stats or {}).holds or 0, st.updated or "?"), disabled = true }
+    end
+    local start = {}
+    for _, n in ipairs(dAgents()) do start[#start + 1] = { title = n, fn = function() dStart(n) end } end
+    if #start == 0 then start = { { title = "No agents: copy examples/agents.json to ~/.dorico-bridge/", disabled = true } } end
+    items[#items + 1] = { title = "Start with agent", menu = start }
+  end
+  if st and st.out then
+    items[#items + 1] = { title = "Open the report", fn = function() hs.execute("open " .. sq(st.out .. "/report.md")) end }
+    items[#items + 1] = { title = "Open the results folder", fn = function() hs.execute("open " .. sq(st.out)) end }
+  end
+  items[#items + 1] = { title = "-" }
+  local corpus = c.corpus or {}
+  items[#items + 1] = { title = "Projects: " .. (#corpus == 0 and "none chosen" or
+    (corpus[1]:match("[^/]+$") .. (#corpus > 1 and (" + " .. (#corpus - 1)) or ""))), disabled = true }
+  items[#items + 1] = { title = "Choose project folders...", fn = function()
+    local chosen = hs.dialog.chooseFileOrFolder("Folders with Dorico projects for Discover", home, false, true, true)
+    if chosen then
+      local list = {}
+      for _, p in pairs(chosen) do list[#list + 1] = p end
+      table.sort(list)
+      dSetConf({ corpus = list })
+    end
+  end }
+  local untilNow = c["until"] or "none"
+  local times = {}
+  local function opt(label, value)
+    times[#times + 1] = { title = label, checked = untilNow == value, fn = function() dSetConf({ ["until"] = value }) end }
+  end
+  opt("No time limit", "none")
+  opt("In 1 hour", os.date("%H:%M", os.time() + 3600))
+  opt("In 3 hours", os.date("%H:%M", os.time() + 3 * 3600))
+  for _, t in ipairs({ "06:00", "07:00", "08:00", "10:30" }) do opt("At " .. t, t) end
+  items[#items + 1] = { title = "Stop at: " .. (untilNow == "none" and "no time limit" or untilNow), menu = times }
+  return items
+end
+
+if DORICO_BRIDGE_DISCOVER_TIMER then DORICO_BRIDGE_DISCOVER_TIMER:stop() end
+DORICO_BRIDGE_DISCOVER_TIMER = hs.timer.doEvery(20, function()
+  local st = dStatus()
+  local on = st ~= nil and (st.state == "running" or st.state == "paused")
+  if on ~= discoverOn then discoverOn = on; show(lastState, lastWithout) end
+end)
+
 if DORICO_BRIDGE_MENU then DORICO_BRIDGE_MENU:delete() end
 DORICO_BRIDGE_MENU = hs.menubar.new()
 if DORICO_BRIDGE_MENU then
@@ -78,6 +202,8 @@ if DORICO_BRIDGE_MENU then
           if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
           hs.alert.show(DORICO_BRIDGE_PAUSED and "dorico-bridge: paused" or "dorico-bridge: resumed", 1.5)
         end },
+      { title = "-" },
+      { title = "Discover (an AI agent maps the file format)", menu = dMenu() },
       { title = "-" },
       { title = "Dorico windows opened by the bridge:", disabled = true },
       { title = "   leave where they are", checked = not c.screen_uuid, fn = function() setCfg({}) end },

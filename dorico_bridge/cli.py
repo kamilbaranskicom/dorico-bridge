@@ -60,6 +60,9 @@ dorico-bridge command line.
                            APIs, or command-line agents on a subscription (Claude Code, Gemini CLI, Cursor, ...)
     dorico-bridge discover check CHECK.py --corpus DIR [DIR ...] [--spec DIR] [--json]   one check, sandboxed
     dorico-bridge discover prompt --corpus DIR [--focus PATH]     what an agent is told (to use any agent by hand)
+    dorico-bridge discover config [--corpus DIR ...] [--agent NAME] [--until HH:MM|none] [--spec DIR]
+                           defaults for run (and for the menu bar on macOS: 🎼 > Discover)
+    dorico-bridge discover status | stop                        the current run; stop = finish the current step
     dorico-bridge discover report OUT | promote OUT N | agents [--agents FILE] | sandbox
                            report: rewrite OUT/report.md; promote: draft SPEC.md entry + run.py check (private-term scan)
     Stop a run early: create a file STOP in its output folder. Nothing is shared; see promote and contribute.
@@ -169,12 +172,14 @@ def main(argv=None):
     s = sub.add_parser("discover", description="Let an AI agent propose properties of the file format; dorico-bridge "
                        "checks each one on your projects (read-only, sandboxed where the system allows) and keeps "
                        "a local report. Nothing is shared.")
-    s.add_argument("action", choices=["run", "check", "prompt", "report", "promote", "agents", "sandbox"])
+    s.add_argument("action", choices=["run", "status", "stop", "config", "check", "prompt", "report", "promote",
+                                      "agents", "sandbox"])
     s.add_argument("args", nargs="*", help="check: CHECK.py; report/promote: OUT [N]")
     s.add_argument("--agent"); s.add_argument("--agents", help="agent definitions (default ~/.dorico-bridge/agents.json)")
     s.add_argument("--corpus", nargs="*", default=[], help="folders or .dorico files (the spec's fixtures are added)")
     s.add_argument("--no-fixtures", action="store_true"); s.add_argument("--spec", help="dorico-file-format checkout")
-    s.add_argument("--out"); s.add_argument("--until", help="HH:MM or ISO time"); s.add_argument("--focus")
+    s.add_argument("--out"); s.add_argument("--until", help="HH:MM or ISO time ('none' in config: no limit)")
+    s.add_argument("--focus")
     s.add_argument("--max-tries", type=int); s.add_argument("--max-calls", type=int)
     s.add_argument("--quick", type=int, default=12, help="files in the sample checked first")
     s.add_argument("--seed", type=int); s.add_argument("--json", action="store_true")
@@ -552,8 +557,25 @@ def main(argv=None):
 
 def _discover(a):
     from . import discover as D
-    spec = D.find_spec(a.spec)
-    files = lambda: D.corpus_files(a.corpus, spec, not a.no_fixtures)  # noqa: E731
+    conf = D.load_config()
+    if a.action == "config":
+        changes = {"agent": a.agent, "until": a.until, "spec": a.spec,
+                   "corpus": [os.path.abspath(p) for p in a.corpus] if a.corpus else None}
+        print(json.dumps(D.save_config(changes), indent=1, ensure_ascii=False))
+        print("saved in %s (used by `discover run` without options and by the menu bar on macOS)" % D.CONFIG_FILE)
+        return
+    if a.action == "status":
+        st = D.read_status()
+        print(json.dumps(st, indent=1, ensure_ascii=False) if a.json else
+              "no run yet" if not st else "%(state)s: %(agent)s, %(out)s" % st + (" (%s)" % st["note"] if st.get("note")
+              else "") + "\n" + "tries %(tries)d, answers %(calls)d, hold %(holds)d" % st["stats"])
+        return
+    if a.action == "stop":
+        print("asked the run to stop (it finishes its current step)" if D.stop_current() else "nothing is running")
+        return
+    spec = D.find_spec(a.spec or conf.get("spec"))
+    corpus = a.corpus or conf.get("corpus") or []
+    files = lambda: D.corpus_files(corpus, spec, not a.no_fixtures)  # noqa: E731
     if a.action == "sandbox":
         print("sandbox: %s" % D.sandbox()[0])
     elif a.action == "agents":
@@ -589,18 +611,23 @@ def _discover(a):
         sys.exit(1 if problems else 0)
     else:
         agents = D.load_agents(a.agents)
-        if a.agent not in agents:
+        name = a.agent or conf.get("agent")
+        if name not in agents:
             raise SystemExit("--agent: one of %s (defined in %s)" % (", ".join(agents) or "none",
                                                                        a.agents or D.AGENTS_FILE))
+        st = D.read_status()
+        if st.get("state") in ("running", "paused"):
+            raise SystemExit("a run is already going on (%s, %s); `discover stop` ends it" % (st["agent"], st["out"]))
+        until = a.until or conf.get("until")
         fs = files()
         if not fs:
             raise SystemExit("no .dorico files: give --corpus DIR (and/or a dorico-file-format checkout, --spec)")
         if not spec:
             print("note: no dorico-file-format checkout found (--spec): the agent cannot see the known properties")
         out = a.out or D.default_out()
-        d = D.Discovery(D.Agent(a.agent, agents[a.agent]), fs, out, spec, quick=a.quick, seed=a.seed,
-                        log=lambda line: print(line, flush=True))
-        d.run(D.parse_until(a.until), a.max_tries, a.max_calls, a.focus)
+        d = D.Discovery(D.Agent(name, agents[name]), fs, out, spec, quick=a.quick, seed=a.seed,
+                        log=lambda line: print(line, flush=True), status=D.STATUS_FILE)
+        d.run(D.parse_until(None if until == "none" else until), a.max_tries, a.max_calls, a.focus)
         print("report: %s" % os.path.join(out, "report.md"))
 
 

@@ -75,6 +75,8 @@ def setup(check=False, hs_dir=HS_DIR, mcp_dir=None):
     _row(rows, v >= (3, 10), "Python %d.%d" % v[:2], sys.executable, "" if v >= (3, 10) else "install Python 3.10 or newer")
     if not check:
         os.makedirs(os.path.join(HOME_DIR, "knowledge"), exist_ok=True)
+        from .discover import save_config
+        save_config({}, os.path.join(HOME_DIR, "discover.json"))   # how to start dorico-bridge (menu bar Discover)
     _row(rows, os.path.isdir(HOME_DIR), "bridge home", HOME_DIR, "run `dorico-bridge setup`")
     apps = find_dorico()
     _row(rows, bool(apps), "Dorico", ", ".join("%s %s" % (os.path.basename(a), ver) for a, ver in apps) or "not found",

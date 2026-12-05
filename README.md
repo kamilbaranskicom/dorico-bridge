@@ -252,6 +252,10 @@ dorico-bridge discover run --agent local-qwen --corpus ~/Documents/Dorico --unti
 dorico-bridge discover run --agent claude-code --corpus ~/Documents/Dorico --max-calls 30
 ```
 
+- **From the menu bar** (macOS): 🎼 > Discover chooses the project folders and the stop time, starts a run
+  with any of your agents, shows how it is going ("🔎" in the menu bar while it runs), stops it and opens the
+  report. `dorico-bridge setup` (or `discover config`) records how the menu starts the bridge; elsewhere use
+  `discover config` once and then `discover run`, `discover status`, `discover stop`.
 - **Agents**: a model on your computer (Ollama, LM Studio, llama.cpp), any OpenAI-compatible API, or a
   command-line agent on the subscription you already have (Claude Code, Gemini CLI, Cursor). `--max-calls`,
   `--max-tries` and `--until` keep a subscription or an API bill under control; a file `STOP` in the output

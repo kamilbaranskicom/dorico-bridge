@@ -102,8 +102,11 @@ class OnFixtures(unittest.TestCase):
     def test_loop_report_and_promote(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "session")
-            d = D.Discovery(self._agent(tmp, ANSWER), self.files, out, SPEC, quick=3, seed=1)
+            status = os.path.join(tmp, "current.json")
+            d = D.Discovery(self._agent(tmp, ANSWER), self.files, out, SPEC, quick=3, seed=1, status=status)
             stats = d.run(max_tries=1)
+            st = D.read_status(status)
+            self.assertEqual((st["state"], st["stats"]["holds"]), ("finished", 1))
             self.assertEqual(stats["holds"], 1, open(os.path.join(out, "discover.log"), encoding="utf-8").read())
             rows = D.read_candidates(out)
             self.assertEqual(rows[0]["status"], "holds")
@@ -137,6 +140,36 @@ class OnFixtures(unittest.TestCase):
                 main(["discover", "check", p, "--spec", SPEC, "--json"])
             self.assertEqual(e.exception.code, 0)
             self.assertEqual(json.loads(buf.getvalue())["fail"], 0)
+
+
+class SettingsAndStatus(unittest.TestCase):
+    def test_config_records_how_to_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "discover.json")
+            D.save_config({"corpus": ["/x"], "agent": "a"}, path)
+            c = D.save_config({"until": "07:00", "agent": None}, path)
+            self.assertEqual((c["corpus"], c["agent"], c["until"]), (["/x"], "a", "07:00"))
+            self.assertEqual(c["python"], sys.executable)
+            self.assertTrue(os.path.isdir(os.path.join(c["pythonpath"], "dorico_bridge")))
+
+    def test_status_of_a_dead_process_is_finished_and_stop_writes_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, out = os.path.join(tmp, "current.json"), os.path.join(tmp, "run")
+            os.makedirs(out)
+            D.write_status({"state": "running", "pid": os.getpid(), "out": out, "agent": "x", "stats": {}}, path)
+            self.assertEqual(D.read_status(path)["state"], "running")
+            self.assertTrue(D.stop_current(path))
+            self.assertTrue(os.path.exists(os.path.join(out, "STOP")))
+            if sys.platform != "win32":
+                D.write_status({"state": "paused", "pid": 2 ** 22 + 12345, "out": out}, path)
+                self.assertEqual(D.read_status(path)["state"], "finished")
+                self.assertFalse(D.stop_current(path))
+
+    def test_menu_bar_lua_avoids_the_keyword_until(self):
+        import re
+        lua = open(os.path.join(os.path.dirname(__file__), "..", "hammerspoon", "runner.lua"), encoding="utf-8").read()
+        self.assertIn("discover", lua)
+        self.assertIsNone(re.search(r"\.until\b", lua), "use t[\"until\"]: until is a Lua keyword")
 
 
 class Agents(unittest.TestCase):

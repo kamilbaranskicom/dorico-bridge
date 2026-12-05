@@ -680,6 +680,38 @@ def contribute(name: str = "", repo: str = "", title: str = "", only: list[str] 
 
 
 @mcp.tool()
+def entity_list(path: str, collection: str = "", user_only: bool = False) -> str:
+    """
+    Library entities of a project (playing techniques, paragraph and font styles, line styles, instruments, ...):
+    id, collection (e.g. paragraphStyles), kind, name, parent (parentEntityID) and the members storing it.
+    user_only: only user-made entities (ids containing ".user.").
+    """
+    from .entities import Library
+    return json.dumps(Library(path).entities(collection or None, user_only), ensure_ascii=False)
+
+
+@mcp.tool()
+def entity_copy(src: str, dst: str, out_path: str, ids: list[str], replace: bool = False) -> str:
+    """
+    Copy library entities `ids` from project `src` into a copy of `dst` written to `out_path` (dst is not
+    changed), together with every stored entity they need that dst lacks (parents, names, styles, playing
+    techniques), and add the ids to lists in dst that name them in src (e.g. score orders). Returns what was
+    copied. Open the result in Dorico to check it (application.log).
+    """
+    from .entities import copy_entities
+    r = copy_entities(src, dst, out_path, ids, replace)
+    return json.dumps(r, ensure_ascii=False)
+
+
+@mcp.tool()
+def entity_check(path: str) -> str:
+    """References by id to user-made entities that the project does not store (member, owning entity,
+    attribute, id). Dorico itself leaves some (e.g. user instruments in built-in score orders)."""
+    from .entities import check_references
+    return json.dumps(check_references(path), ensure_ascii=False)
+
+
+@mcp.tool()
 def discover_prompt(corpus: list[str], focus: str = "", spec: str = "") -> str:
     """
     Help map the file format: instructions plus one focus area (an excerpt of a project's tree) for proposing

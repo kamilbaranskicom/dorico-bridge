@@ -5,6 +5,11 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- **entities**: list library entities, see what one needs, copy entities between projects with their parents,
+  names, styles and playing techniques (and add them to score orders), and find references to missing
+  user-made entities. CLI `dorico-bridge entities list|needs|copy|check`, MCP `entity_list`, `entity_copy`,
+  `entity_check` (SPEC.md LIB-3, LIB-5, LIB-6).
+
 - discover writes `report.html` next to `report.md`; the menu bar opens the HTML (a `.md` file may belong to
   any app, e.g. a notation program). `discover report OUT` regenerates both for earlier runs.
 

@@ -95,7 +95,11 @@ BUILTIN = [
     C("file.layouts.clone_part", "New part layout for a player by cloning an existing one", "file", "recipe", "6.2.31", ["LAY-2"]),
     C("file.drums.from_midi", "Drum-set notation from MIDI drums (kit voices, tuplets, open hi-hat)", "file", "recipe", "6.2.40",
       ["KIT-1", "KIT-2", "NOTE-4", "PT-1"], None, "done with project scripts; not yet ported"),
-    C("file.library.copy_instrument", "Copy a user-defined instrument between projects", "file", "recipe", "6.2.31", ["LIB-3"]),
+    C("file.library.copy_entities", "Copy library entities (instruments, styles, playing techniques, ...) between "
+      "projects with their parents, names and other entities they need; add them to lists such as score orders",
+      "file", "implemented", "6.2.31-6.2.40", ["LIB-3", "LIB-5", "LIB-6"], "entities.copy_entities"),
+    C("file.library.check_references", "Find references to user-made library entities a project does not store",
+      "file", "implemented", "6.1.10-6.2.40", ["LIB-5"], "entities.check_references"),
     # ------------------------------------------------------------------ live
     C("live.open", "Open a project (answers 'older version' and activation prompts)", "live", "verified", "6.2.40", [], "live.Hammerspoon.open"),
     C("live.close_all", "Close projects (optionally discarding changes)", "live", "verified", "6.2.40", [], "live.Hammerspoon.close_all"),

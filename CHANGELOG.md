@@ -5,6 +5,9 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- discover writes `report.html` next to `report.md`; the menu bar opens the HTML (a `.md` file may belong to
+  any app, e.g. a notation program). `discover report OUT` regenerates both for earlier runs.
+
 - **discover**: an AI agent (Ollama, an OpenAI-compatible API, or a command-line agent such as Claude Code,
   Gemini CLI or Cursor on your subscription) proposes properties of the file format; each check runs on your
   projects (read-only: static guard, restricted built-ins, sandbox where available) and the agent narrows it

@@ -150,7 +150,9 @@ local function dMenu()
     items[#items + 1] = { title = "Start with agent", menu = start }
   end
   if st and st.out then
-    items[#items + 1] = { title = "Open the report", fn = function() hs.execute("open " .. sq(st.out .. "/report.md")) end }
+    items[#items + 1] = { title = "Open the report", fn = function()      -- HTML: .md may belong to any app
+      local html = st.out .. "/report.html"
+      hs.execute("open " .. sq(hs.fs.attributes(html) and html or (st.out .. "/report.md"))) end }
     items[#items + 1] = { title = "Open the results folder", fn = function() hs.execute("open " .. sq(st.out)) end }
   end
   items[#items + 1] = { title = "-" }

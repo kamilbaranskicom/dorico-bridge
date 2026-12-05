@@ -806,11 +806,71 @@ def write_report(out, stats=None, nfiles=0, finished=None):
         md += ["## Held on the sample, not on the whole corpus", ""]
         md += ["- %d. **%s** (`%s`): %s" % (i, r["title"], r["focus"], "; ".join(r["corpus"].get("fails", [])[:2]))
                for i, r in near]
-    tmp = os.path.join(out, ".report.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(md) + "\n")
-    os.replace(tmp, os.path.join(out, "report.md"))
+    text = "\n".join(md) + "\n"
+    for name, body in (("report.md", text), ("report.html", md_to_html(text, "Discovered candidate properties"))):
+        tmp = os.path.join(out, "." + name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.replace(tmp, os.path.join(out, name))
     return os.path.join(out, "report.md")
+
+
+_CSS = ("body{font:15px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:52em;margin:2em auto;"
+        "padding:0 1em;color:#222}h1{font-size:1.6em}h2{font-size:1.2em;margin-top:2em;border-bottom:1px solid #ddd}"
+        "code{background:#f3f3f3;padding:0 .2em;border-radius:3px}pre{background:#f6f6f6;padding:.8em;"
+        "overflow:auto;border-radius:4px}pre code{background:none;padding:0}li{margin:.2em 0}"
+        "@media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#ddd}code,pre{background:#2a2a2a}"
+        "h2{border-color:#444}}")
+
+
+def md_to_html(text, title=""):
+    """The small Markdown subset of the reports (headings, paragraphs, lists, code blocks, **bold**, `code`) as
+    a self-contained HTML page, so a report opens in any browser."""
+    import html
+
+    def inline(s):
+        s = html.escape(s, quote=False)
+        s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+        return re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", s)
+    out, para, in_list, in_code = [], [], False, False
+
+    def flush():
+        if para:
+            out.append("<p>%s</p>" % inline(" ".join(para)))
+            para.clear()
+    for line in text.splitlines():
+        if line.startswith("```"):
+            flush()
+            if in_list:
+                out.append("</ul>")
+                in_list = False
+            out.append("</code></pre>" if in_code else "<pre><code>")
+            in_code = not in_code
+        elif in_code:
+            out.append(html.escape(line, quote=False))
+        elif re.match(r"#{1,6} ", line):
+            flush()
+            level = len(line) - len(line.lstrip("#"))
+            out.append("<h%d>%s</h%d>" % (level, inline(line[level + 1:]), level))
+        elif line.startswith("- "):
+            flush()
+            if not in_list:
+                out.append("<ul>")
+                in_list = True
+            out.append("<li>%s</li>" % inline(line[2:]))
+        elif not line.strip():
+            flush()
+            if in_list:
+                out.append("</ul>")
+                in_list = False
+        else:
+            para.append(line.strip())
+    flush()
+    if in_list:
+        out.append("</ul>")
+    body = "\n".join(out).replace("<pre><code>\n", "<pre><code>")
+    return ('<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>%s</title><style>%s</style></head>'
+            "<body>\n%s\n</body></html>\n" % (html.escape(title), _CSS, body))
 
 
 # ------------------------------------------------------------------ promote

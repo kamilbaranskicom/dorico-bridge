@@ -61,12 +61,12 @@ dorico-bridge command line.
 
   Discover (an AI agent proposes format properties; they are checked on your projects; see dorico_bridge/discover.py):
     dorico-bridge discover run --agent NAME --corpus DIR [DIR ...] [--until 10:30] [--max-tries N] [--max-calls N]
-                           [--out DIR] [--spec DIR] [--focus PATH] [--agents FILE]
+                           [--out DIR] [--spec DIR] [--focus PATH] [--agents FILE] [--sample N]
                            agents: ~/.dorico-bridge/agents.json (examples/agents.json): ollama, OpenAI-compatible
                            APIs, or command-line agents on a subscription (Claude Code, Gemini CLI, Cursor, ...)
     dorico-bridge discover check CHECK.py --corpus DIR [DIR ...] [--spec DIR] [--json]   one check, sandboxed
     dorico-bridge discover prompt --corpus DIR [--focus PATH]     what an agent is told (to use any agent by hand)
-    dorico-bridge discover config [--corpus DIR ...] [--agent NAME] [--until HH:MM|none] [--spec DIR]
+    dorico-bridge discover config [--corpus DIR ...] [--agent NAME] [--until HH:MM|none] [--spec DIR] [--sample N]
                            defaults for run (and for the menu bar on macOS: 🎼 > Discover)
     dorico-bridge discover status | stop                        the current run; stop = finish the current step
     dorico-bridge discover report OUT | promote OUT N | agents [--agents FILE] | sandbox
@@ -195,6 +195,8 @@ def main(argv=None):
     s.add_argument("--focus")
     s.add_argument("--max-tries", type=int); s.add_argument("--max-calls", type=int)
     s.add_argument("--quick", type=int, default=12, help="files in the sample checked first")
+    s.add_argument("--sample", type=int, help="check survivors on N files spread over Dorico versions and "
+                   "folders instead of every file (large collections)")
     s.add_argument("--seed", type=int); s.add_argument("--json", action="store_true")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn", "export-pdfs"):
@@ -605,7 +607,7 @@ def _discover(a):
     from . import discover as D
     conf = D.load_config()
     if a.action == "config":
-        changes = {"agent": a.agent, "until": a.until, "spec": a.spec,
+        changes = {"agent": a.agent, "until": a.until, "spec": a.spec, "sample": a.sample,
                    "corpus": [os.path.abspath(p) for p in a.corpus] if a.corpus else None}
         print(json.dumps(D.save_config(changes), indent=1, ensure_ascii=False))
         print("saved in %s (used by `discover run` without options and by the menu bar on macOS)" % D.CONFIG_FILE)
@@ -672,7 +674,8 @@ def _discover(a):
             print("note: no dorico-file-format checkout found (--spec): the agent cannot see the known properties")
         out = a.out or D.default_out()
         d = D.Discovery(D.Agent(name, agents[name]), fs, out, spec, quick=a.quick, seed=a.seed,
-                        log=lambda line: print(line, flush=True), status=D.STATUS_FILE)
+                        log=lambda line: print(line, flush=True), status=D.STATUS_FILE,
+                        sample=a.sample or conf.get("sample"))
         d.run(D.parse_until(None if until == "none" else until), a.max_tries, a.max_calls, a.focus)
         print("report: %s" % os.path.join(out, "report.md"))
 

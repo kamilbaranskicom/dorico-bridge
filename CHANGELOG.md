@@ -5,14 +5,15 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- discover: `--sample N` (and `discover config --sample`) checks survivors on files spread over Dorico versions
+  and folders; the quick sample is spread the same way; the agent is told what the catalogue already lists and
+  is sent less often to option tables.
 - **entities**: list library entities, see what one needs, copy entities between projects with their parents,
   names, styles and playing techniques (and add them to score orders), and find references to missing
   user-made entities. CLI `dorico-bridge entities list|needs|copy|check`, MCP `entity_list`, `entity_copy`,
   `entity_check` (SPEC.md LIB-3, LIB-5, LIB-6).
-
 - discover writes `report.html` next to `report.md`; the menu bar opens the HTML (a `.md` file may belong to
   any app, e.g. a notation program). `discover report OUT` regenerates both for earlier runs.
-
 - **discover**: an AI agent (Ollama, an OpenAI-compatible API, or a command-line agent such as Claude Code,
   Gemini CLI or Cursor on your subscription) proposes properties of the file format; each check runs on your
   projects (read-only: static guard, restricted built-ins, sandbox where available) and the agent narrows it
@@ -22,15 +23,11 @@ a minor version may change command-line options or MCP tool arguments.
   into swap. Menu bar (🎼 > Discover): project folders, stop time, start with an agent, progress, stop,
   report; `discover config | status | stop` for the same from the command line. **Reload Hammerspoon**
   after updating to get the new menu.
-
 - README and `--help` of the file-edit commands: Steinberg does not support projects changed outside
   Dorico; an edited copy is an experiment to open and check in Dorico.
-
 - Jobs without Dorico (`Hammerspoon.run(..., dorico=False)`) pass another agent's reservation; the runner
   shows 🎼○ while one runs. **Reload Hammerspoon** after updating to get the new runner.
-
 - README: a short demo of the range check (`docs/demo.gif`, recorded on a copy of fixture F02).
-
 - Published on PyPI: `pipx install dorico-bridge` (`[mcp]` for the MCP server); `dorico-bridge update`
   upgrades a package installation from PyPI.
 

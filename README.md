@@ -286,6 +286,11 @@ dorico-bridge discover run --agent claude-code --corpus ~/Documents/Dorico --max
 - **Checks cannot change anything.** A static guard allows only read-only code, the check runs in a separate
   process with restricted built-ins and, where the system offers one, in a sandbox without network or writes
   (macOS `sandbox-exec`, Linux bubblewrap; `dorico-bridge discover sandbox` says which).
+- **Large or one-sided collections**: `--sample 300` checks what holds on a sample spread over the Dorico
+  versions and folders instead of every file; a collection of revisions of one project makes weak evidence
+  (properties of its template "hold"), so mix in projects from other sources. The agent is told what
+  dorico-file-format's catalogue already lists and is sent less often to option tables, more often to the
+  library, playback data, events and layouts.
 - **Local models and memory** (macOS): when the system starts writing to swap, the run pauses and unloads the
   model; it loads it again when there is room.
 - **From the report to the specification**: `dorico-bridge discover promote OUT N` drafts the SPEC.md entry

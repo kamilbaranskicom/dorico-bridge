@@ -126,6 +126,11 @@ class OnFixtures(unittest.TestCase):
             self.assertIn("def _candidate(c)", text)
             self.assertEqual(problems, [])
 
+    def test_whole_corpus_check_uses_the_sample(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = D.Discovery(self._agent(tmp, ANSWER), self.files, os.path.join(tmp, "s"), SPEC, sample=1, seed=3)
+            self.assertEqual(sorted(d.full), sorted(self.files))      # fixtures are always in; nothing else here
+
     def test_abandon_and_stop_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "session")
@@ -175,6 +180,24 @@ class SettingsAndStatus(unittest.TestCase):
         lua = open(os.path.join(os.path.dirname(__file__), "..", "hammerspoon", "runner.lua"), encoding="utf-8").read()
         self.assertIn("discover", lua)
         self.assertIsNone(re.search(r"\.until\b", lua), "use t[\"until\"]: until is a Lua keyword")
+
+
+class Corpus(unittest.TestCase):
+    def test_stratified_sample_spreads_over_folders(self):
+        files = ["/a/%d.dorico" % i for i in range(50)] + ["/b/%d.dorico" % i for i in range(3)] + ["/c/x.dorico"]
+        got = D.stratified_sample(files, 8, seed=1)
+        self.assertEqual(len(got), 8)
+        self.assertEqual({os.path.dirname(f) for f in got}, {"/a", "/b", "/c"})
+        self.assertEqual(D.stratified_sample(files[:5], 8), files[:5])
+
+    def test_focus_weights_and_catalogue_note(self):
+        self.assertLess(D.focus_weight("kScore/scoreOptions/engravingOptions/tieOptions"), 1)
+        self.assertGreater(D.focus_weight("kScore/library/paragraphStyles"), 1)
+        self.assertGreater(D.focus_weight("kScore/playModeData/pluginRackContents"), 1)
+        self.assertEqual(D.focus_weight("kScore/info"), 1)
+        if os.path.isdir(os.path.join(SPEC, "docs")):
+            self.assertIn("Do NOT propose", D.catalogue_note(SPEC))
+        self.assertEqual(D.catalogue_note(None), "")
 
 
 class Html(unittest.TestCase):

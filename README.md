@@ -299,6 +299,35 @@ dorico-bridge discover run --agent claude-code --corpus ~/Documents/Dorico --max
 - **Any MCP agent can do the same by hand**: `discover_prompt` gives the instructions and a focus area,
   `discover_check` runs a candidate check on your projects.
 
+## Experiments in a running Dorico (discover live, macOS)
+
+What a file *contains* can be observed; what Dorico *does* needs an experiment. `discover live` lets an AI agent
+run experiments in Dorico on copies of the dorico-file-format fixtures, never on your projects:
+
+- **command experiments**: open a copy, let Dorico save it, run commands (`Edit.SelectAll`,
+  `Edit.CrossStaffBelow`, `NoteEdit.PitchUpOctave`, ...), save, and report which records changed;
+- **edit experiments**: change the copy with a small `edit(d, lib)` function, open it in Dorico, and report the
+  errors Dorico logged and what Dorico changed when it saved the file (did it keep the change?).
+
+```sh
+dorico-bridge discover live --agent local-qwen --question "Does Dorico renumber plugin rack slots?" --budget 4
+dorico-bridge discover live --agent claude-code --until 07:00          # SPEC.md's open questions
+dorico-bridge discover experiment command F09 Edit.SelectAll Edit.CrossStaffBelow   # one, by hand
+```
+
+The agent can look commands up (Dorico's own list of 1090), proposes one experiment at a time, reads the
+changed records and concludes `confirmed`, `refuted` or `inconclusive`; the report keeps the evidence. Commands
+for files, windows, the application, scripts and playback, and commands that open dialogs, are refused. Dorico
+is reserved for each experiment, and a run waits while you have a project of your own open in Dorico (editing
+commands bring Dorico to the front). Questions come from `--question`, `~/.dorico-bridge/questions.txt` and the
+open questions of SPEC.md. MCP: `experiment_command`, `experiment_edit`, `experiment_commands`. Menu bar:
+🎼 > Discover > Experiments in Dorico with agent.
+
+**Several computers**: give each the same `--share DIR` (e.g. a folder in iCloud Drive or Dropbox, or set it once
+with `discover config --share DIR`). Each writes its experiments to its own subfolder there; a question that one
+computer has confirmed or refuted is not asked again by another, and `discover report OUT --share DIR` shows
+them all. Computers without Dorico can run `discover run` (file format properties) at the same time.
+
 ## Sharing what you taught the bridge (optional)
 
 Whatever the bridge learns works on your computer at once; nothing is sent anywhere. If you want others to

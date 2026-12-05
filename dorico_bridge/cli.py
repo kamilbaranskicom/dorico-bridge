@@ -68,6 +68,10 @@ dorico-bridge command line.
     dorico-bridge discover prompt --corpus DIR [--focus PATH]     what an agent is told (to use any agent by hand)
     dorico-bridge discover config [--corpus DIR ...] [--agent NAME] [--until HH:MM|none] [--spec DIR] [--sample N]
                            defaults for run (and for the menu bar on macOS: 🎼 > Discover)
+    dorico-bridge discover live --agent NAME [--question TEXT ...] [--questions FILE] [--until HH:MM]
+                           [--max-questions N] [--budget 4] [--share DIR]   experiments in a running Dorico
+                           (macOS, Hammerspoon): the agent picks commands or file edits on copies of fixtures
+    dorico-bridge discover experiment command FIXTURE CMD [CMD ...] | edit FIXTURE EDIT.py    one, by hand
     dorico-bridge discover status | stop                        the current run; stop = finish the current step
     dorico-bridge discover report OUT | promote OUT N | agents [--agents FILE] | sandbox
                            report: rewrite OUT/report.md; promote: draft SPEC.md entry + run.py check (private-term scan)
@@ -85,6 +89,7 @@ dorico-bridge command line.
 import argparse
 import json
 import os
+import time
 import sys
 from fractions import Fraction
 
@@ -185,8 +190,8 @@ def main(argv=None):
     s = sub.add_parser("discover", description="Let an AI agent propose properties of the file format; dorico-bridge "
                        "checks each one on your projects (read-only, sandboxed where the system allows) and keeps "
                        "a local report. Nothing is shared.")
-    s.add_argument("action", choices=["run", "status", "stop", "config", "check", "prompt", "report", "promote",
-                                      "agents", "sandbox"])
+    s.add_argument("action", choices=["run", "live", "experiment", "status", "stop", "config", "check", "prompt",
+                                      "report", "promote", "agents", "sandbox"])
     s.add_argument("args", nargs="*", help="check: CHECK.py; report/promote: OUT [N]")
     s.add_argument("--agent"); s.add_argument("--agents", help="agent definitions (default ~/.dorico-bridge/agents.json)")
     s.add_argument("--corpus", nargs="*", default=[], help="folders or .dorico files (the spec's fixtures are added)")
@@ -198,6 +203,16 @@ def main(argv=None):
     s.add_argument("--sample", type=int, help="check survivors on N files spread over Dorico versions and "
                    "folders instead of every file (large collections)")
     s.add_argument("--seed", type=int); s.add_argument("--json", action="store_true")
+    s.add_argument("--question", action="append", default=[], help="live: a question to settle (repeatable)")
+    s.add_argument("--questions", help="live: file with one question per line (default "
+                   "~/.dorico-bridge/questions.txt); SPEC.md's open questions follow")
+    s.add_argument("--no-spec-questions", action="store_true", help="live: only your own questions")
+    s.add_argument("--max-questions", type=int); s.add_argument("--budget", type=int, default=4,
+                                                                help="live: experiments per question")
+    s.add_argument("--share", help="live: folder shared by several computers (each writes its own subfolder)")
+    s.add_argument("--hs-base", help="live: Hammerspoon bridge folder (default ~/.dorico-bridge/hs)")
+    s.add_argument("--hs-module", help="live: path of hammerspoon/doricobridge.lua")
+    s.add_argument("--work", help="live: folder for the experiment copies (Dorico must see it)")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn", "export-pdfs"):
         s = sub.add_parser(name)
@@ -603,11 +618,61 @@ def _entities(a):
                   "score orders; see SPEC.md LIB-5)" % len(rows))
 
 
+def _lab(a, D, conf, log=print):
+    from . import experiments as X
+    from .live import Hammerspoon
+    from .setup import HS_DIR, REPO_DIR
+    spec = D.find_spec(a.spec or conf.get("spec"))
+    if not spec:
+        raise SystemExit("needs a dorico-file-format checkout (--spec) for its fixtures")
+    base = a.hs_base or conf.get("hs_base") or HS_DIR
+    module = a.hs_module or conf.get("hs_module") or os.path.join(REPO_DIR, "hammerspoon", "doricobridge.lua")
+    owner = os.environ.get("DORICO_BRIDGE_AGENT") or "dorico-bridge discover live"
+    hs = Hammerspoon(base, module=module, owner=owner)
+    work = a.work or conf.get("work") or os.path.join(D.DISCOVER_DIR, "experiments-work")
+    return X, spec, X.Lab(hs, os.path.join(spec, "fixtures"), work, log=log)
+
+
+def _live(a, D, conf):
+    X, spec, lab = _lab(a, D, conf)
+    if a.action == "experiment":
+        if len(a.args) < 3 or a.args[0] not in ("command", "edit"):
+            raise SystemExit("discover experiment command FIXTURE CMD [CMD ...]   (selection first, e.g. "
+                             "Edit.SelectAll)\n       discover experiment edit FIXTURE EDIT.py")
+        if a.args[0] == "command":
+            res = lab.command_experiment(a.args[1], a.args[2:], select=())
+        else:
+            with open(a.args[2], encoding="utf-8") as f:
+                res = lab.edit_experiment(a.args[1], f.read())
+        print(json.dumps(res, indent=1, ensure_ascii=False) if a.json else X.describe(res))
+        return
+    agents = D.load_agents(a.agents)
+    name = a.agent or conf.get("agent")
+    if name not in agents:
+        raise SystemExit("--agent: one of %s" % ", ".join(agents))
+    st = D.read_status()
+    if st.get("state") in ("running", "paused"):
+        raise SystemExit("a run is already going on (%s, %s); `discover stop` ends it" % (st["agent"], st["out"]))
+    qs = X.user_questions([a.questions or os.path.join(os.path.dirname(D.DISCOVER_DIR), "questions.txt")], a.question)
+    if not a.no_spec_questions:
+        qs += X.spec_questions(spec)
+    if not qs:
+        raise SystemExit("no questions: give --question TEXT or a questions file")
+    out = a.out or os.path.join(D.DISCOVER_DIR, "live-" + time.strftime("%Y%m%d-%H%M"))
+    until = a.until or conf.get("until")
+    run = X.LiveDiscovery(D.Agent(name, agents[name]), lab, qs, out, budget=a.budget,
+                          share=a.share or conf.get("share"), seed=a.seed,
+                          log=lambda line: print(line, flush=True), status=D.STATUS_FILE)
+    run.run(D.parse_until(None if until == "none" else until), a.max_questions)
+    print("report: %s" % os.path.join(out, "report.md"))
+
+
 def _discover(a):
     from . import discover as D
     conf = D.load_config()
     if a.action == "config":
-        changes = {"agent": a.agent, "until": a.until, "spec": a.spec, "sample": a.sample,
+        changes = {"agent": a.agent, "until": a.until, "spec": a.spec, "sample": a.sample, "share": a.share,
+                   "hs_base": a.hs_base, "hs_module": a.hs_module, "work": a.work,
                    "corpus": [os.path.abspath(p) for p in a.corpus] if a.corpus else None}
         print(json.dumps(D.save_config(changes), indent=1, ensure_ascii=False))
         print("saved in %s (used by `discover run` without options and by the menu bar on macOS)" % D.CONFIG_FILE)
@@ -621,6 +686,8 @@ def _discover(a):
     if a.action == "stop":
         print("asked the run to stop (it finishes its current step)" if D.stop_current() else "nothing is running")
         return
+    if a.action in ("live", "experiment"):
+        return _live(a, D, conf)
     spec = D.find_spec(a.spec or conf.get("spec"))
     corpus = a.corpus or conf.get("corpus") or []
     files = lambda: D.corpus_files(corpus, spec, not a.no_fixtures)  # noqa: E731
@@ -647,7 +714,11 @@ def _discover(a):
                                   or files(), spec, a.focus, rnd=random.Random(a.seed))
         print(system + "\n\n---\n\n" + ask)
     elif a.action == "report":
-        print(D.write_report(a.args[0]))
+        if os.path.exists(os.path.join(a.args[0], "experiments.jsonl")) or a.share or conf.get("share"):
+            from .experiments import write_live_report
+            print(write_live_report(a.args[0], share=a.share or conf.get("share")))
+        else:
+            print(D.write_report(a.args[0]))
     elif a.action == "promote":
         from .privacy import PrivateTerms
         if len(a.args) != 2:

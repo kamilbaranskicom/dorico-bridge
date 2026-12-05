@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy to ~/.dorico-bridge/agents.json and keep the agents you use. 'dorico-bridge discover agents' lists them. Command-line flags change between versions: check each tool's --help. Command agents run in an empty temporary folder and are asked to answer with text only; do not give them flags that allow file changes or commands (e.g. --force, --yolo, --dangerously-skip-permissions).",
+  "_comment": "Copy to ~/.dorico-bridge/agents.json and keep the agents you use. 'dorico-bridge discover agents' lists them. Command-line flags change between versions: check each tool's --help. Command agents must be signed in once in a terminal (e.g. `claude` then /login). Command agents run in an empty temporary folder and are asked to answer with text only; do not give them flags that allow file changes or commands (e.g. --force, --yolo, --dangerously-skip-permissions).",
   "agents": {
     "local-qwen": {
       "kind": "ollama",

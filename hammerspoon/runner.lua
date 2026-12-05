@@ -103,7 +103,7 @@ local function dAgents()
   return names
 end
 
-local function dStart(agent)
+local function dStart(agent, live)
   local c = dConf()
   if not c.python then
     hs.alert.show("dorico-bridge: run `dorico-bridge discover config --corpus FOLDER` once in Terminal", 4)
@@ -113,7 +113,7 @@ local function dStart(agent)
   for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
   env.PYTHONPATH = c.pythonpath
   env.PATH = c.path or ("/opt/homebrew/bin:/usr/local/bin:" .. home .. "/.local/bin:" .. (env.PATH or "/usr/bin:/bin"))
-  local args = { "-m", "dorico_bridge.cli", "discover", "run", "--agent", agent }
+  local args = { "-m", "dorico_bridge.cli", "discover", live and "live" or "run", "--agent", agent }
   dTask = hs.task.new(c.python, function(code, out, err)
     discoverOn = false; show(lastState, lastWithout)
     if code ~= 0 then hs.alert.show("dorico-bridge discover: " .. ((err or ""):match("([^\n]+)\n?$") or "ended with an error"), 6) end
@@ -121,7 +121,7 @@ local function dStart(agent)
   dTask:setEnvironment(env)
   if dTask:start() then
     discoverOn = true; show(lastState, lastWithout)
-    hs.alert.show("dorico-bridge: discover started (" .. agent .. ")", 2)
+    hs.alert.show("dorico-bridge: " .. (live and "experiments in Dorico" or "discover") .. " started (" .. agent .. ")", 2)
   else
     hs.alert.show("dorico-bridge: could not start " .. c.python, 4)
   end
@@ -144,10 +144,17 @@ local function dMenu()
       items[#items + 1] = { title = string.format("Last run: %s, %d hold (%s)", st.agent or "?",
         (st.stats or {}).holds or 0, st.updated or "?"), disabled = true }
     end
-    local start = {}
-    for _, n in ipairs(dAgents()) do start[#start + 1] = { title = n, fn = function() dStart(n) end } end
-    if #start == 0 then start = { { title = "No agents: copy examples/agents.json to ~/.dorico-bridge/", disabled = true } } end
-    items[#items + 1] = { title = "Start with agent", menu = start }
+    local start, live = {}, {}
+    for _, n in ipairs(dAgents()) do
+      start[#start + 1] = { title = n, fn = function() dStart(n) end }
+      live[#live + 1] = { title = n, fn = function() dStart(n, true) end }
+    end
+    if #start == 0 then
+      start = { { title = "No agents: copy examples/agents.json to ~/.dorico-bridge/", disabled = true } }
+      live = start
+    end
+    items[#items + 1] = { title = "Start with agent (file format)", menu = start }
+    items[#items + 1] = { title = "Experiments in Dorico with agent", menu = live }
   end
   if st and st.out then
     items[#items + 1] = { title = "Open the report", fn = function()      -- HTML: .md may belong to any app

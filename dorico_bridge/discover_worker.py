@@ -33,8 +33,33 @@ def _alarm(*_):
     raise _Timeout()
 
 
+def edit_main(a):
+    """{"edit": true, "code", "src", "out"}: apply edit(d, lib) to src and write out (in a temporary folder)."""
+    from dorico_bridge.experiments import validate_edit
+    from dorico_bridge.dtn import Doc
+    problem = validate_edit(a["code"])
+    if problem:
+        print(json.dumps({"error": problem}))
+        return
+    b = {n: getattr(builtins, n) for n in SAFE if hasattr(builtins, n)}
+    b["__import__"] = _import
+    b["__build_class__"] = builtins.__build_class__
+    ns = {"__builtins__": b, "__name__": "candidate"}
+    try:
+        exec(compile(a["code"], "edit", "exec"), ns)
+        d, lib = Doc(a["src"], "score.dtn"), Doc(a["src"], "scorelibrary.dtn")
+        ns["edit"](d, lib)
+        d.save(a["out"], lib)
+    except Exception as e:  # noqa: BLE001
+        print(json.dumps({"error": "%s: %s" % (type(e).__name__, str(e)[:400])}))
+        return
+    print(json.dumps({"ok": True}))
+
+
 def main():
     a = json.loads(sys.stdin.read())
+    if a.get("edit"):
+        return edit_main(a)
     code, files, per = a["code"], a["files"], int(a.get("per_file", 20))
     problem = validate(code)
     if problem:

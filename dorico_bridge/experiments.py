@@ -1,0 +1,687 @@
+"""
+Experiments in a running Dorico: the way to move a property from `Observed` to `Confirmed` (SPEC.md, Status
+levels). Two kinds, both on copies of fixtures, never on the user's projects:
+
+    command experiment   open a copy, let Dorico save it (the "before"), run Remote Control commands (select,
+                         then act), save, close, and diff before/after: which records Dorico changed
+                         (how NOTE-6, cross-staff notes, was found)
+    edit experiment      change a copy of a fixture with a small Python function edit(d, lib) (sandboxed, like
+                         discover checks), open it in Dorico, read application.log, let Dorico save it, and
+                         diff: did Dorico keep the change, rewrite it, or refuse the file?
+
+    Lab(hs, fixtures, work).command_experiment("F09", ["Edit.SelectAll", "Edit.CrossStaffBelow"])
+    Lab(hs, fixtures, work).edit_experiment("F08", code)
+    LiveDiscovery(agent, lab, questions, out).run(until=...)   # an AI agent chooses the experiments
+
+Commands come from Dorico's own list (Remote Control `getcommands`); some are never run (files, the
+application, windows, scripts, playback, preferences). A command that opens a dialog is closed with Escape
+and remembered. Dorico is reserved for each experiment (other agents get BUSY), and a run pauses while the
+user has a project of their own open in Dorico, so it does not take the screen from them.
+"""
+import datetime as dt
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+from . import discover as D
+from .diff import diff as tree_diff
+
+NEVER = re.compile(r"^(File\.|Application\.|Window\.|Script\.|Help\.|Play\.|ScrubPlayback\.|Video\.|UI\.|"
+                   r"Print\.|OptionsDialog\.|Preferences|Library\.(Import|Export)|Project\.(Close|Save|Export|"
+                   r"Import|Open|New))")
+DIFF_IGNORE = ("/playModeData", "/printingModeData", "/cycleLocators", "/playModeDataExtra", "/info/",
+               "/lastSaved", "/workspace")
+EDIT_WRITE_OK = {"set", "list_of", "A", "E", "Node", "key", "value", "clone"}
+
+
+def validate_edit(code):
+    """Like discover.validate, for a function edit(d, lib) that may change the trees in memory."""
+    banned = D.BAN_ATTRS - EDIT_WRITE_OK
+    try:
+        import ast
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        return "syntax error: %s" % e
+    ok = False
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            mods = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""]
+            if any(m.split(".")[0] not in D.ALLOWED_IMPORTS for m in mods):
+                return "import not allowed"
+        elif isinstance(n, ast.Name) and n.id in D.BAN_NAMES:
+            return "use of %s is not allowed" % n.id
+        elif isinstance(n, ast.Attribute) and (n.attr.startswith("_") or n.attr in banned):
+            return "attribute .%s is not allowed" % n.attr
+        elif isinstance(n, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.ClassDef)):
+            return "%s is not allowed" % type(n).__name__
+        elif isinstance(n, ast.FunctionDef) and n.name == "edit" and len(n.args.args) == 2:
+            ok = True
+    return None if ok else "no function edit(d, lib) with two arguments"
+
+
+def run_edit(code, src, out, budget=120):
+    """Apply edit(d, lib) to a copy of src (d = score.dtn, lib = scorelibrary.dtn) in a sandboxed process and
+    write the result to out. Returns None or an error text."""
+    problem = validate_edit(code)
+    if problem:
+        return problem
+    name, prefix = D.sandbox()
+    tmp = tempfile.mkdtemp(prefix="dorico-edit-")
+    try:
+        target = os.path.join(tmp, "edited.dorico")
+        args = json.dumps({"code": code, "src": os.path.abspath(src), "out": target, "edit": True})
+        worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discover_worker.py")
+        if name == "bubblewrap":
+            prefix = prefix[:-1] + ["--bind", tmp, tmp, "--"]
+        try:
+            p = subprocess.run(prefix + [sys.executable, "-I", "-B", worker], input=args, capture_output=True,
+                               text=True, encoding="utf-8", timeout=budget, cwd=tmp)
+        except subprocess.TimeoutExpired:
+            return "the edit took longer than %d s" % budget
+        try:
+            r = json.loads((p.stdout or "").strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            return "the edit process failed: %s" % (p.stderr or "").strip()[-500:]
+        if r.get("error"):
+            return r["error"]
+        shutil.copy2(target, out)
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _path(line):
+    return line.split(" ", 2)[1].rstrip(":")
+
+
+def summarize(lines, limit=40, keep=()):
+    """Diff lines without playback/printing state and Project Info dates, except under the nodes in `keep`
+    (the nodes an edit touched: if Dorico drops a node the edit changed, all of it is shown)."""
+    nodes = tuple(k.rsplit("/", 1)[0] + "/" for k in keep)
+    lines = [l for l in lines if _path(l).startswith(nodes) or not any(x in _path(l) for x in DIFF_IGNORE)]
+    head = lines[:limit]
+    return {"changes": len(lines), "lines": head + (["... %d more" % (len(lines) - limit)] if len(lines) > limit else [])}
+
+
+def two_member_diff(a, b, filtered=True, keep=()):
+    out = {}
+    for m in ("score.dtn", "scorelibrary.dtn"):
+        try:
+            lines = tree_diff(a, b, m)
+            out[m] = summarize(lines, keep=keep) if filtered else summarize(lines, limit=60, keep=[_path(l) for l in lines])
+        except KeyError:
+            out[m] = {"changes": 0, "lines": []}
+    return out
+
+
+class Lab:
+    """
+    Runs experiments. hs: a dorico_bridge.live.Hammerspoon. fixtures: folder with F*.dorico. work: folder for
+    the copies (visible to Dorico). to_dorico: maps a local path to the path Dorico sees (identity on the Mac
+    itself; set it when this runs in a VM that sees the folder elsewhere).
+    """
+    def __init__(self, hs, fixtures, work, to_dorico=None, log=print):
+        self.hs, self.fixtures, self.work = hs, fixtures, work
+        self.to_dorico = to_dorico or (lambda p: p)
+        self.log = log
+        self.dialogs = set()
+        self._normalized = {}
+        os.makedirs(work, exist_ok=True)
+        self._commands = None
+
+    # -- what is available
+    def fixture(self, name):
+        for f in sorted(os.listdir(self.fixtures)):
+            if f.endswith(".dorico") and (f == name or f.startswith(name + "-") or f[:-7] == name):
+                return os.path.join(self.fixtures, f)
+        raise ValueError("no fixture %r (have: %s)" % (name, ", ".join(self.fixture_names())))
+
+    def fixture_names(self):
+        return [f[:-7] for f in sorted(os.listdir(self.fixtures)) if f.endswith(".dorico")]
+
+    def commands(self):
+        if self._commands is None:
+            self._commands = [c for c in self.hs.remote_commands() if not NEVER.match(c["name"])]
+        return self._commands
+
+    def find_commands(self, words, limit=25):
+        ws = [w.lower() for w in words.split()]
+        hits = [c for c in self.commands()
+                if all(w in (c["name"] + " " + c.get("displayName", "")).lower() for w in ws)]
+        return ["%s%s%s" % (c["name"], " - " + c["displayName"] if c.get("displayName") else "",
+                            "  params: " + ", ".join(c.get("requiredParameters", []) +
+                                                     ["[%s]" % p for p in c.get("optionalParameters", [])])
+                            if c.get("requiredParameters") or c.get("optionalParameters") else "")
+                for c in hits[:limit]]
+
+    def allowed(self, command):
+        name = command.split("?", 1)[0]
+        if NEVER.match(name):
+            return "never run: %s" % name
+        if name in self.dialogs:
+            return "opens a dialog (seen before): %s" % name
+        if self._commands is not None:
+            known = {c["name"]: c for c in self._commands}
+            if name not in known:
+                return "not a Dorico command: %s. Similar: %s" % (name, "; ".join(self.similar(name)) or "none")
+            if known[name].get("displayName", "").endswith(("...", "…")):
+                return "%s opens a dialog (%s), which experiments cannot fill in" % (name, known[name]["displayName"])
+        return None
+
+    def similar(self, name, limit=8):
+        """Commands sharing the most words with a guessed name (Edit.TransposeOctaveUp -> NoteEdit.PitchUpOctave)."""
+        words = {w.lower() for w in re.findall(r"[A-Z][a-z]+|[a-z]+", name.split(".", 1)[-1]) if len(w) > 2}
+        scored = []
+        for c in self._commands or []:
+            text = (c["name"] + " " + c.get("displayName", "")).lower()
+            n = sum(w in text for w in words)
+            if n:
+                scored.append((-n, c["name"]))
+        return [n for _, n in sorted(scored)[:limit]]
+
+    def fixture_info(self, name):
+        """One line about a fixture: players and how many notes and chord symbols it has."""
+        from .dtn import Doc
+        d = Doc(self.fixture(name))
+        players = [d.get(p, "displayName") or d.get(p, "baseName") or "?" for p in d.find("scorePlayer")]
+        notes = len(d.find("NoteEventDefinition"))
+        chords = len(d.find("ChordSymbolEventDefinition"))
+        return "%s: %d player(s) (%s), %d notes%s" % (name, len(players), ", ".join(players[:6]), notes,
+                                                      ", %d chord symbols" % chords if chords else "")
+
+    # -- the free-time rule
+    def user_busy(self):
+        """Why Dorico is not free (another agent's reservation, or a project of the user's open), or None."""
+        l = self.hs.lease()
+        if l and l.get("owner") != self.hs.owner:
+            return "reserved by %s (%s)" % (l["owner"], l.get("task", "?"))
+        try:
+            mine = os.path.abspath(self.work)
+            others = [p for p in self.hs.projects() if not p.startswith("exp-")]
+        except Exception:  # noqa: BLE001 - Dorico not running: free
+            return None
+        if others:
+            return "the user has %s open in Dorico" % ", ".join(others[:3])
+        return None
+
+    # -- one experiment
+    def _new_dir(self, kind):
+        d = os.path.join(self.work, "exp-%s-%s-%s" % (time.strftime("%Y%m%d-%H%M%S"), kind, uuid.uuid4().hex[:6]))
+        os.makedirs(d)
+        return d
+
+    def _close_dialogs(self):
+        """Escape any window that is not a project window; returns how many."""
+        try:
+            n = self.hs.call("(function() local n = 0; for _, w in ipairs(DB.app():allWindows()) do "
+                             "if not DB.projectName(w:title() or '') then n = n + 1 end end; "
+                             "if n > 0 then hs.eventtap.keyStroke({}, 'escape', 0, DB.app()); DB.sleep(0.5) end; "
+                             "return n end)()", 20)
+            return int(n or 0)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def _open_copy(self, src, d, name):
+        work = os.path.join(d, name + ".dorico")
+        shutil.copy2(src, work)
+        ok, text = self.hs.open(self.to_dorico(work))
+        if not ok or "ERROR" in text:
+            raise RuntimeError("Dorico could not open the copy: %s" % text)
+        return work
+
+    def _log_errors(self, mark):
+        try:
+            text = self.hs.call("DB.logErrors(DB.logSince(%d))" % int(mark), 30) or []
+        except Exception:  # noqa: BLE001
+            return []
+        noise = ("invalid proofers examination", "NudgeController", "Missing content")
+        return [e for e in text if not any(x in e for x in noise)][:20]
+
+    def command_experiment(self, fixture, commands, select=("Edit.SelectAll",)):
+        """Run select + commands on a copy of the fixture; returns a result dict (see module doc)."""
+        cmds = list(select or []) + list(commands)
+        for c in cmds:
+            why = self.allowed(c)
+            if why:
+                return {"ok": False, "error": why}
+        src = self.fixture(fixture)
+        d = self._new_dir("cmd")
+        name = "exp-" + os.path.basename(d)[4:]
+        res = {"ok": False, "kind": "command", "fixture": os.path.basename(src), "commands": cmds, "dir": d}
+        with self.hs.session("experiment: %s" % " ; ".join(cmds)[:120]):
+            work = self._open_copy(src, d, name)
+            ok, text = self.hs.save()                 # the "before" is what Dorico itself writes
+            if not ok:
+                res["error"] = "could not save the copy first: %s" % text
+                return res
+            time.sleep(1)
+            before = os.path.join(d, "before.dorico")
+            shutil.copy2(work, before)
+            mark = self.hs.log_mark()
+            ok, text = self.hs.command(*cmds, wait=30)
+            res["dorico"] = text.strip()[:600]
+            n = self._close_dialogs()
+            if n:
+                res["dialogs"] = n
+                self.dialogs.update(c.split("?", 1)[0] for c in commands)
+            ok2, text2 = self.hs.save()
+            res["saved"] = ok2
+            res["log_errors"] = self._log_errors(mark)
+        time.sleep(1)
+        res["diff"] = two_member_diff(before, work)
+        res["ok"] = True
+        return res
+
+    def normalized(self, fixture):
+        """The fixture as Dorico itself saves it (cached for this Lab). Dorico rewrites some records the first
+        time it saves a file written by other tools (e.g. chord symbol composites); edits start from this copy
+        so that what Dorico changes afterwards is caused by the edit."""
+        src = self.fixture(fixture)
+        if src not in self._normalized:
+            d = self._new_dir("base")
+            name = "exp-" + os.path.basename(d)[4:]
+            with self.hs.session("experiment: base copy of %s" % fixture):
+                work = self._open_copy(src, d, name)
+                ok, text = self.hs.save()
+                if not ok:
+                    raise RuntimeError("could not save the base copy: %s" % text)
+            time.sleep(1)
+            self._normalized[src] = work
+        return self._normalized[src]
+
+    def edit_experiment(self, fixture, code):
+        """Apply edit(d, lib) to a copy, open it in Dorico, let Dorico save it; returns what the edit changed,
+        the log errors and what Dorico changed when saving (empty = kept as written)."""
+        src = self.normalized(fixture)
+        d = self._new_dir("edit")
+        edited = os.path.join(d, "edited.dorico")
+        err = run_edit(code, src, edited)
+        if err:
+            return {"ok": False, "kind": "edit", "error": err}
+        res = {"ok": False, "kind": "edit", "fixture": os.path.basename(self.fixture(fixture)), "dir": d,
+               "edit": two_member_diff(src, edited, filtered=False)}
+        touched = set()
+        for m in ("score.dtn", "scorelibrary.dtn"):
+            touched |= {_path(l) for l in tree_diff(src, edited, m)}
+        if not any(v["changes"] for v in res["edit"].values()):
+            res["error"] = "the edit changed nothing"
+            return res
+        name = "exp-" + os.path.basename(d)[4:]
+        with self.hs.session("experiment: edit of %s" % fixture):
+            mark = self.hs.log_mark()
+            work = self._open_copy(edited, d, name)
+            time.sleep(2)
+            res["log_errors"] = self._log_errors(mark)
+            ok, text = self.hs.save()
+            res["saved"] = ok
+        time.sleep(1)
+        res["dorico_rewrote"] = two_member_diff(edited, work, keep=touched)
+        res["ok"] = True
+        return res
+
+
+# ------------------------------------------------------------------ questions
+
+def user_questions(paths=(), texts=()):
+    """Questions given by the user: --question TEXT, or lines of a text file (# comments)."""
+    out = [{"id": "user", "question": t, "priority": True} for t in texts]
+    for p in paths:
+        if p and os.path.exists(p):
+            with open(p, encoding="utf-8") as f:
+                out += [{"id": "user", "question": l.strip(), "priority": True} for l in f
+                        if l.strip() and not l.startswith("#")]
+    return out
+
+
+def spec_questions(spec):
+    """Open questions from SPEC.md: Hypothesis entries, "not tested" / "not known" / "Whether ..." sentences and
+    the Open questions list, as [{"id", "question"}]."""
+    if not spec:
+        return []
+    with open(os.path.join(spec, "SPEC.md"), encoding="utf-8") as f:
+        text = f.read()
+    out = []
+    for m in re.finditer(r"^### ([A-Z]+-\d+) · (.+?)\n(.*?)(?=^### |^## |\Z)", text, re.S | re.M):
+        pid, title, body = m.group(1), m.group(2), m.group(3)
+        flat = " ".join(body.split())
+        for s in re.split(r"(?<=[.;])\s+", flat):
+            if re.search(r"not (been )?tested|not known|is unknown|Whether |probably|Hypothesis\b", s) \
+                    and len(s) < 400 and not s.startswith("`"):
+                out.append({"id": pid, "question": "%s (%s): %s" % (pid, title, s)})
+    oq = re.search(r"^## Open questions\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    for line in (oq.group(1).splitlines() if oq else []):
+        if line.startswith("- "):
+            out.append({"id": "open", "question": line[2:].strip()})
+    return out
+
+
+# ------------------------------------------------------------------ the agent loop
+
+SYSTEM = """You run experiments in a real, running copy of Steinberg Dorico to learn how its project file format
+(.dorico) behaves. A harness does the work; you choose what to do, one step at a time, by answering in exactly
+one of these forms (nothing else):
+
+ACTION: commands <words>
+    lists Dorico commands whose name contains all the words, with their parameters.
+
+ACTION: command
+FIXTURE: <fixture name>
+SELECT: <command that selects, e.g. Edit.SelectAll; one per line; optional>
+COMMAND: <Dorico command, e.g. Edit.CrossStaffBelow or Project.Instrument.Change?InstrumentID=instrument.wind.flute>
+PREDICTION: <what you expect to change in the file>
+    opens a copy of the fixture, lets Dorico save it, runs the commands, saves, and tells you which records of
+    the file changed (paths in the tree, + added, - removed, ~ changed) and any errors Dorico logged.
+
+ACTION: edit
+FIXTURE: <fixture name>
+PREDICTION: <what you expect Dorico to do with the change>
+```python
+def edit(d, lib):
+    ...
+```
+    changes a copy of the fixture with your function (d = score.dtn, lib = scorelibrary.dtn), opens it in
+    Dorico, and tells you what your edit changed, the errors Dorico logged, and what Dorico changed when it
+    saved the file again (nothing = Dorico kept your change as written).
+
+ACTION: conclude
+RESULT: confirmed | refuted | inconclusive
+STATEMENT: <one or two sentences: what the experiments showed>
+EVIDENCE: <which experiment showed it>
+
+Tree API inside edit(): d.root; d.name(n); d.val(n); d.children(n); d.child(n, key); d.get(n, key);
+d.set(n, key, value); d.walk(start=None); d.find(key, start=None); d.A(key, value) makes an attribute node;
+d.children(n).append(node) adds it. Nodes are lists; n[0] is 'a' (attribute), 'n' (node), 'l' (list),
+'e' (empty list). All values are strings. Allowed imports: %(imports)s. No files, no network.
+
+Fixtures (small projects; Dorico 6.2.40):
+%(fixtures)s
+
+Rules: look a command up with ACTION: commands before you use it unless you know its exact name; commands
+whose name ends in "..." open dialogs and cannot be used; change one thing per experiment; if Dorico does not
+log a command, it did not run (wrong context or selection): try another command, do not conclude from it; you have at most %(budget)d experiments for this question, so conclude when the
+evidence is enough. Write in English."""
+
+QUESTION = """Question to settle by experiment:
+%s
+
+Choose your first step."""
+
+
+def parse_action(text):
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
+    m = re.search(r"^[ \t]*ACTION:[ \t]*(\w+)[ \t]*(.*)$", text, re.M)
+    if not m:
+        return None
+    act = {"action": m.group(1).lower(), "arg": m.group(2).strip()}
+    for k in ("FIXTURE", "PREDICTION", "RESULT", "STATEMENT", "EVIDENCE"):
+        mm = re.search(r"^[ \t]*%s:[ \t]*(.+)$" % k, text, re.M)
+        act[k.lower()] = mm.group(1).strip() if mm else ""
+    act["select"] = re.findall(r"^[ \t]*SELECT:[ \t]*(\S+)", text, re.M)
+    act["command"] = re.findall(r"^[ \t]*COMMAND:[ \t]*(\S+)", text, re.M)
+    mm = re.search(r"```(?:python|py)?\s*\n(.*?)```", text, re.S)
+    act["code"] = mm.group(1) if mm else ""
+    return act
+
+
+def describe(res, hints=()):
+    """A result as text for the agent; hints: commands worth trying when one did not run."""
+    if not res.get("ok"):
+        return "The experiment did not run: %s" % res.get("error")
+    parts = []
+    if res["kind"] == "command":
+        parts.append("Commands run: %s\nDorico: %s" % (" ; ".join(res["commands"]), res.get("dorico", "")))
+        if "NOT CONFIRMED" in res.get("dorico", ""):
+            parts.append("Dorico did not log the command: it did NOT run (wrong context or selection). Nothing below "
+                         "is caused by it; try another command.%s" % (
+                             " Commands matching words of the question: " + "; ".join(hints) if hints else ""))
+        if res.get("dialogs"):
+            parts.append("A dialog opened and was closed with Escape: this command needs a dialog; do not use it again.")
+        for m, dd in res["diff"].items():
+            parts.append("%s: %d changes%s" % (m, dd["changes"], (":\n" + "\n".join(dd["lines"])) if dd["lines"] else ""))
+    else:
+        for m, dd in res["edit"].items():
+            if dd["changes"]:
+                parts.append("Your edit changed %s:\n%s" % (m, "\n".join(dd["lines"])))
+        for m, dd in res["dorico_rewrote"].items():
+            parts.append("When Dorico saved the file, it changed %s in %s%s" % (
+                dd["changes"], m, (":\n" + "\n".join(dd["lines"])) if dd["lines"] else " (it kept your change as written)"))
+    parts.append("Errors in Dorico's log: %s" % ("; ".join(res.get("log_errors") or []) or "none"))
+    return "\n".join(parts)
+
+
+class LiveDiscovery:
+    """Questions -> experiments -> conclusions, recorded in out/experiments.jsonl and out/report.md/html.
+    share: an optional folder that several computers write to (each its own subfolder), so that one does not
+    repeat what another already concluded."""
+    def __init__(self, agent, lab, questions, out, budget=4, share=None, seed=None, log=None, status=None):
+        self.agent, self.lab, self.out, self.budget, self.share = agent, lab, out, budget, share
+        self.questions = list(questions)
+        self.rnd = random.Random(seed)
+        self._print = log
+        self.status_path = status
+        self.stats = dict(questions=0, experiments=0, confirmed=0, refuted=0, inconclusive=0, unfinished=0)
+        os.makedirs(out, exist_ok=True)
+
+    def log(self, *a):
+        line = time.strftime("%H:%M:%S ") + " ".join(str(x) for x in a)
+        with open(os.path.join(self.out, "live.log"), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        if self._print:
+            self._print(line)
+
+    def status(self, state, note=""):
+        if self.status_path:
+            D.write_status({"state": state, "pid": os.getpid(), "out": os.path.abspath(self.out), "mode": "live",
+                            "agent": self.agent.made_with, "stats": dict(self.stats, tries=self.stats["questions"],
+                                                                         holds=self.stats["confirmed"]),
+                            "note": note, "until": ""}, self.status_path)
+
+    def done_elsewhere(self):
+        """Questions already concluded here or in the shared folder."""
+        done = set()
+        roots = [self.out] + ([self.share] if self.share else [])
+        for r in roots:
+            for dp, _, fs in os.walk(r):
+                if "experiments.jsonl" in fs:
+                    with open(os.path.join(dp, "experiments.jsonl"), encoding="utf-8") as f:
+                        for l in f:
+                            try:
+                                x = json.loads(l)
+                            except ValueError:
+                                continue
+                            if x.get("result") in ("confirmed", "refuted"):
+                                done.add(x["question"])
+        return done
+
+    def _stop(self, until, max_questions):
+        if os.path.exists(os.path.join(self.out, "STOP")):
+            return "STOP file"
+        if until and dt.datetime.now() > until - dt.timedelta(minutes=3):
+            return "time is up"
+        if max_questions and self.stats["questions"] >= max_questions:
+            return "%d questions done" % max_questions
+        return None
+
+    def wait_for_dorico(self, stop):
+        """Dorico free (no other agent's reservation, no project of the user's open) and, for a model on this
+        computer, memory free (discover.MemoryGuard)."""
+        if not self.guard.wait(stop):
+            return False
+        noted = False
+        while not stop():
+            why = self.lab.user_busy()
+            if not why:
+                if noted:
+                    self.status("running")
+                return True
+            if not noted:
+                self.log("waiting: %s" % why)
+                self.status("paused", why)
+                noted = True
+            time.sleep(60)
+        return False
+
+    def run(self, until=None, max_questions=None, guard=None):
+        stop = lambda: self._stop(until, max_questions)  # noqa: E731
+        self.guard = guard or D.MemoryGuard(self.agent, log=self.log,
+                                            on_change=lambda p, why: self.status("paused" if p else "running", why))
+        self.status("running")
+        self.log("start: agent %s, %d questions" % (self.agent.made_with, len(self.questions)))
+        done = self.done_elsewhere()
+        first = [q for q in self.questions if q.get("priority") and q["question"] not in done]
+        rest = [q for q in self.questions if not q.get("priority") and q["question"] not in done]
+        self.rnd.shuffle(rest)
+        todo = first + rest
+        for q in todo:
+            if stop() or not self.wait_for_dorico(stop):
+                break
+            self.one(q, lambda: self._stop(until, None))      # a started question may finish
+            self.report()
+            self.status("running")
+        self.agent.unload()
+        self.report(finished=stop() or "done")
+        self.status("finished", stop() or "done")
+        self.log("end (%s): %s" % (stop() or "done", self.stats))
+        return self.stats
+
+    def one(self, q, stop):
+        self.stats["questions"] += 1
+        self.log("question: %s" % q["question"][:120])
+        info = []
+        for f in self.lab.fixture_names():
+            try:
+                info.append("  " + self.lab.fixture_info(f))
+            except Exception:  # noqa: BLE001
+                info.append("  " + f)
+        system = SYSTEM % {"imports": ", ".join(sorted(D.ALLOWED_IMPORTS)), "budget": self.budget,
+                           "fixtures": "\n".join(info)}
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": QUESTION % q["question"]}]
+        steps, result = [], None
+        experiments = 0
+        for _ in range(self.budget * 3):
+            if stop() or not self.wait_for_dorico(stop):
+                break
+            try:
+                text = self.agent.ask(msgs)
+            except Exception as e:  # noqa: BLE001
+                self.log("  agent error: %s" % e)
+                break
+            msgs.append({"role": "assistant", "content": text})
+            act = parse_action(text)
+            if act is None:
+                msgs.append({"role": "user", "content": "Answer with one ACTION as described."})
+                continue
+            if act["action"] == "conclude":
+                result = act
+                break
+            if act["action"] == "commands":
+                found = self.lab.find_commands(act["arg"])
+                reply = "\n".join(found) or "no command matches %r" % act["arg"]
+            elif act["action"] in ("command", "edit"):
+                if experiments >= self.budget:
+                    msgs.append({"role": "user", "content": "No experiments left: conclude now."})
+                    continue
+                experiments += 1
+                self.stats["experiments"] += 1
+                try:
+                    if act["action"] == "command":
+                        if not act["command"]:
+                            raise ValueError("COMMAND: missing")
+                        res = self.lab.command_experiment(act["fixture"] or "F02", act["command"], act["select"])
+                    else:
+                        res = self.lab.edit_experiment(act["fixture"] or "F02", act["code"])
+                except Exception as e:  # noqa: BLE001 - a failed experiment is a result for the agent
+                    res = {"ok": False, "kind": act["action"], "error": "%s: %s" % (type(e).__name__, e)}
+                self.log("  %s experiment on %s: %s" % (act["action"], act["fixture"] or "F02",
+                         "ok" if res.get("ok") else res.get("error")))
+                steps.append({"action": act, "result": res})
+                reply = describe(res, self.hints(q["question"]))
+            else:
+                reply = "Unknown action %r." % act["action"]
+            msgs.append({"role": "user", "content": reply[:12000]})
+        verdict = (result or {}).get("result", "").lower().split()[0] if result and result.get("result") else ""
+        verdict = verdict if verdict in ("confirmed", "refuted", "inconclusive") else "unfinished"
+        ran = [st for st in steps if st["result"].get("ok") and (
+            st["result"]["kind"] == "edit" or "NOT CONFIRMED" not in st["result"].get("dorico", ""))]
+        if verdict in ("confirmed", "refuted") and not ran:
+            verdict = "inconclusive"            # a conclusion needs at least one experiment that ran
+            result = dict(result, statement="(downgraded: no experiment ran) " + result.get("statement", ""))
+        self.stats[verdict] += 1
+        self.log("  -> %s" % verdict)
+        rec = {"time": time.strftime("%Y-%m-%d %H:%M"), "host": os.uname().nodename if hasattr(os, "uname") else "",
+               "agent": self.agent.made_with, "question": q["question"], "id": q.get("id"), "result": verdict,
+               "statement": (result or {}).get("statement", ""), "evidence": (result or {}).get("evidence", ""),
+               "steps": [{"action": {k: v for k, v in s["action"].items() if v},
+                          "result": {k: v for k, v in s["result"].items() if k != "dir"}} for s in steps]}
+        with open(os.path.join(self.out, "experiments.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        if self.share:
+            d = os.path.join(self.share, rec["host"] or "host")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "experiments.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    def hints(self, question, limit=10):
+        """Commands whose names contain a word of the question (octave -> NoteEdit.PitchUpOctave)."""
+        out = []
+        for w in re.findall(r"[A-Za-z]{5,}", question):
+            w = w.lower().rstrip("sd") if w.lower().endswith(("ed", "es")) else w.lower()
+            if w in ("which", "where", "there", "fixture", "project", "change", "changes", "dorico", "selected",
+                     "notes", "write", "file", "first", "command", "commands", "record", "records"):
+                continue
+            for c in self.lab.commands():
+                if w[:6] in c["name"].lower() and c["name"] not in out and \
+                        not c.get("displayName", "").endswith(("...", "…")):
+                    out.append(c["name"])
+        return out[:limit]
+
+    def report(self, finished=None):
+        write_live_report(self.out, self.stats, finished, self.share)
+
+
+def write_live_report(out, stats=None, finished=None, share=None):
+    rows = []
+    for r in [out] + ([share] if share else []):
+        for dp, _, fs in os.walk(r):
+            if "experiments.jsonl" in fs:
+                with open(os.path.join(dp, "experiments.jsonl"), encoding="utf-8") as f:
+                    rows += [json.loads(l) for l in f if l.strip()]
+    md = ["# Experiments in Dorico", "", "%s · %s" % (time.strftime("%Y-%m-%d %H:%M"),
+                                                     "finished (%s)" % finished if finished else "running"), ""]
+    if stats:
+        md += ["Questions %(questions)d · experiments %(experiments)d · confirmed %(confirmed)d · refuted "
+               "%(refuted)d · inconclusive %(inconclusive)d · unfinished %(unfinished)d" % stats, ""]
+    md += ["An agent's conclusion is a claim: read the evidence (the changed records) before moving a property "
+           "to `Confirmed` in SPEC.md.", ""]
+    for i, r in enumerate(rows, 1):
+        if r["result"] == "unfinished" and not r["steps"]:
+            continue
+        md += ["## %d. %s: %s" % (i, r["result"], r["question"][:160]), "",
+               r["statement"] or "(no conclusion)", "", "- Evidence: %s" % (r["evidence"] or "-"),
+               "- %s · %s · %s" % (r["agent"], r.get("host", ""), r["time"]), ""]
+        for s in r["steps"]:
+            a, res = s["action"], s["result"]
+            what = " ; ".join(a.get("select", []) + a.get("command", [])) if a.get("action") == "command" else "edit"
+            md.append("- **%s** on %s: %s" % (what, a.get("fixture", "F02"), "ok" if res.get("ok") else res.get("error")))
+            for key in ("diff", "dorico_rewrote", "edit"):
+                for m, dd in (res.get(key) or {}).items():
+                    if dd.get("changes"):
+                        md.append("  - %s %s: %d changes" % (key.replace("_", " "), m, dd["changes"]))
+                        md += ["    - `%s`" % l[:160] for l in dd["lines"][:8]]
+            if res.get("log_errors"):
+                md.append("  - log errors: %s" % "; ".join(res["log_errors"])[:300])
+            if a.get("code"):
+                md += ["", "```python", a["code"].rstrip(), "```", ""]
+        md.append("")
+    text = "\n".join(md) + "\n"
+    for name, body in (("report.md", text), ("report.html", D.md_to_html(text, "Experiments in Dorico"))):
+        with open(os.path.join(out, name), "w", encoding="utf-8") as f:
+            f.write(body)
+    return os.path.join(out, "report.md")

@@ -711,6 +711,46 @@ def entity_check(path: str) -> str:
     return json.dumps(check_references(path), ensure_ascii=False)
 
 
+def _lab():
+    from . import discover as D
+    from .experiments import Lab
+    spec = D.find_spec()
+    if not spec:
+        raise RuntimeError("needs a dorico-file-format checkout next to dorico-bridge (fixtures)")
+    return Lab(_hs(), os.path.join(spec, "fixtures"), os.path.join(D.DISCOVER_DIR, "experiments-work"), log=None)
+
+
+@mcp.tool()
+def experiment_command(fixture: str, commands: list[str], select: list[str] = ["Edit.SelectAll"]) -> str:
+    """
+    Experiment in a running Dorico (live, macOS): open a copy of a dorico-file-format fixture (e.g. "F02",
+    "F08", "F09"), let Dorico save it, run `select` then `commands` (Dorico command names with parameters, e.g.
+    "Edit.CrossStaffBelow", "Project.Instrument.Change?InstrumentID=instrument.wind.flute"), save, and return
+    which records of the file changed, plus errors in Dorico's log. Reserves Dorico; never touches the user's
+    projects. Commands for files, windows, the application, scripts and playback are refused.
+    """
+    from .experiments import describe
+    return describe(_lab().command_experiment(fixture, commands, select))
+
+
+@mcp.tool()
+def experiment_edit(fixture: str, code: str) -> str:
+    """
+    Experiment in a running Dorico (live, macOS): apply `code` (Python defining edit(d, lib); d = score.dtn,
+    lib = scorelibrary.dtn; d.set(node, key, value), d.children(n).append(d.A(key, value)), ...) to a copy of a
+    fixture in a sandbox, open it in Dorico, and return what the edit changed, the errors Dorico logged and what
+    Dorico changed when it saved the file again (nothing = kept as written).
+    """
+    from .experiments import describe
+    return describe(_lab().edit_experiment(fixture, code))
+
+
+@mcp.tool()
+def experiment_commands(words: str) -> str:
+    """Dorico commands whose name contains all the words, with their parameters (for experiment_command)."""
+    return "\n".join(_lab().find_commands(words)) or "no match"
+
+
 @mcp.tool()
 def discover_prompt(corpus: list[str], focus: str = "", spec: str = "") -> str:
     """

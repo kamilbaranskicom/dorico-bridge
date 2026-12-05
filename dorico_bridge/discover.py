@@ -560,7 +560,8 @@ class Agent:
             p = subprocess.run(cmd, input=text if use_stdin else None, capture_output=True, text=True,
                                encoding="utf-8", timeout=self.timeout, cwd=tmp)
         if p.returncode != 0:
-            raise RuntimeError("agent %s exited with %d: %s" % (self.name, p.returncode, (p.stderr or "")[-400:]))
+            msg = ((p.stderr or "").strip() or (p.stdout or "").strip())[-400:]
+            raise RuntimeError("agent %s exited with %d: %s" % (self.name, p.returncode, msg))
         return p.stdout
 
 

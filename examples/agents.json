@@ -1,0 +1,51 @@
+{
+  "_comment": "Copy to ~/.dorico-bridge/agents.json and keep the agents you use. 'dorico-bridge discover agents' lists them. Command-line flags change between versions: check each tool's --help. Command agents run in an empty temporary folder and are asked to answer with text only; do not give them flags that allow file changes or commands (e.g. --force, --yolo, --dangerously-skip-permissions).",
+  "agents": {
+    "local-qwen": {
+      "kind": "ollama",
+      "model": "qwen3:30b",
+      "url": "http://127.0.0.1:11434",
+      "think": true,
+      "num_ctx": 16384,
+      "made_with": "Ollama qwen3:30b"
+    },
+    "lm-studio": {
+      "kind": "openai",
+      "base_url": "http://127.0.0.1:1234/v1",
+      "model": "qwen3-30b-a3b",
+      "local": true,
+      "made_with": "LM Studio qwen3-30b-a3b"
+    },
+    "api": {
+      "kind": "openai",
+      "base_url": "https://api.example.com/v1",
+      "model": "MODEL-NAME",
+      "api_key_env": "EXAMPLE_API_KEY",
+      "max_calls": 60,
+      "made_with": "MODEL-NAME through an OpenAI-compatible API"
+    },
+    "claude-code": {
+      "kind": "command",
+      "command": ["claude", "-p", "--output-format", "text"],
+      "stdin": true,
+      "max_calls": 40,
+      "timeout": 900,
+      "made_with": "Claude Code (model as configured)"
+    },
+    "gemini-cli": {
+      "kind": "command",
+      "command": ["gemini"],
+      "stdin": true,
+      "max_calls": 40,
+      "timeout": 900,
+      "made_with": "Gemini CLI (model as configured)"
+    },
+    "cursor": {
+      "kind": "command",
+      "command": ["cursor-agent", "-p", "--output-format", "text", "{prompt}"],
+      "max_calls": 40,
+      "timeout": 900,
+      "made_with": "Cursor CLI (model as configured)"
+    }
+  }
+}

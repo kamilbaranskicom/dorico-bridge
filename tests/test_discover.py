@@ -114,6 +114,11 @@ class OnFixtures(unittest.TestCase):
             self.assertEqual(rows[0]["agent"], "stand-in agent")
             with open(os.path.join(out, "report.md"), encoding="utf-8") as f:
                 self.assertIn("Every flow has a flowID", f.read())
+            with open(os.path.join(out, "report.html"), encoding="utf-8") as f:
+                page = f.read()
+            self.assertIn("<h2>1. Every flow has a flowID</h2>", page)
+            self.assertIn("<pre><code>def check(c):", page)
+            self.assertIn("&quot;flow&quot;", page.replace('"flow"', "&quot;flow&quot;"))
             path, problems = D.promote(out, 1)
             with open(path, encoding="utf-8") as f:
                 text = f.read()
@@ -170,6 +175,14 @@ class SettingsAndStatus(unittest.TestCase):
         lua = open(os.path.join(os.path.dirname(__file__), "..", "hammerspoon", "runner.lua"), encoding="utf-8").read()
         self.assertIn("discover", lua)
         self.assertIsNone(re.search(r"\.until\b", lua), "use t[\"until\"]: until is a Lua keyword")
+
+
+class Html(unittest.TestCase):
+    def test_md_to_html_escapes_and_formats(self):
+        page = D.md_to_html("# T <x>\n\nA **b** `c<d`\n\n- one\n- two\n\n```python\nif a < b:\n```\n", "T")
+        for part in ("<h1>T &lt;x&gt;</h1>", "<p>A <b>b</b> <code>c&lt;d</code></p>", "<ul>\n<li>one</li>",
+                     "<pre><code>if a &lt; b:\n</code></pre>"):
+            self.assertIn(part, page)
 
 
 class Agents(unittest.TestCase):

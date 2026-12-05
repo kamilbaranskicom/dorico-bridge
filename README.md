@@ -244,7 +244,8 @@ The bridge is built to be extended by the agent that uses it:
 Your own projects hold more of the file format than any public collection. `discover` lets an AI agent of
 your choice look for new properties in them: the agent proposes one property at a time with a short Python
 check, the bridge runs the check on all your projects plus the public fixtures, and the agent narrows the
-statement until it holds or gives up. What holds on every file goes into a local report for you to review.
+statement until it holds or gives up. What holds on every file goes into a local report for you to review
+(`report.md`, and `report.html` for any browser).
 
 ```sh
 cp examples/agents.json ~/.dorico-bridge/agents.json      # keep the agents you use

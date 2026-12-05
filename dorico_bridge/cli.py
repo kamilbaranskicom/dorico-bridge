@@ -53,6 +53,12 @@ dorico-bridge command line.
     dorico-bridge export-pdfs PROJECT DEST --base DIR [--dest-mac PATH] [--layouts A,B]
                            PDFs of a copy into DEST; the project and its own export folder are untouched
 
+  Library entities (styles, playing techniques, instruments, ...; SPEC.md LIB-3..LIB-7):
+    dorico-bridge entities list FILE [--collection paragraphStyles] [--user]
+    dorico-bridge entities needs FILE ID [ID ...]         what an entity brings along (parents, names, styles)
+    dorico-bridge entities copy SRC DST OUT ID [ID ...] [--replace]   copy into DST, written to OUT
+    dorico-bridge entities check FILE                     references to user-made entities that are not stored
+
   Discover (an AI agent proposes format properties; they are checked on your projects; see dorico_bridge/discover.py):
     dorico-bridge discover run --agent NAME --corpus DIR [DIR ...] [--until 10:30] [--max-tries N] [--max-calls N]
                            [--out DIR] [--spec DIR] [--focus PATH] [--agents FILE]
@@ -169,6 +175,13 @@ def main(argv=None):
     s = sub.add_parser("update"); s.add_argument("--check", action="store_true")
     s = sub.add_parser("anonymize"); s.add_argument("src"); s.add_argument("dst"); s.add_argument("--title", default="Untitled Project")
     s = sub.add_parser("private-terms"); s.add_argument("action", choices=["add", "list", "path"]); s.add_argument("projects", nargs="*")
+    s = sub.add_parser("entities", description="Library entities: list, what they need, copy between projects, "
+                       "missing references (SPEC.md LIB-3..LIB-7)")
+    s.add_argument("action", choices=["list", "needs", "copy", "check"])
+    s.add_argument("args", nargs="+", help="list/check: FILE; needs: FILE ID...; copy: SRC DST OUT ID...")
+    s.add_argument("--collection"); s.add_argument("--user", action="store_true", help="only user-made entities")
+    s.add_argument("--replace", action="store_true", help="copy the given ids even if DST has them")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("discover", description="Let an AI agent propose properties of the file format; dorico-bridge "
                        "checks each one on your projects (read-only, sandboxed where the system allows) and keeps "
                        "a local report. Nothing is shared.")
@@ -542,6 +555,8 @@ def main(argv=None):
         else:
             for pr in a.projects:
                 print("%s: %d new" % (pr, pt.add_project(pr)))
+    elif a.cmd == "entities":
+        _entities(a)
     elif a.cmd == "discover":
         _discover(a)
     elif a.cmd == "caps":
@@ -553,6 +568,37 @@ def main(argv=None):
         else:
             for c in items:
                 print("%-30s %-6s %-11s %-14s %s" % (c["id"], c["layer"], c["status"], c["tested"], c["title"]))
+
+
+def _entities(a):
+    from . import entities as E
+    if a.action == "list":
+        rows = E.Library(a.args[0]).entities(a.collection, a.user)
+        if a.json:
+            print(json.dumps(rows, indent=1, ensure_ascii=False))
+        for r in [] if a.json else rows:
+            print("%-48s %-34s %s%s" % (r["id"], r["collection"], r["name"], "  < " + r["parent"] if r["parent"] else ""))
+    elif a.action == "needs":
+        lib = E.Library(a.args[0])
+        for e in lib.closure(a.args[1:]):
+            print(e)
+    elif a.action == "copy":
+        if len(a.args) < 4:
+            raise SystemExit("entities copy SRC DST OUT ID [ID ...]")
+        r = E.copy_entities(a.args[0], a.args[1], a.args[2], a.args[3:], a.replace)
+        print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else
+              "copied %d: %s\nalready there: %s\nadded to lists: %s\n-> %s" % (
+                  len(r["copied"]), ", ".join(r["copied"]), ", ".join(r["already"]) or "-",
+                  "; ".join(r["lists"]) or "-", a.args[2]))
+    else:
+        rows = E.check_references(a.args[0])
+        if a.json:
+            print(json.dumps(rows, indent=1, ensure_ascii=False))
+        else:
+            for r in rows:
+                print("%-17s %-44s %-24s %s" % (r["member"], r["owner"] or "-", r["attribute"], r["id"]))
+            print("%d references to user-made entities that are not stored (Dorico itself leaves some, e.g. in "
+                  "score orders; see SPEC.md LIB-5)" % len(rows))
 
 
 def _discover(a):

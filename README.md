@@ -239,6 +239,23 @@ The bridge is built to be extended by the agent that uses it:
 4. **Make it repeatable**: `dorico_dialog(...)` / `dorico_command(...)` for live steps, or a file edit;
    once it works, add a function and a catalog entry (status verified, Dorico version).
 
+## Copying styles, playing techniques and instruments between projects
+
+Library entities (paragraph and font styles, line styles, playing techniques, noteheads, instruments, ...) refer
+to each other by id: a style inherits from a parent, an instrument has a name entity and playing techniques. To
+reuse one in another project, copy it with everything it needs:
+
+```sh
+dorico-bridge entities list Song.dorico --user                         # user-made entities
+dorico-bridge entities needs Song.dorico paragraph.user.1a2b...         # what it brings along
+dorico-bridge entities copy Song.dorico Other.dorico Other-2.dorico paragraph.user.1a2b...
+dorico-bridge entities check Other-2.dorico                             # references to missing entities
+```
+
+`copy` writes a new file (the destination is not changed), copies the entity into both `score.dtn` and
+`scorelibrary.dtn` where the source has it, adds what the destination lacks (parents first), and adds the id to
+lists that name it (an instrument in score orders). MCP: `entity_list`, `entity_copy`, `entity_check`.
+
 ## Let an AI agent map the format while your computer is free (discover)
 
 Your own projects hold more of the file format than any public collection. `discover` lets an AI agent of

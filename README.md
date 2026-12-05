@@ -239,6 +239,39 @@ The bridge is built to be extended by the agent that uses it:
 4. **Make it repeatable**: `dorico_dialog(...)` / `dorico_command(...)` for live steps, or a file edit;
    once it works, add a function and a catalog entry (status verified, Dorico version).
 
+## Let an AI agent map the format while your computer is free (discover)
+
+Your own projects hold more of the file format than any public collection. `discover` lets an AI agent of
+your choice look for new properties in them: the agent proposes one property at a time with a short Python
+check, the bridge runs the check on all your projects plus the public fixtures, and the agent narrows the
+statement until it holds or gives up. What holds on every file goes into a local report for you to review.
+
+```sh
+cp examples/agents.json ~/.dorico-bridge/agents.json      # keep the agents you use
+dorico-bridge discover run --agent local-qwen --corpus ~/Documents/Dorico --until 07:00
+dorico-bridge discover run --agent claude-code --corpus ~/Documents/Dorico --max-calls 30
+```
+
+- **Agents**: a model on your computer (Ollama, LM Studio, llama.cpp), any OpenAI-compatible API, or a
+  command-line agent on the subscription you already have (Claude Code, Gemini CLI, Cursor). `--max-calls`,
+  `--max-tries` and `--until` keep a subscription or an API bill under control; a file `STOP` in the output
+  folder ends a run.
+- **Your music stays yours.** Checks only read; the report and all results stay in `~/.dorico-bridge/discover/`.
+  A local model sends nothing anywhere. A cloud agent sees short excerpts of the project trees (option values,
+  ids, structure); Project Info, paths, the project's names, titles and lyric phrases and your
+  `private-terms` are hidden from them, but other text in a project may remain, so prefer a local model for
+  projects you may not show.
+- **Checks cannot change anything.** A static guard allows only read-only code, the check runs in a separate
+  process with restricted built-ins and, where the system offers one, in a sandbox without network or writes
+  (macOS `sandbox-exec`, Linux bubblewrap; `dorico-bridge discover sandbox` says which).
+- **Local models and memory** (macOS): when the system starts writing to swap, the run pauses and unloads the
+  model; it loads it again when there is room.
+- **From the report to the specification**: `dorico-bridge discover promote OUT N` drafts the SPEC.md entry
+  (status `Observed`: a corpus is not an experiment) and the check for `experiments/run.py`, and scans the
+  draft for your private terms. A person reviews it; a fixture makes it reproducible; `contribute` shares it.
+- **Any MCP agent can do the same by hand**: `discover_prompt` gives the instructions and a focus area,
+  `discover_check` runs a candidate check on your projects.
+
 ## Sharing what you taught the bridge (optional)
 
 Whatever the bridge learns works on your computer at once; nothing is sent anywhere. If you want others to

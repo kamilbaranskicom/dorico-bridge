@@ -680,6 +680,36 @@ def contribute(name: str = "", repo: str = "", title: str = "", only: list[str] 
 
 
 @mcp.tool()
+def discover_prompt(corpus: list[str], focus: str = "", spec: str = "") -> str:
+    """
+    Help map the file format: instructions plus one focus area (an excerpt of a project's tree) for proposing
+    ONE new property of the .dorico format with a Python check(c). corpus: folders or .dorico files (the
+    dorico-file-format fixtures are added); focus: a tree path such as kScore/flows (default: random);
+    spec: dorico-file-format checkout (default: found next to this one). Then test the check with
+    discover_check, narrow the statement until it holds, and show it to the user. Nothing is shared.
+    """
+    from . import discover as D
+    sp = D.find_spec(spec or None)
+    files = D.corpus_files(corpus, sp)
+    own = [f for f in files if not sp or not f.startswith(os.path.join(sp, "fixtures"))]
+    system, ask, path = D.prompt(own or files, sp, focus or None)
+    return json.dumps({"instructions": system, "task": ask, "focus": path, "files": len(files)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def discover_check(code: str, corpus: list[str], spec: str = "") -> str:
+    """
+    Run a candidate check (Python source defining check(c), API as in dorico-file-format's run.py; see
+    discover_prompt) on every .dorico file in `corpus` plus the spec's fixtures. Read-only: a static guard,
+    restricted built-ins and, where the system has one, a sandbox without network or writes. Returns counts
+    (pass, fail, skip, error, examined), the first failure messages and the Dorico versions seen. A property
+    that holds on every file is at most `Observed`; nothing is shared.
+    """
+    from . import discover as D
+    return json.dumps(D.run_check(code, D.corpus_files(corpus, D.find_spec(spec or None))), ensure_ascii=False)
+
+
+@mcp.tool()
 def find_commands(text: str) -> str:
     """Known command names containing `text`, with parameter examples and where they were seen."""
     return json.dumps(_knowledge().find_commands(text), ensure_ascii=False)

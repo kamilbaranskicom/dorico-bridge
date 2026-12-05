@@ -1,0 +1,159 @@
+"""discover: the guard, checks on the fixtures, the loop with a stand-in agent, the report and promote."""
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+from dorico_bridge import discover as D
+
+SPEC = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "dorico-file-format"))
+
+GOOD = '''def check(c):
+    d = c.doc()
+    n = 0
+    for f in d.find("flow"):
+        n += 1
+        expect(d.get(f, "flowID") is not None, "flow without flowID")
+    return n
+'''
+
+ANSWER = """TITLE: Every flow has a flowID
+STATEMENT: In every file examined, each flow element has a flowID attribute.
+WHY_USEFUL: Tools can address flows by id.
+COUNTEREXAMPLE: A flow element without flowID.
+```python
+%s```""" % GOOD
+
+
+class Guard(unittest.TestCase):
+    def test_accepts_a_read_only_check(self):
+        self.assertIsNone(D.validate(GOOD))
+
+    def test_rejects_files_imports_writes_and_private_attributes(self):
+        bad = ["def check(c):\n    return open('x').read()",
+               "import os\ndef check(c):\n    return 1",
+               "from subprocess import run\ndef check(c):\n    return 1",
+               "def check(c):\n    c.doc().save('x')\n    return 1",
+               "def check(c):\n    return (1).__class__",
+               "def check(c):\n    return eval('1')",
+               "def check(c, d):\n    return 1",
+               "def other(c):\n    return 1",
+               "def check(c):\n    return ("]
+        for code in bad:
+            self.assertIsNotNone(D.validate(code), code)
+
+    def test_parse_answer(self):
+        a = D.parse_answer("<think>hmm</think>\n" + ANSWER)
+        self.assertEqual(a["title"], "Every flow has a flowID")
+        self.assertIn("def check(c)", a["code"])
+        self.assertIsNone(D.parse_answer("ABANDON - it does not hold"))
+
+
+@unittest.skipUnless(os.path.isdir(os.path.join(SPEC, "fixtures")), "needs dorico-file-format next to this checkout")
+class OnFixtures(unittest.TestCase):
+    def setUp(self):
+        self.files = D.corpus_files([], SPEC)
+        self.assertGreater(len(self.files), 0)
+
+    def test_pass_fail_error_rejected(self):
+        r = D.run_check(GOOD, self.files)
+        self.assertEqual((r["pass"], r["fail"], r["error"]), (len(self.files), 0, 0))
+        self.assertGreater(r["examined"], 0)
+        self.assertTrue(r["versions"])
+        self.assertIsNone(D.feedback(r))
+        r = D.run_check(GOOD.replace("is not None", "is None"), self.files)
+        self.assertEqual(r["fail"], len(self.files))
+        self.assertIn("VIOLATED", D.feedback(r))
+        r = D.run_check("def check(c):\n    return 1 // 0\n", self.files)
+        self.assertEqual(r["error"], len(self.files))
+        self.assertIn("ZeroDivisionError", r["errors"][0])
+        r = D.run_check("def check(c):\n    raise Skip('nothing')\n", self.files)
+        self.assertIn("0 instances", D.feedback(r))
+        self.assertIn("rejected", D.run_check("import os\ndef check(c):\n    return 1\n", self.files))
+
+    def test_builtins_are_restricted_at_run_time(self):
+        r = D.run_check("def check(c):\n    f = [x for x in (len,)][0]\n    return len(dir())\n", self.files)
+        self.assertEqual(r["error"], len(self.files))          # dir is not among the allowed built-ins
+
+    def test_prompt_lists_known_properties_and_an_excerpt(self):
+        import random
+        system, ask, path = D.prompt(self.files, SPEC, rnd=random.Random(1))
+        self.assertIn("ENC-1", system)
+        self.assertIn("Focus area: " + path, ask)
+        self.assertIn("def check(c)", ask)
+
+    def test_excerpt_hides_project_info(self):
+        system, ask, _ = D.prompt(self.files, SPEC, focus="kScore/info")
+        self.assertIn("title = '<hidden>'", ask)
+
+    def _agent(self, tmp, answers):
+        script = os.path.join(tmp, "agent.py")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write("import sys\nsys.stdin.read()\nprint(open(%r, encoding='utf-8').read())\n"
+                    % os.path.join(tmp, "answer.txt"))
+        with open(os.path.join(tmp, "answer.txt"), "w", encoding="utf-8") as f:
+            f.write(answers)
+        return D.Agent("stand-in", {"kind": "command", "command": [sys.executable, script], "stdin": True,
+                                    "made_with": "stand-in agent"})
+
+    def test_loop_report_and_promote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "session")
+            d = D.Discovery(self._agent(tmp, ANSWER), self.files, out, SPEC, quick=3, seed=1)
+            stats = d.run(max_tries=1)
+            self.assertEqual(stats["holds"], 1, open(os.path.join(out, "discover.log"), encoding="utf-8").read())
+            rows = D.read_candidates(out)
+            self.assertEqual(rows[0]["status"], "holds")
+            self.assertEqual(rows[0]["agent"], "stand-in agent")
+            with open(os.path.join(out, "report.md"), encoding="utf-8") as f:
+                self.assertIn("Every flow has a flowID", f.read())
+            path, problems = D.promote(out, 1)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn("`Observed`", text)
+            self.assertIn("def _candidate(c)", text)
+            self.assertEqual(problems, [])
+
+    def test_abandon_and_stop_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "session")
+            stats = D.Discovery(self._agent(tmp, "ABANDON"), self.files, out, SPEC, seed=2).run(max_tries=2)
+            self.assertEqual(stats["abandoned"], 2)
+            open(os.path.join(out, "STOP"), "w").close()
+            stats = D.Discovery(self._agent(tmp, ANSWER), self.files, out, SPEC, seed=2).run(max_tries=5)
+            self.assertEqual(stats["tries"], 0)
+
+    def test_cli_check(self):
+        from dorico_bridge.cli import main
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "c.py")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(GOOD)
+            buf = io.StringIO()
+            with redirect_stdout(buf), self.assertRaises(SystemExit) as e:
+                main(["discover", "check", p, "--spec", SPEC, "--json"])
+            self.assertEqual(e.exception.code, 0)
+            self.assertEqual(json.loads(buf.getvalue())["fail"], 0)
+
+
+class Agents(unittest.TestCase):
+    def test_example_agents_load(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "examples", "agents.json")
+        agents = D.load_agents(path)
+        self.assertIn("local-qwen", agents)
+        for name, conf in agents.items():
+            a = D.Agent(name, conf)
+            self.assertTrue(a.made_with)
+        self.assertTrue(D.Agent("x", agents["local-qwen"]).local)
+        self.assertFalse(D.Agent("x", agents["claude-code"]).local)
+
+    def test_unknown_kind(self):
+        with self.assertRaises(ValueError):
+            D.Agent("x", {"kind": "telepathy"})
+
+
+if __name__ == "__main__":
+    unittest.main()

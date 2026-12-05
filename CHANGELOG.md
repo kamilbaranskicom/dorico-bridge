@@ -5,6 +5,14 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- **discover**: an AI agent (Ollama, an OpenAI-compatible API, or a command-line agent such as Claude Code,
+  Gemini CLI or Cursor on your subscription) proposes properties of the file format; each check runs on your
+  projects (read-only: static guard, restricted built-ins, sandbox where available) and the agent narrows it
+  until it holds. Local report; `discover promote` drafts a SPEC.md entry and a run.py check. CLI
+  `dorico-bridge discover run|check|prompt|report|promote|agents|sandbox`, MCP `discover_prompt`,
+  `discover_check`, `examples/agents.json`. On macOS a local model pauses before it pushes other programs
+  into swap.
+
 - README and `--help` of the file-edit commands: Steinberg does not support projects changed outside
   Dorico; an edited copy is an experiment to open and check in Dorico.
 

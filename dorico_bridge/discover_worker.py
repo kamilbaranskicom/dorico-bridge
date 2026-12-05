@@ -1,0 +1,94 @@
+"""
+Runs one candidate check for dorico_bridge.discover.run_check, in a separate process (and in a sandbox where
+the system has one). Reads {"code", "files", "per_file"} as JSON from stdin. Prints one JSON line.
+Read-only: restricted built-ins, imports limited to dorico_bridge.discover.ALLOWED_IMPORTS.
+"""
+import builtins
+import json
+import os
+import signal
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from dorico_bridge.discover import ALLOWED_IMPORTS, Ctx, Skip, expect, validate  # noqa: E402
+
+SAFE = ("len range int str float bool sorted set frozenset dict list tuple min max sum any all enumerate zip "
+        "isinstance abs round map filter reversed repr hex ord chr divmod iter next print bytes bytearray format "
+        "hash slice Exception AssertionError ValueError KeyError IndexError TypeError ZeroDivisionError "
+        "StopIteration AttributeError ArithmeticError LookupError True False None").split()
+
+
+def _import(name, *a, **k):
+    if name.split(".")[0] not in ALLOWED_IMPORTS:
+        raise ImportError("import of %s is not allowed" % name)
+    return __import__(name, *a, **k)
+
+
+class _Timeout(Exception):
+    pass
+
+
+def _alarm(*_):
+    raise _Timeout()
+
+
+def main():
+    a = json.loads(sys.stdin.read())
+    code, files, per = a["code"], a["files"], int(a.get("per_file", 20))
+    problem = validate(code)
+    if problem:
+        print(json.dumps({"rejected": problem}))
+        return
+    b = {n: getattr(builtins, n) for n in SAFE if hasattr(builtins, n)}
+    b["__import__"] = _import
+    b["__build_class__"] = builtins.__build_class__
+    ns = {"__builtins__": b, "__name__": "candidate", "expect": expect, "Skip": Skip}
+    try:
+        exec(compile(code, "candidate", "exec"), ns)
+        f = ns["check"]
+    except Exception as e:  # noqa: BLE001
+        print(json.dumps({"rejected": "does not run: %s: %s" % (type(e).__name__, e)}))
+        return
+    r = {"pass": 0, "fail": 0, "skip": 0, "error": 0, "examined": 0, "files": len(files), "fails": [],
+         "errors": [], "versions": []}
+    versions = set()
+    alarm = hasattr(signal, "SIGALRM")
+    if alarm:
+        signal.signal(signal.SIGALRM, _alarm)
+    t0 = time.time()
+    for p in files:
+        name = os.path.basename(p)
+        try:
+            if alarm:
+                signal.alarm(per)
+            c = Ctx(p)
+            n = f(c)
+            r["pass"] += 1
+            r["examined"] += n if isinstance(n, int) and not isinstance(n, bool) else 0
+            versions.add(c.scoreinfo("lastSavedVersion") or "?")
+        except Skip:
+            r["skip"] += 1
+        except AssertionError as e:
+            r["fail"] += 1
+            if len(r["fails"]) < 6:
+                r["fails"].append("%s: %s" % (name, str(e)[:300]))
+        except _Timeout:
+            r["error"] += 1
+            if len(r["errors"]) < 4:
+                r["errors"].append("%s: slower than %d s" % (name, per))
+        except Exception as e:  # noqa: BLE001
+            r["error"] += 1
+            if len(r["errors"]) < 4:
+                r["errors"].append("%s: %s: %s" % (name, type(e).__name__, str(e)[:300]))
+        finally:
+            if alarm:
+                signal.alarm(0)
+    key = lambda v: [int(x) if x.isdigit() else 0 for x in v.split(".")]  # noqa: E731
+    r["versions"] = sorted(versions, key=key)
+    r["seconds"] = round(time.time() - t0, 1)
+    print(json.dumps(r, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

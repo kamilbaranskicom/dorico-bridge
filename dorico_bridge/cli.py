@@ -53,6 +53,17 @@ dorico-bridge command line.
     dorico-bridge export-pdfs PROJECT DEST --base DIR [--dest-mac PATH] [--layouts A,B]
                            PDFs of a copy into DEST; the project and its own export folder are untouched
 
+  Discover (an AI agent proposes format properties; they are checked on your projects; see dorico_bridge/discover.py):
+    dorico-bridge discover run --agent NAME --corpus DIR [DIR ...] [--until 10:30] [--max-tries N] [--max-calls N]
+                           [--out DIR] [--spec DIR] [--focus PATH] [--agents FILE]
+                           agents: ~/.dorico-bridge/agents.json (examples/agents.json): ollama, OpenAI-compatible
+                           APIs, or command-line agents on a subscription (Claude Code, Gemini CLI, Cursor, ...)
+    dorico-bridge discover check CHECK.py --corpus DIR [DIR ...] [--spec DIR] [--json]   one check, sandboxed
+    dorico-bridge discover prompt --corpus DIR [--focus PATH]     what an agent is told (to use any agent by hand)
+    dorico-bridge discover report OUT | promote OUT N | agents [--agents FILE] | sandbox
+                           report: rewrite OUT/report.md; promote: draft SPEC.md entry + run.py check (private-term scan)
+    Stop a run early: create a file STOP in its output folder. Nothing is shared; see promote and contribute.
+
   Sharing (optional; see dorico_bridge/contribute.py):
     dorico-bridge contribute [NAME] [--repo DIR] [--title T] [--only PATH ...] [--include-diff] [--trailer T] [--yes]
                            checks the changes (tests, English, no projects or private data, size); with --yes
@@ -64,6 +75,7 @@ dorico-bridge command line.
 """
 import argparse
 import json
+import os
 import sys
 from fractions import Fraction
 
@@ -154,6 +166,18 @@ def main(argv=None):
     s = sub.add_parser("update"); s.add_argument("--check", action="store_true")
     s = sub.add_parser("anonymize"); s.add_argument("src"); s.add_argument("dst"); s.add_argument("--title", default="Untitled Project")
     s = sub.add_parser("private-terms"); s.add_argument("action", choices=["add", "list", "path"]); s.add_argument("projects", nargs="*")
+    s = sub.add_parser("discover", description="Let an AI agent propose properties of the file format; dorico-bridge "
+                       "checks each one on your projects (read-only, sandboxed where the system allows) and keeps "
+                       "a local report. Nothing is shared.")
+    s.add_argument("action", choices=["run", "check", "prompt", "report", "promote", "agents", "sandbox"])
+    s.add_argument("args", nargs="*", help="check: CHECK.py; report/promote: OUT [N]")
+    s.add_argument("--agent"); s.add_argument("--agents", help="agent definitions (default ~/.dorico-bridge/agents.json)")
+    s.add_argument("--corpus", nargs="*", default=[], help="folders or .dorico files (the spec's fixtures are added)")
+    s.add_argument("--no-fixtures", action="store_true"); s.add_argument("--spec", help="dorico-file-format checkout")
+    s.add_argument("--out"); s.add_argument("--until", help="HH:MM or ISO time"); s.add_argument("--focus")
+    s.add_argument("--max-tries", type=int); s.add_argument("--max-calls", type=int)
+    s.add_argument("--quick", type=int, default=12, help="files in the sample checked first")
+    s.add_argument("--seed", type=int); s.add_argument("--json", action="store_true")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn", "export-pdfs"):
         s = sub.add_parser(name)
@@ -513,6 +537,8 @@ def main(argv=None):
         else:
             for pr in a.projects:
                 print("%s: %d new" % (pr, pt.add_project(pr)))
+    elif a.cmd == "discover":
+        _discover(a)
     elif a.cmd == "caps":
         from .catalog import catalog
         from .knowledge import Knowledge
@@ -522,6 +548,60 @@ def main(argv=None):
         else:
             for c in items:
                 print("%-30s %-6s %-11s %-14s %s" % (c["id"], c["layer"], c["status"], c["tested"], c["title"]))
+
+
+def _discover(a):
+    from . import discover as D
+    spec = D.find_spec(a.spec)
+    files = lambda: D.corpus_files(a.corpus, spec, not a.no_fixtures)  # noqa: E731
+    if a.action == "sandbox":
+        print("sandbox: %s" % D.sandbox()[0])
+    elif a.action == "agents":
+        agents = D.load_agents(a.agents)
+        if not agents:
+            print("no agents in %s; copy examples/agents.json there and edit it" % (a.agents or D.AGENTS_FILE))
+        for n, c in agents.items():
+            print("%-18s %-8s %s" % (n, c.get("kind"), c.get("model") or " ".join(c.get("command", []))))
+    elif a.action == "check":
+        if not a.args:
+            raise SystemExit("discover check CHECK.py --corpus DIR")
+        with open(a.args[0], encoding="utf-8") as f:
+            r = D.run_check(f.read(), files())
+        print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else
+              r.get("rejected") or "pass %(pass)d fail %(fail)d skip %(skip)d error %(error)d, %(examined)d instances, "
+              "%(seconds)s s, sandbox %(sandbox)s" % r + "".join("\n  " + x for x in r["fails"] + r["errors"]))
+        sys.exit(0 if D.feedback(r) is None else 1)
+    elif a.action == "prompt":
+        import random
+        system, ask, _ = D.prompt([f for f in files() if not spec or not f.startswith(os.path.join(spec, "fixtures"))]
+                                  or files(), spec, a.focus, rnd=random.Random(a.seed))
+        print(system + "\n\n---\n\n" + ask)
+    elif a.action == "report":
+        print(D.write_report(a.args[0]))
+    elif a.action == "promote":
+        from .privacy import PrivateTerms
+        if len(a.args) != 2:
+            raise SystemExit("discover promote OUT N")
+        path, problems = D.promote(a.args[0], int(a.args[1]), PrivateTerms())
+        print("-> %s" % path)
+        for line, hit in problems:
+            print("  private term %r in: %s" % (hit, line[:100]))
+        sys.exit(1 if problems else 0)
+    else:
+        agents = D.load_agents(a.agents)
+        if a.agent not in agents:
+            raise SystemExit("--agent: one of %s (defined in %s)" % (", ".join(agents) or "none",
+                                                                       a.agents or D.AGENTS_FILE))
+        fs = files()
+        if not fs:
+            raise SystemExit("no .dorico files: give --corpus DIR (and/or a dorico-file-format checkout, --spec)")
+        if not spec:
+            print("note: no dorico-file-format checkout found (--spec): the agent cannot see the known properties")
+        out = a.out or D.default_out()
+        d = D.Discovery(D.Agent(a.agent, agents[a.agent]), fs, out, spec, quick=a.quick, seed=a.seed,
+                        log=lambda line: print(line, flush=True))
+        d.run(D.parse_until(a.until), a.max_tries, a.max_calls, a.focus)
+        print("report: %s" % os.path.join(out, "report.md"))
 
 
 def _hs(a):

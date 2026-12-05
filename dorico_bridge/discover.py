@@ -1,0 +1,757 @@
+"""
+Discover new properties of the .dorico format on your own projects, with an AI agent of your choice.
+
+An agent (a local model, an API, or a command-line agent on your subscription) proposes one property at a
+time together with a Python check. dorico-bridge runs the check on a corpus of projects (yours, plus the
+public fixtures) and feeds the result back: the agent may narrow the statement or give up. What holds on
+every file is written to a local report; nothing leaves the computer. `promote` drafts a SPEC.md entry and a
+check for dorico-file-format/experiments/run.py, to be shared with `contribute` after a person has reviewed it.
+
+    run_check(code, files)                    # one candidate check on a list of files (sandboxed subprocess)
+    prompt(corpus, focus=None)                # the instructions and the excerpt an agent needs for one try
+    Discovery(agent, corpus, out).run(...)    # the loop: ask, check, feed back, record, report
+    promote(session_dir, n)                   # draft for SPEC.md + run.py from candidate n of a session
+
+Checks use the API of dorico-file-format's experiments/run.py (Ctx, expect, Skip), so a promoted check runs
+there unchanged. They are read-only: a static guard rejects file, network and write access, the check runs
+with restricted built-ins in a separate process, and inside a sandbox where the system offers one
+(macOS sandbox-exec, Linux bubblewrap): no network, no writes.
+
+Status: what holds on every file of a corpus is at most `Observed` (SPEC.md, Status levels). `Confirmed`
+needs an experiment in Dorico; public reproduction needs a fixture.
+"""
+import ast
+import datetime as dt
+import glob
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+from .dtn import Doc
+
+# ------------------------------------------------------------------ the check API (as in run.py)
+
+
+class Skip(Exception):
+    """Raise in a check when a file has nothing to check."""
+
+
+def expect(cond, msg):
+    if not cond:
+        raise AssertionError(msg)
+
+
+class Ctx:
+    """Lazy, read-only access to one project file (same interface as Ctx in dorico-file-format's run.py)."""
+    def __init__(self, path):
+        self.path = path
+        self.name = os.path.basename(path)
+        self.zip = zipfile.ZipFile(path)
+        self._docs, self._raw = {}, {}
+
+    def raw(self, member):
+        if member not in self._raw:
+            self._raw[member] = self.zip.read(member)
+        return self._raw[member]
+
+    def doc(self, member="score.dtn"):
+        if member not in self._docs:
+            self._docs[member] = Doc(self.path, member)
+        return self._docs[member]
+
+    def scoreinfo(self, tag):
+        try:
+            s = self.raw("supplementary_data/scoreinfo/scoreinfo.xml").decode("utf-8")
+        except KeyError:
+            return None
+        m = re.search(r"<%s>(.*?)</%s>" % (tag, tag), s)
+        return m.group(1) if m else None
+
+
+# ------------------------------------------------------------------ static guard
+
+ALLOWED_IMPORTS = {"re", "math", "fractions", "collections", "itertools", "struct", "statistics", "functools",
+                   "string", "operator", "bisect", "heapq"}
+BAN_NAMES = {"open", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "getattr", "setattr",
+             "delattr", "input", "breakpoint", "exit", "quit", "help", "memoryview", "type", "object", "super",
+             "classmethod", "staticmethod", "property", "Ctx", "Doc"}
+BAN_ATTRS = {"save", "set", "write", "writestr", "extract", "extractall", "bump_id_generators", "system", "popen",
+             "remove", "unlink", "rmtree", "to_bytes", "clone", "list_of", "Node", "A", "E", "key", "value", "open",
+             "mkdir", "makedirs", "rename", "replace"}
+
+
+def validate(code):
+    """Why the code may not run (None = it may). The sandbox is the second layer, not this."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        return "syntax error: %s" % e
+    has_check = False
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            mods = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""]
+            for m in mods:
+                if m.split(".")[0] not in ALLOWED_IMPORTS:
+                    return "import of %s is not allowed (allowed: %s)" % (m, ", ".join(sorted(ALLOWED_IMPORTS)))
+        elif isinstance(n, ast.Name) and n.id in BAN_NAMES:
+            return "use of %s is not allowed" % n.id
+        elif isinstance(n, ast.Attribute) and (n.attr.startswith("_") or n.attr in BAN_ATTRS):
+            return "attribute .%s is not allowed (read-only API, no private attributes)" % n.attr
+        elif isinstance(n, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.Await, ast.ClassDef)):
+            return "%s is not allowed" % type(n).__name__
+        elif isinstance(n, ast.FunctionDef) and n.name == "check" and len(n.args.args) == 1:
+            has_check = True
+    if not has_check:
+        return "no function check(c) with one argument"
+    return None
+
+
+# ------------------------------------------------------------------ sandbox and run
+
+_MAC_PROFILE = ('(version 1)(allow default)(deny network*)(deny file-write*)'
+                '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (subpath "/private/var/folders"))')
+_sandbox_cache = []
+
+
+def sandbox():
+    """(name, command prefix) of the sandbox this system offers: macOS sandbox-exec, Linux bubblewrap, or none."""
+    if _sandbox_cache:
+        return _sandbox_cache[0]
+    found = ("none", [])
+    if sys.platform == "darwin" and shutil.which("sandbox-exec"):
+        found = ("sandbox-exec", ["sandbox-exec", "-p", _MAC_PROFILE])
+    elif sys.platform.startswith("linux") and shutil.which("bwrap"):
+        pre = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-net",
+               "--die-with-parent", "--"]
+        try:                                   # user namespaces may be disabled (e.g. some Ubuntu setups)
+            if subprocess.run(pre + ["true"], capture_output=True, timeout=20).returncode == 0:
+                found = ("bubblewrap", pre)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    _sandbox_cache.append(found)
+    return found
+
+
+def run_check(code, files, per_file=20, budget=600):
+    """
+    Run a candidate check (Python source defining check(c)) on .dorico files, read-only, in a separate process.
+    Returns {"pass", "fail", "skip", "error", "examined", "files", "fails", "errors", "versions", "seconds",
+    "sandbox"} or {"rejected": reason}. A failed expect() is a FAIL (the property does not hold there); any other
+    exception is an ERROR (the check is broken). check(c) returns how many instances it examined.
+    """
+    problem = validate(code)
+    if problem:
+        return {"rejected": problem}
+    name, prefix = sandbox()
+    args = json.dumps({"code": code, "files": [os.path.abspath(p) for p in files], "per_file": per_file})
+    worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discover_worker.py")
+    try:                                       # arguments on stdin: the sandbox may hide temporary folders
+        p = subprocess.run(prefix + [sys.executable, "-I", "-B", worker], input=args, capture_output=True,
+                           text=True, encoding="utf-8", timeout=budget, cwd=tempfile.gettempdir())
+    except subprocess.TimeoutExpired:
+        return {"rejected": "the check took longer than %d s on %d files" % (budget, len(files))}
+    lines = (p.stdout or "").strip().splitlines()
+    try:
+        r = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        return {"rejected": "the check process failed: %s" % (p.stderr or "").strip()[-500:]}
+    r["sandbox"] = name
+    return r
+
+
+# ------------------------------------------------------------------ corpus and the specification
+
+def find_spec(path=None):
+    """A dorico-file-format checkout: `path`, $DORICO_FILE_FORMAT, or next to this dorico-bridge checkout."""
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for p in (path, os.environ.get("DORICO_FILE_FORMAT"), os.path.join(here, "..", "dorico-file-format"),
+              os.path.join(os.getcwd(), "dorico-file-format"), os.path.join(os.getcwd(), "..", "dorico-file-format")):
+        if p and os.path.isfile(os.path.join(p, "SPEC.md")):
+            return os.path.abspath(p)
+    return None
+
+
+def corpus_files(paths=(), spec=None, fixtures=True):
+    """Every .dorico file under the given folders (or the files themselves), plus the spec's fixtures."""
+    out = []
+    for p in paths:
+        if os.path.isdir(p):
+            out += glob.glob(os.path.join(p, "**", "*.dorico"), recursive=True)
+        elif p.endswith(".dorico") and os.path.isfile(p):
+            out.append(p)
+    if fixtures and spec:
+        out += glob.glob(os.path.join(spec, "fixtures", "*.dorico"))
+    seen, res = set(), []
+    for p in out:
+        a = os.path.abspath(p)
+        if a not in seen:
+            seen.add(a)
+            res.append(a)
+    return sorted(res)
+
+
+def spec_titles(spec):
+    if not spec:
+        return []
+    with open(os.path.join(spec, "SPEC.md"), encoding="utf-8") as f:
+        return re.findall(r"^### ([A-Z]+-\d+ · .+)$", f.read(), re.M)
+
+
+def dump(d, n, maxdepth=3, maxlines=170, redact=None):
+    """Short text excerpt of a subtree: repeated children shortened, long values cut; redact(key, value) -> the
+    value to show."""
+    lines = []
+
+    def rec(n, depth, pad):
+        if len(lines) > maxlines:
+            return
+        name = d.name(n)
+        if n[0] == "a":
+            v = redact(name, d.val(n)) if redact else d.val(n)
+            lines.append("%s%s = %r" % (pad, name, v if len(v) <= 60 else v[:57] + "..."))
+            return
+        if n[0] == "e":
+            lines.append("%s%s (empty)" % (pad, name))
+            return
+        kids = d.children(n)
+        lines.append("%s%s%s" % (pad, name, " [list %d]" % len(kids) if n[0] == "l" else ""))
+        if depth >= maxdepth:
+            if kids:
+                lines.append("%s  ... %d children" % (pad, len(kids)))
+            return
+        run_key, run_n = None, 0
+        for c in kids:
+            k = d.name(c)
+            run_n = run_n + 1 if k == run_key else 1
+            run_key = k
+            if run_n <= 2:
+                rec(c, depth + 1, pad + "  ")
+            elif run_n == 3:
+                lines.append("%s  ... (%d %s in all)" % (pad, sum(1 for x in kids if d.name(x) == k), k))
+    rec(n, 0, "")
+    return "\n".join(lines)
+
+
+def focus_paths(d, maxdepth=5):
+    """Paths of the nodes and lists worth looking at (two or more children), e.g. kScore/flows/array/flow."""
+    seen, out = set(), []
+
+    def rec(n, path, depth):
+        for c in d.children(n):
+            if c[0] not in "nl":
+                continue
+            p = path + "/" + d.name(c)
+            if p not in seen:
+                seen.add(p)
+                if len(d.children(c)) >= 2:
+                    out.append(p)
+            if depth < maxdepth:
+                rec(c, p, depth + 1)
+    rec(d.root, d.name(d.root), 1)
+    return out
+
+
+def node_at(d, path):
+    names = path.split("/")[1:]
+
+    def rec(n, i):
+        if i == len(names):
+            return n
+        for c in d.children(n):
+            if d.name(c) == names[i] and c[0] in "nl" and d.children(c):
+                r = rec(c, i + 1)
+                if r is not None:
+                    return r
+        return None
+    return rec(d.root, 0)
+
+
+# ------------------------------------------------------------------ what the agent is told
+
+SYSTEM = """You help map the file format of Steinberg Dorico projects (.dorico) by OBSERVATION only.
+Each time, propose ONE new, specific, falsifiable property (an invariant) of the format, with a Python check.
+A harness runs your check on a corpus of real projects and small public fixtures and tells you the result.
+Properties that hold on every file are reviewed by a person and may enter the public specification.
+
+Good properties: structural facts a program that reads or writes these files needs - which children a node
+always has, how ids refer to each other across tables, value formats and units, counts that must agree,
+ordering, defaults. Prefer general statements that cover many nodes (every option of a kind, every element
+of a table, every reference of one kind) over one or two named fields. Say what is observed ("in every file
+examined ..."), never what Dorico requires or accepts: that needs an experiment in Dorico, not done here.
+Bad properties: trivially true ("a node has a name"), restatements of a property listed below, anything about
+the music, titles, names or text of one piece. Never quote titles, names or lyrics from the excerpt.
+
+Inside check(c) only these imports are allowed: %(imports)s. API:
+  c.name -> file name; c.raw(member) -> bytes; c.doc(member="score.dtn") -> Doc (also "scorelibrary.dtn")
+  c.scoreinfo(tag) -> str or None (e.g. "lastSavedVersion"); c.zip.namelist(); c.zip.read(member)
+  Doc d: d.root; d.name(n) -> key name; d.val(n) -> value string (attribute nodes only);
+  d.children(n) -> list of child nodes; d.child(n, key) -> first child with that key or None;
+  d.get(n, key) -> value string of an attribute child, or None; d.walk(start=None) -> every node, depth first;
+  d.find(key, start=None) -> every element node with that key; d.max_id(attr) -> int
+  A node n is a Python list; n[0] is 'a' (attribute with a value), 'n' (node with children), 'l' (list with
+  children) or 'e' (empty list). All values are strings.
+  expect(cond, msg): call it for every instance; it raises when the property is violated.
+  raise Skip("reason") when a file has nothing to check.
+check(c) must RETURN an int: how many instances it examined in this file. Read only; no files, no network;
+under 5 seconds per file. Do not use tools, do not edit files: answer with text only.
+
+Example (an existing check, slightly simplified):
+
+def check(c):
+    d = c.doc()
+    n = 0
+    for t in d.find("array"):
+        ids = [int(i) for i in (d.get(e, "elementID") for e in d.children(t)) if i is not None]
+        n += len(ids)
+        expect(len(ids) == len(set(ids)), "duplicate elementID in one array")
+    return n
+
+Properties already known (do not repeat them):
+%(known)s"""
+
+ASK = """Focus area: %(path)s
+Excerpt of this subtree from one corpus file (repeated children shortened, long values cut):
+
+%(excerpt)s
+
+Propose one new property about this area, or about how it relates to other parts of the tree.
+Answer exactly in this form:
+TITLE: <short title>
+STATEMENT: <one or two precise sentences>
+WHY_USEFUL: <one sentence: what a program that reads or writes these files gains>
+COUNTEREXAMPLE: <what a file that violates it would look like>
+```python
+def check(c):
+    ...
+```"""
+
+FORM = ("Answer in the exact form: TITLE:, STATEMENT:, WHY_USEFUL:, COUNTEREXAMPLE:, then the python block "
+        "with def check(c).")
+
+
+def prompt(files, spec=None, focus=None, known=(), rnd=None):
+    """System text and one question (focus area + excerpt) for an agent; known = extra titles to avoid.
+    The excerpt hides Project Info, paths, the sample project's names, titles and lyric phrases, and the terms
+    in `dorico-bridge private-terms`."""
+    rnd = rnd or random.Random()
+    if not files:
+        raise ValueError("no .dorico files in the corpus")
+    src = rnd.choice(files)
+    d = Doc(src)
+    paths = focus_paths(d)
+    path = focus if focus else rnd.choice(paths)
+    n = node_at(d, path)
+    if n is None:
+        raise ValueError("no node %s in the sample file; e.g. %s" % (path, ", ".join(paths[:5])))
+    known = list(spec_titles(spec)) + list(known)
+    from .privacy import INFO_FIELDS, PATH_FIELDS, PrivateTerms, project_terms
+    private = PrivateTerms()
+    try:
+        private.update(*project_terms(src))
+    except Exception:  # noqa: BLE001 - redaction of Project Info and paths still applies
+        pass
+    hide = set(INFO_FIELDS) | set(PATH_FIELDS)
+    redact = lambda k, v: "<hidden>" if v and (k in hide or private.find(v)) else v  # noqa: E731
+    system = SYSTEM % {"imports": ", ".join(sorted(ALLOWED_IMPORTS)),
+                       "known": "\n".join(known) or "(no dorico-file-format checkout found: none listed)"}
+    return system, ASK % {"path": path, "excerpt": dump(d, n, redact=redact)}, path
+
+
+def parse_answer(text):
+    """The fields of an agent's answer; None when it gave up (ABANDON)."""
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
+    if re.search(r"^\s*ABANDON\b", text, re.M):
+        return None
+    f = {}
+    for k in ("TITLE", "STATEMENT", "WHY_USEFUL", "COUNTEREXAMPLE"):
+        m = re.search(r"^\**%s\**:\s*(.+)$" % k, text, re.M)
+        f[k.lower()] = m.group(1).strip() if m else ""
+    m = re.search(r"```(?:python|py)?\s*\n(.*?)```", text, re.S)
+    f["code"] = m.group(1) if m else ""
+    return f
+
+
+def feedback(r):
+    """What to tell the agent about a result, or None when the check holds and examined something."""
+    if "rejected" in r:
+        return "Your check was rejected: %s. Fix the code (same property unless it is wrong)." % r["rejected"]
+    if r["error"]:
+        return ("Your check crashed on %d of %d files:\n%s\nFix the code (same property unless it is wrong)."
+                % (r["error"], r["files"], "\n".join(r["errors"])))
+    if r["fail"]:
+        return ("The property was VIOLATED in %d of %d files (passed %d, skipped %d). First messages:\n%s\n"
+                "Either narrow the statement to what really holds and update the check, or reply ABANDON."
+                % (r["fail"], r["files"], r["pass"], r["skip"], "\n".join(r["fails"])))
+    if r["examined"] == 0 or r["pass"] == 0:
+        return ("Your check examined 0 instances (passed %d, skipped %d of %d files): it tests nothing. Fix it so "
+                "that it finds the nodes it is about, or reply ABANDON." % (r["pass"], r["skip"], r["files"]))
+    return None
+
+
+# ------------------------------------------------------------------ agents
+
+AGENTS_FILE = os.environ.get("DORICO_BRIDGE_AGENTS", os.path.expanduser("~/.dorico-bridge/agents.json"))
+
+
+def load_agents(path=None):
+    """Agent definitions: {"name": {"kind": "ollama" | "openai" | "command", ...}} (see examples/agents.json)."""
+    path = path or AGENTS_FILE
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    agents = data.get("agents", data)
+    return {k: v for k, v in agents.items() if not k.startswith("_")}
+
+
+class Agent:
+    """
+    kind "ollama":  {"model": "qwen3:30b", "url": "http://127.0.0.1:11434", "think": true, "num_ctx": 16384}
+    kind "openai":  {"model": "...", "base_url": "http://127.0.0.1:1234/v1", "api_key_env": "OPENAI_API_KEY"}
+                    (any OpenAI-compatible chat API: LM Studio, llama.cpp server, vLLM, OpenRouter, ...)
+    kind "command": {"command": ["claude", "-p"], "stdin": true}   a command-line agent on your subscription
+                    (Claude Code, Gemini CLI, Cursor, ...); the prompt goes to stdin, or replaces "{prompt}"
+                    in the command; it runs in an empty temporary folder and must answer with text only.
+    Common: "made_with" (shown in reports and promotions), "timeout" (s per answer), "max_calls", "local"
+    (a model on this computer: pause when memory runs short; default true for ollama).
+    """
+    def __init__(self, name, conf):
+        self.name, self.conf = name, dict(conf)
+        self.kind = self.conf.get("kind", "command")
+        if self.kind not in ("ollama", "openai", "command"):
+            raise ValueError("agent %s: unknown kind %r (ollama, openai, command)" % (name, self.kind))
+        self.local = self.conf.get("local", self.kind == "ollama")
+        self.made_with = self.conf.get("made_with") or "%s (%s)" % (name, self.conf.get("model") or " ".join(
+            self.conf.get("command", [])[:1]))
+        self.timeout = int(self.conf.get("timeout", 1200))
+        self.calls = 0
+
+    def ask(self, messages):
+        self.calls += 1
+        return getattr(self, "_" + self.kind)(messages)
+
+    def _post(self, url, body, headers=None):
+        req = urllib.request.Request(url, json.dumps(body).encode(), dict({"Content-Type": "application/json"},
+                                                                          **(headers or {})))
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            return json.load(r)
+
+    def _ollama(self, messages):
+        c = self.conf
+        body = {"model": c["model"], "messages": messages, "stream": False, "keep_alive": c.get("keep_alive", "15m"),
+                "options": dict({"num_ctx": c.get("num_ctx", 16384), "temperature": c.get("temperature", 0.6)},
+                                **c.get("options", {}))}
+        if "think" in c:
+            body["think"] = c["think"]
+        url = c.get("url", "http://127.0.0.1:11434").rstrip("/")
+        return self._post(url + "/api/chat", body)["message"].get("content", "")
+
+    def is_loaded(self):
+        if self.kind != "ollama":
+            return False
+        try:
+            url = self.conf.get("url", "http://127.0.0.1:11434").rstrip("/")
+            with urllib.request.urlopen(url + "/api/ps", timeout=10) as r:
+                return any(m.get("name", "").split(":latest")[0] == self.conf["model"].split(":latest")[0]
+                           for m in json.load(r).get("models", []))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def unload(self):
+        if self.kind != "ollama":
+            return
+        try:
+            url = self.conf.get("url", "http://127.0.0.1:11434").rstrip("/")
+            self._post(url + "/api/generate", {"model": self.conf["model"], "keep_alive": 0})
+        except Exception:  # noqa: BLE001 - nothing to unload
+            pass
+
+    def _openai(self, messages):
+        c = self.conf
+        key = os.environ.get(c.get("api_key_env", ""), "") if c.get("api_key_env") else ""
+        body = dict({"model": c["model"], "messages": messages, "temperature": c.get("temperature", 0.6)},
+                    **c.get("extra", {}))
+        r = self._post(c.get("base_url", "http://127.0.0.1:1234/v1").rstrip("/") + "/chat/completions", body,
+                       {"Authorization": "Bearer " + key} if key else None)
+        return r["choices"][0]["message"].get("content") or ""
+
+    def _command(self, messages):
+        text = "\n\n".join("%s:\n%s" % (m["role"].upper(), m["content"]) for m in messages) + "\n\nASSISTANT:\n"
+        cmd = list(self.conf["command"])
+        use_stdin = self.conf.get("stdin", "{prompt}" not in cmd)
+        cmd = [x.replace("{prompt}", text) for x in cmd]
+        if not shutil.which(cmd[0]):
+            raise RuntimeError("agent %s: command %r not found" % (self.name, cmd[0]))
+        with tempfile.TemporaryDirectory(prefix="dorico-discover-agent-") as tmp:
+            p = subprocess.run(cmd, input=text if use_stdin else None, capture_output=True, text=True,
+                               encoding="utf-8", timeout=self.timeout, cwd=tmp)
+        if p.returncode != 0:
+            raise RuntimeError("agent %s exited with %d: %s" % (self.name, p.returncode, (p.stderr or "")[-400:]))
+        return p.stdout
+
+
+# ------------------------------------------------------------------ memory (local models)
+
+def _swapouts():
+    try:
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=10).stdout
+        return int(re.search(r"Swapouts:\s+(\d+)", out).group(1))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _free_percent():
+    try:
+        out = subprocess.run(["memory_pressure", "-Q"], capture_output=True, text=True, timeout=20).stdout
+        return int(re.search(r"(\d+)%", out).group(1))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+class MemoryGuard:
+    """macOS: stop a local model from pushing other programs into swap. Pause (and unload the model) when the
+    system writes more than `swap_mb` to swap between checks; load it again only with `load_free` % free.
+    Elsewhere it never pauses."""
+    def __init__(self, agent, swap_mb=64, load_free=65, log=print, sleep=120):
+        self.agent, self.swap_mb, self.load_free, self.log, self.sleep = agent, swap_mb, load_free, log, sleep
+        self.enabled = agent.local and sys.platform == "darwin" and _swapouts() is not None
+        self.loaded = self.enabled and agent.is_loaded()
+        self.last = _swapouts() if self.enabled else None
+
+    def wait(self, stop):
+        if not self.enabled:
+            return True
+        paused = False
+        while not stop():
+            so, free = _swapouts(), _free_percent()
+            mb = ((so or 0) - (self.last or 0)) * 16384 / 2 ** 20
+            self.last = so
+            if self.loaded and mb > self.swap_mb:
+                why = "the system wrote %d MB to swap" % mb
+            elif not self.loaded and free is not None and free < self.load_free:
+                why = "%d%% memory free, %d%% needed to load the model without swapping" % (free, self.load_free)
+            else:
+                if paused:
+                    self.log("resume (%s%% memory free)" % free)
+                self.loaded = True
+                return True
+            if not paused:
+                self.log("pause: " + why)
+                self.agent.unload()
+                self.loaded, paused = False, True
+            time.sleep(self.sleep)
+            self.last = _swapouts()
+        return False
+
+
+# ------------------------------------------------------------------ the loop
+
+class Discovery:
+    """
+    One session: ask the agent, check its candidate on a quick sample, feed back (up to `rounds` answers per
+    try), check survivors on the whole corpus, record everything in out/candidates.jsonl and out/report.md.
+    Stop at `until` (datetime), after `max_tries` tries or `max_calls` answers, or when a file STOP appears in out.
+    """
+    def __init__(self, agent, files, out, spec=None, quick=12, rounds=4, seed=None, log=None):
+        self.agent, self.files, self.out, self.spec = agent, list(files), out, spec
+        self.rounds = rounds
+        self.rnd = random.Random(seed)
+        fixtures = [f for f in self.files if spec and os.path.dirname(f) == os.path.join(spec, "fixtures")]
+        rest = [f for f in self.files if f not in fixtures]
+        self.quick = fixtures + self.rnd.sample(rest, min(len(rest), max(0, quick - len(fixtures))))
+        self.samples = rest or fixtures
+        os.makedirs(out, exist_ok=True)
+        self._print = log
+        self.stats = dict(tries=0, calls=0, abandoned=0, broken=0, full_fail=0, holds=0)
+        self.known = []
+
+    def log(self, *a):
+        line = time.strftime("%H:%M:%S ") + " ".join(str(x) for x in a)
+        with open(os.path.join(self.out, "discover.log"), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        if self._print:
+            self._print(line)
+
+    def _stop(self, until, max_tries, max_calls):
+        if os.path.exists(os.path.join(self.out, "STOP")):
+            return "STOP file"
+        if until and dt.datetime.now() > until - dt.timedelta(minutes=2):
+            return "time is up"
+        if max_tries and self.stats["tries"] >= max_tries:
+            return "%d tries done" % max_tries
+        if max_calls and self.agent.calls >= max_calls:
+            return "%d answers used" % max_calls
+        return None
+
+    def run(self, until=None, max_tries=None, max_calls=None, focus=None, guard=None):
+        max_calls = max_calls if max_calls is not None else self.agent.conf.get("max_calls")
+        guard = guard or MemoryGuard(self.agent, log=self.log)
+        self.log("start: agent %s, %d files (quick sample %d), sandbox %s" % (
+            self.agent.made_with, len(self.files), len(self.quick), sandbox()[0]))
+        stop = lambda: self._stop(until, max_tries, max_calls)  # noqa: E731
+        inner = lambda: self._stop(until, None, max_calls)       # noqa: E731  (a started try may finish)
+        while not stop():
+            if not guard.wait(stop):
+                break
+            self.one(focus, inner, guard)
+            self.report()
+        self.agent.unload()
+        self.report(finished=stop() or "done")
+        self.log("end (%s): %s" % (stop() or "done", self.stats))
+        return self.stats
+
+    def one(self, focus, stop, guard):
+        try:
+            system, ask, path = prompt(self.samples, self.spec, focus, self.known, self.rnd)
+        except ValueError as e:
+            self.log("no focus: %s" % e)
+            self.stats["tries"] += 1
+            return
+        self.stats["tries"] += 1
+        self.log("try %d: %s" % (self.stats["tries"], path))
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": ask}]
+        status, ans, quick, full = "broken", None, {}, {}
+        for i in range(1, self.rounds + 1):
+            if stop() or not guard.wait(stop):
+                break
+            try:
+                t = time.time()
+                text = self.agent.ask(msgs)
+                self.log("  answer in %d s" % (time.time() - t))
+            except Exception as e:  # noqa: BLE001 - an unreachable or failing agent ends this try
+                self.log("  agent error: %s" % e)
+                time.sleep(30)
+                break
+            self.stats["calls"] += 1
+            msgs.append({"role": "assistant", "content": text})
+            a = parse_answer(text)
+            if a is None:
+                status = "abandoned"
+                break
+            if not a["code"] or not a["title"]:
+                msgs.append({"role": "user", "content": FORM})
+                continue
+            ans = a
+            quick = run_check(a["code"], self.quick, per_file=20, budget=900)
+            fb = feedback(quick)
+            self.log("  round %d: %s -> %s" % (i, a["title"][:70], quick.get("rejected") or
+                     "pass %(pass)d fail %(fail)d skip %(skip)d error %(error)d examined %(examined)d" % quick))
+            if fb is None:
+                status = "holds-sample"
+                break
+            msgs.append({"role": "user", "content": fb})
+        if status == "holds-sample":
+            full = run_check(ans["code"], self.files, per_file=30, budget=3600)
+            status = "holds" if feedback(full) is None else "holds-sample-only"
+            self.log("  whole corpus: %s" % (full.get("rejected") or
+                     "pass %(pass)d fail %(fail)d skip %(skip)d error %(error)d" % full))
+        key = {"abandoned": "abandoned", "broken": "broken", "holds-sample-only": "full_fail", "holds": "holds"}
+        self.stats[key[status]] += 1
+        if ans:
+            if status == "holds":
+                self.known.append("(candidate) " + ans["title"])
+            with open(os.path.join(self.out, "candidates.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps(dict(ans, time=time.strftime("%Y-%m-%d %H:%M"), status=status, focus=path,
+                                        agent=self.agent.made_with, rounds=sum(m["role"] == "assistant" for m in msgs),
+                                        sample=quick, corpus=full), ensure_ascii=False) + "\n")
+
+    def report(self, finished=None):
+        write_report(self.out, self.stats, len(self.files), finished)
+
+
+def read_candidates(out):
+    p = os.path.join(out, "candidates.jsonl")
+    if not os.path.exists(p):
+        return []
+    with open(p, encoding="utf-8") as f:
+        return [json.loads(l) for l in f if l.strip()]
+
+
+def write_report(out, stats=None, nfiles=0, finished=None):
+    rows = read_candidates(out)
+    holds = [(i, r) for i, r in enumerate(rows, 1) if r["status"] == "holds"]
+    md = ["# Discovered candidate properties", "",
+          "%s · corpus %d files · %s" % (time.strftime("%Y-%m-%d %H:%M"), nfiles,
+                                         "finished (%s)" % finished if finished else "running"), ""]
+    if stats:
+        md += ["Tries %(tries)d · answers %(calls)d · abandoned %(abandoned)d · broken %(broken)d · failed on the "
+               "whole corpus %(full_fail)d · **hold on every file: %(holds)d**" % stats, ""]
+    md += ["Nothing here has been shared. Review each candidate (trivial? already in SPEC.md? worded as an "
+           "observation?), then `dorico-bridge discover promote %s N` drafts the SPEC.md entry and the check."
+           % out, ""]
+    for i, r in holds:
+        c = r["corpus"]
+        md += ["## %d. %s" % (i, r["title"]), "", r["statement"], "",
+               "- Why: %s" % r["why_useful"], "- Counter-example: %s" % r["counterexample"],
+               "- Corpus: %d passed, %d skipped, %d instances; Dorico %s" % (
+                   c["pass"], c["skip"], c["examined"], ", ".join(c.get("versions", [])) or "?"),
+               "- Area `%s` · %s · %s · %d answers" % (r["focus"], r["agent"], r["time"], r["rounds"]), "",
+               "```python", r["code"].rstrip(), "```", ""]
+    near = [(i, r) for i, r in enumerate(rows, 1) if r["status"] == "holds-sample-only"]
+    if near:
+        md += ["## Held on the sample, not on the whole corpus", ""]
+        md += ["- %d. **%s** (`%s`): %s" % (i, r["title"], r["focus"], "; ".join(r["corpus"].get("fails", [])[:2]))
+               for i, r in near]
+    tmp = os.path.join(out, ".report.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(md) + "\n")
+    os.replace(tmp, os.path.join(out, "report.md"))
+    return os.path.join(out, "report.md")
+
+
+# ------------------------------------------------------------------ promote
+
+def promote(out, n, private=None):
+    """Draft a SPEC.md entry and a run.py check from candidate n (1-based) of a session. Writes
+    out/promote-N.md and returns (path, problems): lines that may contain private terms."""
+    rows = read_candidates(out)
+    if not 1 <= n <= len(rows):
+        raise ValueError("no candidate %d (the session has %d)" % (n, len(rows)))
+    r = rows[n - 1]
+    if r["status"] != "holds":
+        raise ValueError("candidate %d did not hold on the whole corpus (%s)" % (n, r["status"]))
+    vs = r["corpus"].get("versions", [])
+    vrange = "%s–%s" % (vs[0], vs[-1]) if len(vs) > 1 else (vs[0] if vs else "?")
+    body = r["code"].replace("def check(c)", "def _candidate(c)", 1).rstrip()
+    md = ["# Draft from `dorico-bridge discover` (review before sharing)", "",
+          "Made with: %s. Holds on %d files of a private corpus; no fixture yet, so `repro: pending`." % (
+              r["agent"], r["corpus"]["pass"]), "",
+          "## For SPEC.md", "", "### XXX-n · %s" % r["title"],
+          "`Observed` · %s · fixture: none yet · check `XXX-n` · repro: pending" % vrange, "",
+          r["statement"], "", "*Verify:* %s" % r["counterexample"], "",
+          "## For experiments/run.py", "", "```python", "@check(\"XXX-n\")", "def _(c):",
+          "    return \"%d instances\" % _candidate(c)", "", "", body, "```", "",
+          "Next: pick the section and id, add both to dorico-file-format, run `python3 experiments/run.py "
+          "--fixtures --only XXX-n`, then `dorico-bridge contribute --repo ../dorico-file-format --made-with "
+          "\"%s\"`." % r["agent"]]
+    text = "\n".join(md) + "\n"
+    problems = []
+    if private is not None:
+        problems = [(line, hit) for line in text.splitlines() for hit in [private.find(line)] if hit]
+    path = os.path.join(out, "promote-%d.md" % n)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path, problems
+
+
+def default_out():
+    return os.path.join(os.path.expanduser("~/.dorico-bridge/discover"), time.strftime("%Y%m%d-%H%M"))
+
+
+def parse_until(s):
+    """'10:30' (next occurrence, local time) or an ISO date-time."""
+    if not s:
+        return None
+    if re.fullmatch(r"\d{1,2}:\d{2}", s):
+        h, m = (int(x) for x in s.split(":"))
+        t = dt.datetime.now().replace(hour=h, minute=m, second=0, microsecond=0)
+        return t if t > dt.datetime.now() else t + dt.timedelta(days=1)
+    return dt.datetime.fromisoformat(s)

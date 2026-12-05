@@ -140,6 +140,9 @@ BUILTIN = [
       "learn", "implemented", "6.2.40", [], "workflows.learn_begin / learn_end"),
     C("learn.format", "Run the dorico-file-format checks / write experiments", "learn", "implemented", "6.2.40", [],
       None, "dorico-file-format/experiments/run.py"),
+    C("learn.discover", "An AI agent (local model, API or command-line agent) proposes format properties; each is "
+      "checked on your projects (read-only, sandboxed) and kept in a local report; promote drafts a SPEC.md entry",
+      "learn", "implemented", "6.1.10-6.2.40", [], "discover.Discovery / discover.run_check"),
 ]
 
 

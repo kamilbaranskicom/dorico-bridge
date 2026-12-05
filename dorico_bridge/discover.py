@@ -592,12 +592,26 @@ def save_config(changes, path=None):
 
 def _alive(pid):
     try:
-        os.kill(int(pid), 0)
-        return True
-    except (OSError, ValueError, TypeError):
+        pid = int(pid)
+    except (ValueError, TypeError):
         return False
-    except SystemError:                       # Windows: os.kill(pid, 0) is not a liveness test
+    if sys.platform == "win32":                # os.kill(pid, 0) would send CTRL_C_EVENT on Windows
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
         return True
+    except PermissionError:                    # exists, belongs to someone else
+        return True
+    except OSError:
+        return False
 
 
 def read_status(path=None):

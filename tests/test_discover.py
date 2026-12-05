@@ -107,7 +107,8 @@ class OnFixtures(unittest.TestCase):
             stats = d.run(max_tries=1)
             st = D.read_status(status)
             self.assertEqual((st["state"], st["stats"]["holds"]), ("finished", 1))
-            self.assertEqual(stats["holds"], 1, open(os.path.join(out, "discover.log"), encoding="utf-8").read())
+            with open(os.path.join(out, "discover.log"), encoding="utf-8") as f:
+                self.assertEqual(stats["holds"], 1, f.read())
             rows = D.read_candidates(out)
             self.assertEqual(rows[0]["status"], "holds")
             self.assertEqual(rows[0]["agent"], "stand-in agent")
@@ -160,10 +161,9 @@ class SettingsAndStatus(unittest.TestCase):
             self.assertEqual(D.read_status(path)["state"], "running")
             self.assertTrue(D.stop_current(path))
             self.assertTrue(os.path.exists(os.path.join(out, "STOP")))
-            if sys.platform != "win32":
-                D.write_status({"state": "paused", "pid": 2 ** 22 + 12345, "out": out}, path)
-                self.assertEqual(D.read_status(path)["state"], "finished")
-                self.assertFalse(D.stop_current(path))
+            D.write_status({"state": "paused", "pid": 2 ** 22 + 12345, "out": out}, path)
+            self.assertEqual(D.read_status(path)["state"], "finished")
+            self.assertFalse(D.stop_current(path))
 
     def test_menu_bar_lua_avoids_the_keyword_until(self):
         import re

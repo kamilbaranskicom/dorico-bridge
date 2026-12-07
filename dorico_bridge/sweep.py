@@ -105,7 +105,7 @@ class Sweep:
         self.benches = {}
         self.only = [a.strip() for a in only.split(",")] if isinstance(only, str) else only
         self._print, self.status_path, self.keep_awake = log, status, keep_awake
-        self.stats = dict(commands=0, changed=0, unchanged=0, not_run=0, crashed=0, errors=0, surprising=0)
+        self.stats = dict(commands=0, changed=0, unchanged=0, not_run=0, crashed=0, errors=0, surprising=0, dialogs=0)
         self.failed = None
         self._note = ""
         os.makedirs(out, exist_ok=True)
@@ -165,7 +165,8 @@ class Sweep:
     def todo(self):
         hist = self.history()
         crashed = {k.split("@", 1)[0] for k, recs in hist.items() if any(r.get("result") == "crashed" for r in recs)}
-        out, skipped = [], {"done": 0, "crashed before": 0, "not in --only": 0}
+        dialog = {k.split("@", 1)[0] for k, recs in hist.items() if any(r.get("result") == "dialog" for r in recs)}
+        out, skipped = [], {"done": 0, "crashed before": 0, "opened a dialog before": 0, "not in --only": 0}
         for t in self.cat["tasks"]:
             t = dict(t, fixture=t.get("fixture") or self.cat.get("fixture", "F02"))
             area = t.get("area") or t["command"].split(".", 1)[0]
@@ -173,7 +174,10 @@ class Sweep:
                 skipped["not in --only"] += 1
             elif t["command"].split("?", 1)[0] in crashed:
                 skipped["crashed before"] += 1
-            elif any(r.get("result") in ("changed", "unchanged", "not run", "error") for r in hist.get(self.key(t), [])):
+            elif t["command"].split("?", 1)[0] in dialog:
+                skipped["opened a dialog before"] += 1
+            elif any(r.get("result") in ("changed", "unchanged", "not run", "error", "dialog")
+                     for r in hist.get(self.key(t), [])):
                 skipped["done"] += 1
             else:
                 out.append(t)
@@ -223,7 +227,15 @@ class Sweep:
         rec["log_errors"] = res.get("log_errors") or []
         if res.get("open_dialogs"):
             rec["open_dialogs"] = res["open_dialogs"]
-        if not res.get("ok"):
+        if res.get("dialogs"):
+            names = "; ".join(n for n in res.get("dialog_names") or [] if n) or "a dialog"
+            rec.update(result="dialog", summary="The command opens a dialog (%s); it was closed with Cancel. Such "
+                                                "commands need their dialog driven: not run again by the sweep." % names[:200])
+            self.stats["dialogs"] = self.stats.get("dialogs", 0) + 1
+        elif not res.get("ok") and "opens a dialog" in (res.get("error") or ""):
+            rec.update(result="dialog", summary="The command opened a dialog earlier in this run; not run again.")
+            self.stats["dialogs"] = self.stats.get("dialogs", 0) + 1
+        elif not res.get("ok"):
             rec.update(result="error", summary=res.get("error", ""))
             self.stats["errors"] += 1
         elif "NOT CONFIRMED" in rec["dorico"]:
@@ -416,7 +428,7 @@ class Sweep:
         write_sweep_report(self.out, self.stats, finished, self.share, note=None if finished else self._note)
 
 
-ORDER = {"crashed": 0, "changed": 1, "error": 2, "unchanged": 3, "not run": 4}
+ORDER = {"crashed": 0, "changed": 1, "dialog": 2, "error": 3, "unchanged": 4, "not run": 5}
 
 
 def write_sweep_report(out, stats=None, finished=None, share=None, note=None):
@@ -433,8 +445,8 @@ def write_sweep_report(out, stats=None, finished=None, share=None, note=None):
           "%s · %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), "finished (%s)" % finished if finished else (note or "running")), ""]
     if stats:
         md += ["Commands %(commands)d · changed the file %(changed)d · ran without changing it %(unchanged)d · "
-               "did not run in the context %(not_run)d · crashed Dorico %(crashed)d · errors %(errors)d · "
-               "flagged surprising %(surprising)d" % stats, ""]
+               "did not run in the context %(not_run)d · opened a dialog %(dialogs)d · crashed Dorico %(crashed)d · "
+               "errors %(errors)d · flagged surprising %(surprising)d" % dict({"dialogs": 0}, **stats), ""]
     md += ["Descriptions are written by the agent from the changed records: read the records before using a "
            "description. Commands that did not run need another context (selection, mode, parameters).", ""]
     by_area = {}

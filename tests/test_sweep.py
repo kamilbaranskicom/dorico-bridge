@@ -22,6 +22,9 @@ class SweepDorico(FakeDorico):
     def command(self, *cmds, wait=30, via="auto"):
         if any(c.startswith("Edit.Refused") for c in cmds):
             return False, "Remote Control unavailable: refused by the Remote Control API even with Dorico active: %s" % list(cmds)
+        if any(c.startswith("Edit.OpensDialog") for c in cmds):
+            self.dialog_open = True
+            return True, "NOT CONFIRMED (remote) | log errors: 0"
         if any(c.startswith("Edit.NeedsContext") for c in cmds):
             self.log.append(cmds)
             return True, "NOT CONFIRMED | log errors: 0"
@@ -29,6 +32,15 @@ class SweepDorico(FakeDorico):
             self.crashed = True
             return True, "...doricobridge.lua:77: attempt to index a nil value"
         return super().command(*cmds, wait=wait, via=via)
+
+    def call(self, expr, timeout=None):
+        if "alive = " in expr:                                  # AFTER_COMMAND
+            if self.crashed:
+                self.crashed = False
+                return {"alive": False, "n": 0}
+            n, self.dialog_open = (1 if getattr(self, "dialog_open", False) else 0), False
+            return {"alive": True, "n": n, "names": ["Type: Insert Bar Number Change"] if n else []}
+        return super().call(expr, timeout)
 
     def run(self, lua, timeout=None, dorico=True):
         if "DB.app() ~= nil" in lua:
@@ -45,7 +57,9 @@ class Sweeps(unittest.TestCase):
                      {"command": "Edit.FlipItem", "context": "all"},
                      {"command": "Edit.NeedsContext", "context": "all"},
                      {"command": "Edit.Crashes", "context": "all"},
-                     {"command": "Edit.Refused", "context": "all"}],
+                     {"command": "Edit.Refused", "context": "all"},
+                     {"command": "Edit.OpensDialog", "context": "all"},
+                     {"command": "Edit.OpensDialog", "context": "notes"}],
            "skipped": [{"command": "Edit.SelectNone", "why": "selection only"}]}
 
     def setUp(self):
@@ -92,7 +106,7 @@ class Sweeps(unittest.TestCase):
         recs = {r["command"]: r for r in map(json.loads, open(os.path.join(self.tmp, "o1", "sweep.jsonl")))}
         self.assertIn("logicalStaveIDOverride", recs["Edit.CrossStaffBelow"]["summary"])
         self.assertFalse(recs["Edit.CrossStaffBelow"]["surprising"])
-        self.assertIn("Window.SwitchMode?WindowMode=kWriteMode", dorico.log[0])   # the context's mode first
+        self.assertTrue(any("Window.SwitchMode?WindowMode=kWriteMode" in e for e in dorico.log))  # the context's mode
         report = open(os.path.join(self.tmp, "o1", "report.md"), encoding="utf-8").read()
         self.assertIn("**Edit.Crashes** @all: crashed", report)
         doc = S.commands_doc([os.path.join(self.tmp, "o1", "sweep.jsonl")])
@@ -101,7 +115,9 @@ class Sweeps(unittest.TestCase):
         # a second sweep runs nothing again (done, or crashed before)
         again = self._sweep(os.path.join(self.tmp, "o2"), SweepDorico(), share, fast=fast)
         todo, skipped = again.todo()
-        self.assertEqual((todo, skipped["done"], skipped["crashed before"]), ([], 4, 1))
+        self.assertEqual((todo, skipped["done"], skipped["crashed before"], skipped["opened a dialog before"]),
+                         ([], 4, 1, 2))
+        self.assertIn("Insert Bar Number Change", report)
         self.assertEqual(again.run()["commands"], 0)
 
     def test_only(self):

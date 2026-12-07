@@ -320,7 +320,14 @@ class Lab:
         return d
 
     def _close_dialogs(self):
-        """Escape any window that is not a project window; returns how many."""
+        """Close the dialogs a command opened (Cancel or Close, else Escape); returns how many."""
+        try:
+            r = self.hs.call(AFTER_COMMAND, 30)
+            if isinstance(r, dict) and "alive" in r:
+                self.closed_dialogs = list(r.get("names") or [])
+                return int(r.get("n") or 0)
+        except Exception:  # noqa: BLE001
+            pass
         try:
             n = self.hs.call("(function() local n = 0; for _, w in ipairs(DB.app():allWindows()) do "
                              "if not DB.projectName(w:title() or '') then n = n + 1 end end; "
@@ -375,12 +382,9 @@ class Lab:
     def after_command(self):
         """One job: is Dorico still running, and Escape any dialog a command opened. Returns (alive, closed)."""
         try:
-            r = self.hs.call(
-                "(function() if not DB.app() then return {alive = false, n = 0} end; local n = 0; "
-                "for _, w in ipairs(DB.app():allWindows()) do if not DB.projectName(w:title() or '') then n = n + 1 end end; "
-                "if n > 0 then hs.eventtap.keyStroke({}, 'escape', 0, DB.app()); DB.sleep(0.5) end; "
-                "return {alive = true, n = n} end)()", 20)
+            r = self.hs.call(AFTER_COMMAND, 30)
             if isinstance(r, dict) and "alive" in r:
+                self.closed_dialogs = list(r.get("names") or [])
                 return bool(r["alive"]), int(r.get("n") or 0)
         except Exception:  # noqa: BLE001
             pass
@@ -484,9 +488,13 @@ class Lab:
             mark = self.hs.log_mark()
             ok, text = self.hs.command(*cmds, wait=30, via="remote")
             res["dorico"] = text.strip()[:600]
-            n = self._close_dialogs()
+            alive, n = self.after_command()
+            if not alive:
+                res.update(ok=True, crashed=True, diff={})
+                return res
             if n:
                 res["dialogs"] = n
+                res["dialog_names"] = getattr(self, "closed_dialogs", [])
                 self.dialogs.update(c.split("?", 1)[0] for c in commands)
             ok2, text2 = self.hs.save()
             res["saved"] = ok2
@@ -564,6 +572,21 @@ def user_questions(paths=(), texts=()):
     return out
 
 
+# One Hammerspoon job after a command: is Dorico still running, and close the dialogs it opened. Dialogs are
+# found by their role (DB.dialogs: AXDialog windows and sheets), not by title: a dialog's title can look like
+# a project's (e.g. "Insert Bar Number Change"). A dialog with only Cancel is Dorico working: left alone.
+# A command that opens a dialog does not finish (and Dorico queues every later command) until it is closed.
+AFTER_COMMAND = (
+    "(function() if not DB.app() then return {alive = false, n = 0} end; local n, names = 0, {}; "
+    "for _, d in ipairs(DB.dialogs()) do "
+    "  local progress = #d.buttons == 0 or (#d.buttons == 1 and d.buttons[1] == 'Cancel'); "
+    "  if not progress then "
+    "    local c = DB.find(d.el, 'AXButton', '^Cancel$', 10) or DB.find(d.el, 'AXButton', '^Close$', 10); "
+    "    if c then c:performAction('AXPress') else hs.eventtap.keyStroke({}, 'escape', 0, DB.app()) end; "
+    "    n = n + 1; names[#names + 1] = (d.text or ''):sub(1, 120) "
+    "  end "
+    "end; if n > 0 then DB.sleep(0.8) end; return {alive = true, n = n, names = names} end)()")
+
 _BENCH_IGNORE = re.compile(r"/idGenerators/|/info/|/lastSaved")
 
 
@@ -596,7 +619,7 @@ class Bench:
         self.name = "exp-" + os.path.basename(d)[4:]
         self.work = self.lab._open_copy(src, d, self.name)
         self.open_dialogs = self.lab.open_dialogs
-        ok, text = self.hs.save()
+        ok, text = self._save()
         if not ok:
             raise RuntimeError("could not save the copy first: %s" % text)
         time.sleep(0.5)
@@ -607,6 +630,17 @@ class Bench:
         if self.name:
             self.hs.close_all(discard=[self.name])
             self.name = None
+
+    def _save(self):
+        """File.Save through the Remote Control API only (the script path waits up to 90 s behind a dialog). Not
+        saved: close any dialog and try once more."""
+        for attempt in (1, 2):
+            ok, text = self.hs.command("File.Save", wait=15, via="remote")
+            if ok and text.startswith("done"):
+                return True, "saved (remote)"
+            if attempt == 1:
+                self.lab.after_command()
+        return False, text
 
     def _send(self, cmds):
         """Send commands through the Remote Control API without waiting for them in the log (context and undo
@@ -649,7 +683,7 @@ class Bench:
         if self.open_dialogs and self.reopened == 1:
             res["open_dialogs"] = self.open_dialogs
         res["context"] = self._send(list(setup) + list(select))
-        ok, text = self.hs.save()
+        ok, text = self._save()
         if not ok:
             res["error"] = "could not save before the command: %s" % text
             self.name = None
@@ -665,8 +699,9 @@ class Bench:
             return res
         if n:
             res["dialogs"] = n
+            res["dialog_names"] = getattr(self.lab, "closed_dialogs", [])
             self.lab.dialogs.update(c.split("?", 1)[0] for c in commands)
-        ok2, text2 = self.hs.save()
+        ok2, text2 = self._save()
         res["saved"] = ok2
         res["log_errors"] = self.lab._log_errors(mark)
         res["ms"] = self.lab._timings(mark)
@@ -679,7 +714,7 @@ class Bench:
             self.open()
             return res
         self._send(["Edit.Undo"] * (1 + int(creates or 0)))
-        self.hs.save()
+        self._save()
         time.sleep(0.3)
         if self.clean():
             self.base = self._snap("base")                     # counters may stay raised: the new start

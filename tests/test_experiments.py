@@ -65,8 +65,10 @@ class FakeDorico:
         return {"hasScore": False}
 
     def call(self, expr, timeout=None):
-        if "projects = t" in expr or "alive = " in expr:     # the combined probes: not answered (old path)
+        if "projects = t" in expr:                           # the combined probe: not answered (old path)
             return None
+        if "alive = " in expr:                               # after a command: running, no dialog
+            return {"alive": True, "n": 0}
         if "ScreenIsLocked" in expr:
             return self.locks is True or (self.locks.pop(0) if self.locks else False)
         return [] if "logErrors" in expr else 0

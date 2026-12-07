@@ -46,6 +46,9 @@ class FakeDorico:
     def log_mark(self):
         return 0
 
+    def remote_status(self):
+        return {"hasScore": False}
+
     def call(self, expr, timeout=None):
         return [] if "logErrors" in expr else 0
 
@@ -133,8 +136,8 @@ class Experiments(unittest.TestCase):
         with open(os.path.join(self.tmp, "answers.json"), "w") as f:
             json.dump(answers, f)
         with open(script, "w") as f:
-            f.write("import json, os, sys\nsys.stdin.read()\nd = os.path.dirname(os.path.abspath(__file__))\n"
-                    "c = os.path.join(d, 'n.txt')\nn = int(open(c).read()) if os.path.exists(c) else 0\n"
+            f.write("import json, os, sys\ninp = sys.stdin.read()\nd = os.path.dirname(os.path.abspath(__file__))\n"
+                    "if 'connection test' in inp:\n    print('OK'); sys.exit()\nc = os.path.join(d, 'n.txt')\nn = int(open(c).read()) if os.path.exists(c) else 0\n"
                     "open(c, 'w').write(str(n + 1))\nprint(json.load(open(os.path.join(d, 'answers.json')))[n])\n")
         agent = Agent("stand-in", {"kind": "command", "command": [sys.executable, script], "made_with": "stand-in"})
         out, share = os.path.join(self.tmp, "out"), os.path.join(self.tmp, "share")
@@ -161,6 +164,62 @@ class Experiments(unittest.TestCase):
         self.assertEqual(again.run()["questions"], 0)              # concluded elsewhere: not asked again
 
 
+class Failures(unittest.TestCase):
+    """A run that cannot work stops at once and says why; it does not mark questions as tried."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _run(self, agent, dorico):
+        out = os.path.join(self.tmp, "out")
+        status = os.path.join(self.tmp, "current.json")
+        lab = X.Lab(dorico, FX, os.path.join(self.tmp, "work"), log=None)
+        run = X.LiveDiscovery(agent, lab, [{"id": "x", "question": "Q?"}], out, status=status)
+        run.run()
+        from dorico_bridge.discover import read_status
+        return run, read_status(status), out
+
+    @unittest.skipUnless(os.path.isdir(FX), "needs dorico-file-format next to this checkout")
+    def test_agent_not_signed_in(self):
+        script = os.path.join(self.tmp, "a.py")
+        with open(script, "w") as f:
+            f.write("import sys\nsys.stdin.read()\nprint('Not logged in - Please run /login')\nsys.exit(1)\n")
+        agent = Agent("cc", {"kind": "command", "command": [sys.executable, script]})
+        run, st, out = self._run(agent, FakeDorico())
+        self.assertIn("Not logged in", run.failed)
+        self.assertEqual(st["state"], "failed")
+        self.assertIn("Not logged in", st["note"])
+        self.assertFalse(os.path.exists(os.path.join(out, "experiments.jsonl")))      # no question marked
+        with open(os.path.join(out, "live.log"), encoding="utf-8") as f:
+            self.assertIn("FAILED", f.read())
+
+    @unittest.skipUnless(os.path.isdir(FX), "needs dorico-file-format next to this checkout")
+    def test_dorico_unavailable(self):
+        class NoDorico(FakeDorico):
+            def remote_status(self):
+                raise TimeoutError("no answer from the Remote Control API")
+
+            def run(self, lua, timeout=None, dorico=True):
+                return True, "true"
+        script = os.path.join(self.tmp, "a.py")
+        with open(script, "w") as f:
+            f.write("import sys\nsys.stdin.read()\nprint('OK')\n")
+        agent = Agent("ok", {"kind": "command", "command": [sys.executable, script]})
+        old = X.time.sleep
+        X.time.sleep = lambda s: None                                     # do not wait 3 minutes
+        try:
+            lab_wait = X.Lab.ensure_dorico
+            X.Lab.ensure_dorico = lambda self, wait=0: lab_wait(self, wait=0)
+            run, st, out = self._run(agent, NoDorico())
+        finally:
+            X.time.sleep = old
+            X.Lab.ensure_dorico = lab_wait
+        self.assertIn("Remote Control", run.failed)
+        self.assertEqual(st["state"], "failed")
+
+
 class Interruption(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir(FX), "needs dorico-file-format next to this checkout")
     def test_interrupted_question_keeps_its_experiments_and_resumes(self):
@@ -174,8 +233,9 @@ class Interruption(unittest.TestCase):
             script = os.path.join(tmp, "agent.py")
             with open(script, "w") as f:
                 f.write("import json, os, sys\ninp = sys.stdin.read()\nd = os.path.dirname(os.path.abspath(__file__))\n"
+                        "if 'connection test' in inp:\n    print('OK'); sys.exit()\n"
                         "open(os.path.join(d, 'last_prompt.txt'), 'w').write(inp)\n"
-                        "c = os.path.join(d, 'n.txt')\nn = int(open(c).read()) if os.path.exists(c) else 0\n"
+                        "if 'connection test' in inp:\n    print('OK'); sys.exit()\nc = os.path.join(d, 'n.txt')\nn = int(open(c).read()) if os.path.exists(c) else 0\n"
                         "open(c, 'w').write(str(n + 1))\nprint(json.load(open(os.path.join(d, 'answers.json')))[n])\n")
             agent = Agent("s", {"kind": "command", "command": [sys.executable, script], "made_with": "s"})
             out = os.path.join(tmp, "out")

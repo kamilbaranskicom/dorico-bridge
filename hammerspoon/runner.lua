@@ -83,7 +83,7 @@ end
 local function dStatus()
   local st = hs.json.read(dStatusPath)
   if st and (st.state == "running" or st.state == "paused") and not alive(st.pid) then
-    st.state, st.note = "finished", "the process ended"
+    st.state, st.note = "failed", "the process ended without finishing (killed or crashed); see menu-run.log"
   end
   return st
 end
@@ -103,27 +103,61 @@ local function dAgents()
   return names
 end
 
+local dMenuLog = dDir .. "/discover/menu-run.log"
+
+-- tell the user, in a notification that stays until clicked (a bare alert is gone in seconds)
+local function dNotify(text, logPath)
+  local n = hs.notify.new(function() hs.execute("open -a TextEdit " .. sq(logPath or dMenuLog)) end, {
+    title = "dorico-bridge discover", informativeText = text, hasActionButton = true,
+    actionButtonTitle = "Open log", withdrawAfter = 0 })
+  n:send()
+  hs.alert.show("dorico-bridge: " .. text, 6)
+end
+
+local function lastLine(path)
+  local f = io.open(path)
+  if not f then return nil end
+  local last
+  for l in f:lines() do if l:match("%S") then last = l end end
+  f:close()
+  return last
+end
+
 local function dStart(agent, live)
   local c = dConf()
   if not c.python then
-    hs.alert.show("dorico-bridge: run `dorico-bridge discover config --corpus FOLDER` once in Terminal", 4)
+    dNotify("set it up once in Terminal: dorico-bridge discover config --corpus FOLDER")
     return
   end
+  hs.fs.mkdir(dDir .. "/discover")
+  local f = io.open(dMenuLog, "a")
+  if f then f:write("\n==== " .. os.date("%Y-%m-%d %H:%M:%S") .. " " .. (live and "live" or "run") .. " --agent " .. agent .. "\n"); f:close() end
   local env = {}
   for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
   env.PYTHONPATH = c.pythonpath
   env.PATH = c.path or ("/opt/homebrew/bin:/usr/local/bin:" .. home .. "/.local/bin:" .. (env.PATH or "/usr/bin:/bin"))
-  local args = { "-m", "dorico_bridge.cli", "discover", live and "live" or "run", "--agent", agent }
-  dTask = hs.task.new(c.python, function(code, out, err)
+  env.PYTHONUNBUFFERED = "1"
+  -- everything the run prints goes to menu-run.log (the run's own log is in its folder)
+  local args = { "-c", 'exec "$0" -m dorico_bridge.cli discover "$1" --agent "$2" >> "$3" 2>&1',
+                 c.python, live and "live" or "run", agent, dMenuLog }
+  dTask = hs.task.new("/bin/sh", function(code)
     discoverOn = false; show(lastState, lastWithout)
-    if code ~= 0 then hs.alert.show("dorico-bridge discover: " .. ((err or ""):match("([^\n]+)\n?$") or "ended with an error"), 6) end
+    local st = dStatus()
+    if st and st.state == "failed" then
+      dNotify("failed: " .. (st.note or "?"):gsub("^failed: ", ""), st.out and (st.out .. (st.mode == "live" and "/live.log" or "/discover.log")))
+    elseif code ~= 0 then
+      dNotify("stopped with an error: " .. (lastLine(dMenuLog) or "see the log"))
+    else
+      hs.alert.show("dorico-bridge: " .. (live and "experiments in Dorico" or "discover") .. " finished (" .. ((st and st.note) or "done") .. ")", 4)
+    end
   end, args)
   dTask:setEnvironment(env)
   if dTask:start() then
     discoverOn = true; show(lastState, lastWithout)
-    hs.alert.show("dorico-bridge: " .. (live and "experiments in Dorico" or "discover") .. " started (" .. agent .. ")", 2)
+    hs.alert.show("dorico-bridge: " .. (live and "experiments in Dorico" or "discover") .. " started (" .. agent .. "); it checks the agent"
+      .. (live and " and Dorico" or "") .. " first", 3)
   else
-    hs.alert.show("dorico-bridge: could not start " .. c.python, 4)
+    dNotify("could not start " .. c.python)
   end
 end
 
@@ -168,8 +202,12 @@ local function dMenu()
     for _, it in ipairs(dStopItems(st)) do items[#items + 1] = it end
   else
     if st and st.out then
-      items[#items + 1] = { title = string.format("Last run: %s, %d hold (%s)", st.agent or "?",
-        (st.stats or {}).holds or 0, st.updated or "?"), disabled = true }
+      if st.state == "failed" then
+        items[#items + 1] = { title = "Last run FAILED (" .. (st.updated or "?") .. "): " .. (st.note or "?"):gsub("^failed: ", ""):sub(1, 110), disabled = true }
+      else
+        items[#items + 1] = { title = string.format("Last run (%s): %s, %d %s (%s)", dMode(st), st.agent or "?",
+          (st.stats or {}).holds or 0, st.mode == "live" and "confirmed" or "hold", st.updated or "?"), disabled = true }
+      end
     end
     local start, live = {}, {}
     for _, n in ipairs(dAgents()) do
@@ -188,6 +226,8 @@ local function dMenu()
       local html = st.out .. "/report.html"
       hs.execute("open " .. sq(hs.fs.attributes(html) and html or (st.out .. "/report.md"))) end }
     items[#items + 1] = { title = "Open the results folder", fn = function() hs.execute("open " .. sq(st.out)) end }
+    items[#items + 1] = { title = "Open the log", fn = function()
+      hs.execute("open -a TextEdit " .. sq(st.out .. (st.mode == "live" and "/live.log" or "/discover.log"))) end }
   end
   items[#items + 1] = { title = "-" }
   local corpus = c.corpus or {}

@@ -172,7 +172,7 @@ class SettingsAndStatus(unittest.TestCase):
             self.assertTrue(D.stop_current(path))
             self.assertTrue(os.path.exists(os.path.join(out, "STOP")))
             D.write_status({"state": "paused", "pid": 2 ** 22 + 12345, "out": out}, path)
-            self.assertEqual(D.read_status(path)["state"], "finished")
+            self.assertEqual(D.read_status(path)["state"], "failed")
             self.assertFalse(D.stop_current(path))
 
     def test_menu_bar_lua_avoids_the_keyword_until(self):

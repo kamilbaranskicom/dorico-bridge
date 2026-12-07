@@ -5,6 +5,15 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- discover runs check before they start: the agent must answer a connection test, and for experiments Dorico is
+  started if needed and its Remote Control API must answer (the list of commands is saved for later runs). A run
+  that cannot work stops at once with the reason (state `failed` in `discover status` and the menu, `FAILED: ...`
+  in the log, exit code 1) instead of going through every question; agent or Dorico failures during a run stop it
+  and do not mark questions as tried; unexpected errors are logged with their traceback.
+- Menu bar: everything a run prints goes to `~/.dorico-bridge/discover/menu-run.log`; a failed run shows a
+  notification that stays, with an "Open log" button; the Discover menu shows "Last run FAILED: reason" and
+  "Open the log".
+
 - Interruptions: a bridge job that was running when Hammerspoon stopped is not run again after a reload (its
   caller gets `ERROR (interrupted)`); `discover live` writes every experiment as soon as it is done, records an
   interrupted question with its experiments and resumes it in the next run (questions settled or tried twice in

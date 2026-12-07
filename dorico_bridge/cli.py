@@ -666,6 +666,8 @@ def _live(a, D, conf):
                           log=lambda line: print(line, flush=True), status=D.STATUS_FILE)
     run.run(D.parse_until(None if until == "none" else until), a.max_questions)
     print("report: %s" % os.path.join(out, "report.md"))
+    if run.failed:
+        sys.exit("FAILED: %s" % run.failed)
 
 
 def _discover(a):
@@ -752,6 +754,8 @@ def _discover(a):
                         sample=a.sample or conf.get("sample"))
         d.run(D.parse_until(None if until == "none" else until), a.max_tries, a.max_calls, a.focus)
         print("report: %s" % os.path.join(out, "report.md"))
+        if d.failed:
+            sys.exit("FAILED: %s" % d.failed)
 
 
 def _hs(a):

@@ -19,11 +19,13 @@ class FakeDorico:
     """Opens a file, 'runs' commands by changing the file the way Dorico would, saves on request."""
     owner = "test"
 
-    def __init__(self, user_projects=(), interrupt_at=0, locks=(), open_fails=0):
+    def __init__(self, user_projects=(), interrupt_at=0, locks=(), open_fails=0, dialog=None):
         self.opened, self.log, self.user_projects = None, [], list(user_projects)
         self.interrupt_at = interrupt_at
         self.locks = locks if locks is True else list(locks)   # answers to "is the screen locked?", then False (True: always locked)
         self.open_fails = open_fails        # how many opens fail (as with a locked screen)
+        self.dialog = dialog                # a dialog Dorico shows on opening: {"text": ..., "buttons": [...]}
+        self.opens = []
 
     @contextlib.contextmanager
     def session(self, task):
@@ -38,7 +40,15 @@ class FakeDorico:
     def projects(self):
         return self.user_projects + ([os.path.splitext(os.path.basename(self.opened))[0]] if self.opened else [])
 
-    def open(self, path):
+    def open(self, path, answers=None, launch=True):
+        self.opens.append((path, list(answers or []), launch))
+        if self.dialog:                     # like DB.open: answered by a rule whose text is part of the dialog's
+            rule = next((a for a in answers or [] if a["text"] in self.dialog["text"].lower()
+                         and a["button"] in self.dialog["buttons"]), None)
+            if not rule:
+                return False, "ERROR dialog: " + json.dumps(self.dialog)
+            self.opened = path
+            return True, "opened | dialogs: " + json.dumps([dict(self.dialog, pressed=rule["button"])])
         if self.open_fails:
             self.open_fails -= 1
             return False, "ERROR could not open " + path
@@ -225,6 +235,61 @@ class Failures(unittest.TestCase):
             X.Lab.ensure_dorico = lab_wait
         self.assertIn("Remote Control", run.failed)
         self.assertEqual(st["state"], "failed")
+
+
+class Dialogs(unittest.TestCase):
+    """A dialog Dorico shows while opening a copy: the agent chooses a button once, the answer is kept."""
+    DLG = {"text": "This project uses the factory playback template 'X'. Would you like to use the 'Auto' "
+                   "playback template instead?", "buttons": ["Continue", "Use Auto Playback Template"]}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @unittest.skipUnless(os.path.isdir(FX), "needs dorico-file-format next to this checkout")
+    def test_unknown_dialog_is_answered_by_the_agent_and_remembered(self):
+        answers = ["ACTION: command\nFIXTURE: F09\nSELECT: Edit.SelectAll\nCOMMAND: Edit.CrossStaffBelow\nPREDICTION: x",
+                   "ACTION: conclude\nRESULT: confirmed\nSTATEMENT: s\nEVIDENCE: e"]
+        with open(os.path.join(self.tmp, "answers.json"), "w") as f:
+            json.dump(answers, f)
+        script = os.path.join(self.tmp, "agent.py")
+        with open(script, "w") as f:
+            f.write("import json, os, sys\ninp = sys.stdin.read()\nd = os.path.dirname(os.path.abspath(__file__))\n"
+                    "if 'connection test' in inp:\n    print('OK'); sys.exit()\n"
+                    "if 'Which button' in inp:\n    print('Continue'); sys.exit()\n"
+                    "open(os.path.join(d, 'last_prompt.txt'), 'w').write(inp)\n"
+                    "c = os.path.join(d, 'n.txt')\nn = int(open(c).read()) if os.path.exists(c) else 0\n"
+                    "open(c, 'w').write(str(n + 1))\nprint(json.load(open(os.path.join(d, 'answers.json')))[n])\n")
+        agent = Agent("s", {"kind": "command", "command": [sys.executable, script], "made_with": "s"})
+        dorico = FakeDorico(dialog=self.DLG)
+        rules = os.path.join(self.tmp, "dialogs.json")
+        lab = X.Lab(dorico, FX, os.path.join(self.tmp, "work"), log=None, dialogs_file=rules)
+        run = X.LiveDiscovery(agent, lab, [{"id": "NOTE-6", "question": "Q?"}], os.path.join(self.tmp, "out"))
+        stats = run.run()
+        self.assertIsNone(run.failed)
+        self.assertEqual(stats["confirmed"], 1)
+        kept = json.load(open(rules, encoding="utf-8"))
+        self.assertEqual(kept[0]["text"], "this project uses the factory playback template")
+        self.assertEqual((kept[0]["button"], kept[0]["by"]), ("Continue", "s"))
+        self.assertFalse(dorico.opens[1][2])                   # the second open waits, it does not launch again
+        self.assertIn("Dorico showed a dialog", open(os.path.join(self.tmp, "last_prompt.txt")).read())
+        # the next Lab answers from the file without asking
+        lab2 = X.Lab(FakeDorico(dialog=self.DLG), FX, os.path.join(self.tmp, "work2"), log=None, dialogs_file=rules)
+        self.assertTrue(lab2.command_experiment("F09", ["Edit.CrossStaffBelow"])["ok"])
+
+    @unittest.skipUnless(os.path.isdir(FX), "needs dorico-file-format next to this checkout")
+    def test_no_answer_says_what_the_dialog_says(self):
+        lab = X.Lab(FakeDorico(dialog=self.DLG), FX, os.path.join(self.tmp, "work"), log=None,
+                    dialogs_file=os.path.join(self.tmp, "dialogs.json"))
+        with self.assertRaises(X.Unavailable) as e:
+            lab.command_experiment("F09", ["Edit.CrossStaffBelow"])
+        self.assertIn("factory playback template", str(e.exception))
+        self.assertIn("Continue / Use Auto Playback Template", str(e.exception))
+
+    def test_dialog_key(self):
+        self.assertEqual(X.dialog_key(self.DLG["text"]), "this project uses the factory playback template")
 
 
 class ScreenLock(unittest.TestCase):

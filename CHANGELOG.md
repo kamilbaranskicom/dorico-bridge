@@ -5,6 +5,12 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- discover live: the log says at the start how many questions will be asked and why the others are not
+  (settled, or tried twice without result by *this* agent: another agent may still ask them); a run that runs
+  out of questions says so ("no questions left: ...") in its log, status and a notification that stays, instead
+  of an ordinary "done". The menu bar shows a notification that stays for every finished run.
+- The live report shows the question being asked and its experiments so far; `report.html` reloads itself every
+  15 s while the run goes on, keeping the reader's place or following the end.
 - Opening a project: dialogs Dorico shows on the way are read (text and buttons). Known ones are answered as
   before; an unknown one ends the open within seconds with `ERROR dialog: {"text": ..., "buttons": [...]}`
   instead of a 3-minute wait for "could not open". `live.Hammerspoon.open(path, answers, launch)` takes extra

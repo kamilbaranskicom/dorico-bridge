@@ -621,6 +621,8 @@ class LiveDiscovery:
         self.stats = dict(questions=0, experiments=0, confirmed=0, refuted=0, inconclusive=0, unfinished=0)
         self._result = None
         self.failed = None
+        self._current = None            # the question being asked: shown in the report while it runs
+        self._note = ""
         os.makedirs(out, exist_ok=True)
 
     def log(self, *a):
@@ -631,6 +633,7 @@ class LiveDiscovery:
             self._print(line)
 
     def status(self, state, note=""):
+        self._note = "%s%s" % (state, ": " + note if note else "")
         if self.status_path:
             D.write_status({"state": state, "pid": os.getpid(), "out": os.path.abspath(self.out), "mode": "live",
                             "agent": self.agent.made_with, "stats": dict(self.stats, tries=self.stats["questions"],
@@ -662,13 +665,20 @@ class LiveDiscovery:
         return hist
 
     def done_elsewhere(self):
-        """Questions not to ask again: settled (confirmed or refuted) anywhere, or tried twice without result."""
-        done = set()
+        """Questions not to ask again: settled (confirmed or refuted) by any agent, or tried twice without result
+        by this agent (another agent may still find the answer)."""
+        return set(self.skipped())
+
+    def skipped(self):
+        """{question: why it is not asked again} (see done_elsewhere)."""
+        out = {}
         for q, recs in self.history().items():
-            if any(r.get("result") in ("confirmed", "refuted") for r in recs) or \
-                    sum(r.get("result") == "inconclusive" for r in recs) >= 2:
-                done.add(q)
-        return done
+            if any(r.get("result") in ("confirmed", "refuted") for r in recs):
+                out[q] = "settled"
+            elif sum(r.get("result") == "inconclusive" and r.get("agent") == self.agent.made_with
+                     for r in recs) >= 2:
+                out[q] = "tried twice"
+        return out
 
     def interrupted_steps(self, question):
         """Experiments of the latest interrupted attempt at a question (to give the agent, not to redo)."""
@@ -726,16 +736,24 @@ class LiveDiscovery:
         self.guard = guard or D.MemoryGuard(self.agent, log=self.log,
                                             on_change=lambda p, why: self.status("paused" if p else "running", why))
         self.status("running")
-        self.log("start: agent %s, %d questions" % (self.agent.made_with, len(self.questions)))
         self.lab.prune()
-        done = self.done_elsewhere()
+        skipped = self.skipped()
+        done = set(skipped)
         resumed = [q for q in self.questions if q["question"] not in done and self.interrupted_steps(q["question"])]
         first = [q for q in self.questions if q.get("priority") and q["question"] not in done and q not in resumed]
         rest = [q for q in self.questions if not q.get("priority") and q["question"] not in done and q not in resumed]
         self.rnd.shuffle(rest)
         todo = resumed + first + rest
-        if resumed:
-            self.log("resuming %d interrupted question(s)" % len(resumed))
+        n_skip = sum(q["question"] in done for q in self.questions)
+        n_settled = sum(skipped.get(q["question"]) == "settled" for q in self.questions)
+        self.log("start: agent %s; %d questions: %d to ask%s, %d not asked again (%d settled, %d tried twice "
+                 "without result by this agent)" % (self.agent.made_with, len(self.questions), len(todo),
+                                                    " (%d interrupted, resumed first)" % len(resumed) if resumed else "",
+                                                    n_skip, n_settled, n_skip - n_settled))
+        self.status("running", "%d questions to ask" % len(todo))
+        self._out_of_questions = ("no questions left: each of the %d was asked now or before (settled, or tried "
+                                  "twice by %s); add questions to ~/.dorico-bridge/questions.txt (or --question), "
+                                  "or use another agent" % (len(self.questions), self.agent.made_with))
         why = None
         awake = self._keep_awake() if todo else None
         with D.stop_on_sigterm():
@@ -743,15 +761,15 @@ class LiveDiscovery:
                 if todo:
                     self.preflight()
                     self.guard.loaded = self.guard.enabled and self.agent.is_loaded()   # the test loaded it
-                else:
-                    self.log("nothing to ask: every question was settled or tried twice before (see the earlier "
-                             "reports); add questions with --question or ~/.dorico-bridge/questions.txt")
-                for q in todo:
+                for i, q in enumerate(todo):
                     if stop() or not self.wait_for_dorico(stop):
                         break
                     self.one(q, lambda: self._stop(until, None))      # a started question may finish
                     self.report()
-                    self.status("running")
+                    self.status("running", "%d of %d questions asked" % (i + 1, len(todo)))
+                else:
+                    why = self._out_of_questions
+                    self.log(why)
             except (KeyboardInterrupt, SystemExit):
                 why = "stopped (interrupted)"
             except Stopped:
@@ -821,13 +839,17 @@ class LiveDiscovery:
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": ask}]
         steps, result = list(earlier), None
         experiments = len(earlier)
+        self._current = {"question": q["question"], "steps": steps, "since": time.strftime("%H:%M")}
+        self.report()
         try:
             self._ask_loop(q, stop, msgs, steps, experiments)
         except (KeyboardInterrupt, SystemExit, Unavailable, Stopped):
+            self._current = None
             self._record(q, "interrupted", None, steps)
             self.log("  -> interrupted (%d experiments kept)" % len(steps))
             raise
         result = self._result
+        self._current = None
         self._finish(q, result, steps)
 
     def _ask_loop(self, q, stop, msgs, steps, experiments):
@@ -866,6 +888,7 @@ class LiveDiscovery:
                          "ok" if res.get("ok") else res.get("error")))
                 steps.append({"action": act, "result": res})
                 self._journal(q, act, res)
+                self.report()
                 reply = describe(res, self.hints(q["question"]))
             else:
                 reply = "Unknown action %r." % act["action"]
@@ -941,30 +964,39 @@ class LiveDiscovery:
         return out[:limit]
 
     def report(self, finished=None):
-        write_live_report(self.out, self.stats, finished, self.share)
+        write_live_report(self.out, self.stats, finished, self.share,
+                          current=None if finished else self._current, note=None if finished else self._note)
 
 
-def write_live_report(out, stats=None, finished=None, share=None):
+def write_live_report(out, stats=None, finished=None, share=None, current=None, note=None):
+    """report.md and report.html (which reloads itself while the run goes on). current: the question being
+    asked and its experiments so far."""
     rows = []
     for r in [out] + ([share] if share else []):
         for dp, _, fs in os.walk(r):
             if "experiments.jsonl" in fs:
                 with open(os.path.join(dp, "experiments.jsonl"), encoding="utf-8") as f:
                     rows += [json.loads(l) for l in f if l.strip()]
-    md = ["# Experiments in Dorico", "", "%s · %s" % (time.strftime("%Y-%m-%d %H:%M"),
-                                                     "finished (%s)" % finished if finished else "running"), ""]
+    md = ["# Experiments in Dorico", "", "%s · %s" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                                                     "finished (%s)" % finished if finished else (note or "running")), ""]
     if stats:
         md += ["Questions %(questions)d · experiments %(experiments)d · confirmed %(confirmed)d · refuted "
                "%(refuted)d · inconclusive %(inconclusive)d · unfinished %(unfinished)d" % stats, ""]
     md += ["An agent's conclusion is a claim: read the evidence (the changed records) before moving a property "
            "to `Confirmed` in SPEC.md.", ""]
+    if current:
+        rows = rows + [{"result": "now", "question": current["question"], "statement": "(being asked since %s: "
+                        "%d experiments so far)" % (current.get("since", ""), len(current["steps"])), "evidence": "",
+                        "agent": "", "host": "", "time": "", "steps": current["steps"]}]
     for i, r in enumerate(rows, 1):
         if r["result"] in ("unfinished", "interrupted") and not r["steps"]:
             continue
         md += ["## %d. %s: %s" % (i, r["result"], r["question"][:160]), "",
-               r["statement"] or "(no conclusion)", "", "- Evidence: %s" % (r["evidence"] or "-"),
-               "- %s · %s · %s" % (r["agent"], r.get("host", ""), r["time"]), ""]
-        for s in r["steps"]:
+               r.get("statement") or "(no conclusion)", ""]
+        if r["result"] != "now":
+            md += ["- Evidence: %s" % (r.get("evidence") or "-"),
+                   "- %s · %s · %s" % (r.get("agent", ""), r.get("host", ""), r.get("time", "")), ""]
+        for s in r.get("steps") or []:
             a, res = s["action"], s["result"]
             what = " ; ".join(a.get("select", []) + a.get("command", [])) if a.get("action") == "command" else "edit"
             md.append("- **%s** on %s: %s" % (what, a.get("fixture", "F02"), "ok" if res.get("ok") else res.get("error")))
@@ -979,7 +1011,8 @@ def write_live_report(out, stats=None, finished=None, share=None):
                 md += ["", "```python", a["code"].rstrip(), "```", ""]
         md.append("")
     text = "\n".join(md) + "\n"
-    for name, body in (("report.md", text), ("report.html", D.md_to_html(text, "Experiments in Dorico"))):
+    html = D.md_to_html(text, "Experiments in Dorico", refresh=None if finished else 15)
+    for name, body in (("report.md", text), ("report.html", html)):
         with open(os.path.join(out, name), "w", encoding="utf-8") as f:
             f.write(body)
     return os.path.join(out, "report.md")

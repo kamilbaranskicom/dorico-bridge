@@ -949,9 +949,26 @@ _CSS = ("body{font:15px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;ma
         "h2{border-color:#444}}")
 
 
-def md_to_html(text, title=""):
+_FOLLOW = """<script>
+(function () {   // reloaded while the run goes on: keep the reader's place, or follow the end like `tail -f`
+  var k = "pos:" + location.pathname, s = null;
+  try { s = JSON.parse(sessionStorage.getItem(k)); } catch (e) {}
+  window.addEventListener("load", function () {
+    var end = document.documentElement.scrollHeight;
+    window.scrollTo(0, !s || s.atEnd ? end : s.y);
+  });
+  window.addEventListener("pagehide", function () {
+    var atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 40;
+    try { sessionStorage.setItem(k, JSON.stringify({ y: window.scrollY, atEnd: atEnd })); } catch (e) {}
+  });
+})();
+</script>"""
+
+
+def md_to_html(text, title="", refresh=None):
     """The small Markdown subset of the reports (headings, paragraphs, lists, code blocks, **bold**, `code`) as
-    a self-contained HTML page, so a report opens in any browser."""
+    a self-contained HTML page, so a report opens in any browser. refresh: reload every N seconds (a report
+    that is still being written); the page then keeps the reader's place, or follows the end."""
     import html
 
     def inline(s):
@@ -995,8 +1012,9 @@ def md_to_html(text, title=""):
     if in_list:
         out.append("</ul>")
     body = "\n".join(out).replace("<pre><code>\n", "<pre><code>")
-    return ('<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>%s</title><style>%s</style></head>'
-            "<body>\n%s\n</body></html>\n" % (html.escape(title), _CSS, body))
+    head = ('<meta http-equiv="refresh" content="%d">%s' % (int(refresh), _FOLLOW)) if refresh else ""
+    return ('<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>%s</title><style>%s</style>%s</head>'
+            "<body>\n%s\n</body></html>\n" % (html.escape(title), _CSS, head, body))
 
 
 # ------------------------------------------------------------------ promote

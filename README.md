@@ -334,6 +334,13 @@ Ctrl+C, `kill` or a crash end at once. Nothing finished is lost:
 - experiments only use copies of fixtures, and edits never overwrite their input, so an interruption cannot
   damage a project. Copies older than 7 days are removed when a run starts.
 
+**Screen saver and lock screen**: Dorico does not open projects while macOS shows the screen saver or the lock
+screen. A run then pauses ("waiting: the screen is locked ..." in the log, *paused* in the menu) and goes on when
+you unlock the screen; an experiment that the lock interrupted is run again. To let a run go on while you are
+away, turn on 🎼 > Discover > Keep the screen awake during experiments (or `discover config --keep-awake on`, or
+`discover live --keep-awake on`): the run holds `caffeinate -d` until it ends, so no screen saver and no lock
+start, and the computer stays **unlocked** while you are away. Use it only where that is safe.
+
 **Several computers**: give each the same `--share DIR` (e.g. a folder in iCloud Drive or Dropbox, or set it once
 with `discover config --share DIR`). Each writes its experiments to its own subfolder there; a question that one
 computer has confirmed or refuted is not asked again by another, and `discover report OUT --share DIR` shows

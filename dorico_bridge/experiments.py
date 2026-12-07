@@ -125,6 +125,10 @@ class Unavailable(D.AgentUnavailable):
     """Dorico, the bridge or the agent cannot be used: the run stops (questions are not marked as tried)."""
 
 
+class Stopped(Exception):
+    """The run's end (time, STOP file) came while it waited in the middle of a question."""
+
+
 class Lab:
     """
     Runs experiments. hs: a dorico_bridge.live.Hammerspoon. fixtures: folder with F*.dorico. work: folder for
@@ -242,8 +246,22 @@ class Lab:
                 shutil.rmtree(p, ignore_errors=True)
 
     # -- the free-time rule
+    def screen_locked(self):
+        """True while macOS shows the screen saver or the lock screen: Dorico does not open projects then."""
+        try:
+            return bool(self.hs.call(
+                "(function() local p = hs.caffeinate.sessionProperties() or {}; "
+                "return p.CGSSessionScreenIsLocked == true or "
+                "hs.application.get('com.apple.ScreenSaver.Engine') ~= nil end)()", 15))
+        except Exception:  # noqa: BLE001 - unknown: let the experiment say what is wrong
+            return False
+
     def user_busy(self):
-        """Why Dorico is not free (another agent's reservation, or a project of the user's open), or None."""
+        """Why Dorico is not free (the screen locked, another agent's reservation, a project of the user's
+        open), or None."""
+        if self.screen_locked():
+            return ("the screen is locked or the screen saver is on (Dorico does not open projects then); "
+                    "the run goes on when the screen is unlocked")
         try:
             if self.hs.state() == "paused":
                 return "the bridge is paused in the menu bar"
@@ -510,8 +528,10 @@ class LiveDiscovery:
     """Questions -> experiments -> conclusions, recorded in out/experiments.jsonl and out/report.md/html.
     share: an optional folder that several computers write to (each its own subfolder), so that one does not
     repeat what another already concluded."""
-    def __init__(self, agent, lab, questions, out, budget=4, share=None, seed=None, log=None, status=None):
+    def __init__(self, agent, lab, questions, out, budget=4, share=None, seed=None, log=None, status=None,
+                 keep_awake=False):
         self.agent, self.lab, self.out, self.budget, self.share = agent, lab, out, budget, share
+        self.keep_awake = keep_awake
         self.questions = list(questions)
         self.rnd = random.Random(seed)
         self._print = log
@@ -635,6 +655,7 @@ class LiveDiscovery:
         if resumed:
             self.log("resuming %d interrupted question(s)" % len(resumed))
         why = None
+        awake = self._keep_awake() if todo else None
         with D.stop_on_sigterm():
             try:
                 if todo:
@@ -651,6 +672,8 @@ class LiveDiscovery:
                     self.status("running")
             except (KeyboardInterrupt, SystemExit):
                 why = "stopped (interrupted)"
+            except Stopped:
+                pass
             except Unavailable as e:
                 self.failed = str(e)
                 self.log("FAILED: %s" % e)
@@ -660,11 +683,29 @@ class LiveDiscovery:
                 self.log("FAILED (bug in dorico-bridge, please report): %s\n%s" % (self.failed, traceback.format_exc()))
             finally:
                 why = why or (self.failed and "failed: " + self.failed) or stop() or "done"
+                if awake:
+                    awake.terminate()
                 self.agent.unload()
                 self.report(finished=why)
                 self.status("failed" if self.failed else "finished", why)
                 self.log("end (%s): %s" % (why, self.stats))
         return self.stats
+
+    def _keep_awake(self):
+        """macOS, when asked (keep_awake): no screen saver and no lock while the run goes on (`caffeinate -d`,
+        ended with the run). The computer then stays unlocked."""
+        if not self.keep_awake:
+            return None
+        if sys.platform != "darwin":
+            self.log("keep_awake: only on macOS; ignored")
+            return None
+        try:
+            p = subprocess.Popen(["caffeinate", "-d", "-i", "-w", str(os.getpid())])
+        except OSError as e:
+            self.log("keep_awake: caffeinate did not start (%s); the screen saver may pause the run" % e)
+            return None
+        self.log("keeping the screen awake while the run goes on (no screen saver, no lock)")
+        return p
 
     def one(self, q, stop):
         self.stats["questions"] += 1
@@ -687,7 +728,7 @@ class LiveDiscovery:
         experiments = len(earlier)
         try:
             self._ask_loop(q, stop, msgs, steps, experiments)
-        except (KeyboardInterrupt, SystemExit, Unavailable):
+        except (KeyboardInterrupt, SystemExit, Unavailable, Stopped):
             self._record(q, "interrupted", None, steps)
             self.log("  -> interrupted (%d experiments kept)" % len(steps))
             raise
@@ -725,21 +766,7 @@ class LiveDiscovery:
                     continue
                 experiments += 1
                 self.stats["experiments"] += 1
-                try:
-                    if act["action"] == "command":
-                        if not act["command"]:
-                            raise ValueError("COMMAND: missing")
-                        res = self.lab.command_experiment(act["fixture"] or "F02", act["command"], act["select"])
-                    else:
-                        res = self.lab.edit_experiment(act["fixture"] or "F02", act["code"])
-                except Unavailable:
-                    raise
-                except (TimeoutError, RuntimeError) as e:                # Dorico or the bridge, not the agent
-                    if re.search(r"TIMEOUT|could not open|PAUSED|Remote Control|not running", str(e)):
-                        raise Unavailable("Dorico or the bridge stopped working during an experiment: %s" % e)
-                    res = {"ok": False, "kind": act["action"], "error": "%s: %s" % (type(e).__name__, e)}
-                except Exception as e:  # noqa: BLE001 - a failed experiment is a result for the agent
-                    res = {"ok": False, "kind": act["action"], "error": "%s: %s" % (type(e).__name__, e)}
+                res = self._experiment(act, stop)
                 self.log("  %s experiment on %s: %s" % (act["action"], act["fixture"] or "F02",
                          "ok" if res.get("ok") else res.get("error")))
                 steps.append({"action": act, "result": res})
@@ -748,6 +775,28 @@ class LiveDiscovery:
             else:
                 reply = "Unknown action %r." % act["action"]
             msgs.append({"role": "user", "content": reply[:12000]})
+
+    def _experiment(self, act, stop):
+        """One experiment. The screen locked while it ran: wait for the unlock and run it again."""
+        while True:
+            try:
+                if act["action"] == "command":
+                    if not act["command"]:
+                        raise ValueError("COMMAND: missing")
+                    return self.lab.command_experiment(act["fixture"] or "F02", act["command"], act["select"])
+                return self.lab.edit_experiment(act["fixture"] or "F02", act["code"])
+            except Unavailable:
+                raise
+            except (TimeoutError, RuntimeError) as e:                # Dorico or the bridge, not the agent
+                if not re.search(r"TIMEOUT|could not open|PAUSED|Remote Control|not running", str(e)):
+                    return {"ok": False, "kind": act["action"], "error": "%s: %s" % (type(e).__name__, e)}
+                if not self.lab.screen_locked():
+                    raise Unavailable("Dorico or the bridge stopped working during an experiment: %s" % e)
+                self.log("  the screen got locked during the experiment; it runs again after the unlock")
+                if not self.wait_for_dorico(stop):
+                    raise Stopped()
+            except Exception as e:  # noqa: BLE001 - a failed experiment is a result for the agent
+                return {"ok": False, "kind": act["action"], "error": "%s: %s" % (type(e).__name__, e)}
 
     def _journal(self, q, act, res):
         """Every experiment as soon as it is done (nothing is lost if the run stops)."""

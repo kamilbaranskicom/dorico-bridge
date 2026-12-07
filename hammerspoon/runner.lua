@@ -242,6 +242,8 @@ local function dMenu()
       dSetConf({ corpus = list })
     end
   end }
+  items[#items + 1] = { title = "Keep the screen awake during experiments", checked = c.keep_awake == true,
+    fn = function() dSetConf({ keep_awake = not (c.keep_awake == true) }) end }
   local untilNow = c["until"] or "none"
   local times = {}
   local function opt(label, value)

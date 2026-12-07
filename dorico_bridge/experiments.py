@@ -266,9 +266,33 @@ class Lab:
         except Exception:  # noqa: BLE001 - unknown: let the experiment say what is wrong
             return False
 
+    def _probe(self):
+        """One job instead of two: {"locked": bool, "projects": [...]} (None if the bridge cannot say)."""
+        try:
+            r = self.hs.call(
+                "(function() local p = hs.caffeinate.sessionProperties() or {}; local t = {}; "
+                "if DB.app() then for _, x in ipairs(DB.projects()) do t[#t + 1] = x.name end end; "
+                "return {locked = (p.CGSSessionScreenIsLocked == true or "
+                "hs.application.get('com.apple.ScreenSaver.Engine') ~= nil), projects = t} end)()", 20)
+            return r if isinstance(r, dict) and "locked" in r else None
+        except Exception:  # noqa: BLE001
+            return None
+
     def user_busy(self):
         """Why Dorico is not free (the screen locked, another agent's reservation, a project of the user's
         open), or None."""
+        probe = self._probe()
+        if probe is not None:
+            if probe["locked"]:
+                return ("the screen is locked or the screen saver is on (Dorico does not open projects then); "
+                        "the run goes on when the screen is unlocked")
+            if self.hs.state() == "paused":
+                return "the bridge is paused in the menu bar"
+            l = self.hs.lease()
+            if l and l.get("owner") != self.hs.owner:
+                return "reserved by %s (%s)" % (l["owner"], l.get("task", "?"))
+            others = [p for p in probe.get("projects") or [] if not p.startswith("exp-")]
+            return "the user has %s open in Dorico" % ", ".join(others[:3]) if others else None
         if self.screen_locked():
             return ("the screen is locked or the screen saver is on (Dorico does not open projects then); "
                     "the run goes on when the screen is unlocked")
@@ -348,6 +372,21 @@ class Lab:
             return {"text": "did not close correctly", "button": "Discard All"}
         return None
 
+    def after_command(self):
+        """One job: is Dorico still running, and Escape any dialog a command opened. Returns (alive, closed)."""
+        try:
+            r = self.hs.call(
+                "(function() if not DB.app() then return {alive = false, n = 0} end; local n = 0; "
+                "for _, w in ipairs(DB.app():allWindows()) do if not DB.projectName(w:title() or '') then n = n + 1 end end; "
+                "if n > 0 then hs.eventtap.keyStroke({}, 'escape', 0, DB.app()); DB.sleep(0.5) end; "
+                "return {alive = true, n = n} end)()", 20)
+            if isinstance(r, dict) and "alive" in r:
+                return bool(r["alive"]), int(r.get("n") or 0)
+        except Exception:  # noqa: BLE001
+            pass
+        alive = self.dorico_running()
+        return alive, (self._close_dialogs() if alive else 0)
+
     def dorico_running(self):
         """Is Dorico's process there (after a command: did it crash)?"""
         try:
@@ -397,7 +436,10 @@ class Lab:
 
     def _log_errors(self, mark):
         try:
-            text = self.hs.call("DB.logErrors(DB.logSince(%d))" % int(mark), 30) or []
+            if getattr(self.hs, "direct", None) and self.hs.direct():
+                text = self.hs.log_errors_in(self.hs.log_since(mark))
+            else:
+                text = self.hs.call("DB.logErrors(DB.logSince(%d))" % int(mark), 30) or []
         except Exception:  # noqa: BLE001
             return []
         noise = ("invalid proofers examination", "NudgeController", "Missing content")
@@ -407,7 +449,10 @@ class Lab:
         """{command: milliseconds} from Dorico's log since mark (notifyPostCommandExecute lines). A command
         that ran in a few ms and changed nothing probably acts on something else (note input, the view)."""
         try:
-            text = self.hs.call("DB.logSince(%d)" % int(mark), 30)
+            if getattr(self.hs, "direct", None) and self.hs.direct():
+                text = self.hs.log_since(mark)
+            else:
+                text = self.hs.call("DB.logSince(%d)" % int(mark), 30)
         except Exception:  # noqa: BLE001
             return {}
         text = text if isinstance(text, str) else "\n".join(text) if isinstance(text, list) else ""
@@ -437,7 +482,7 @@ class Lab:
             before = os.path.join(d, "before.dorico")
             shutil.copy2(work, before)
             mark = self.hs.log_mark()
-            ok, text = self.hs.command(*cmds, wait=30)
+            ok, text = self.hs.command(*cmds, wait=30, via="remote")
             res["dorico"] = text.strip()[:600]
             n = self._close_dialogs()
             if n:
@@ -451,6 +496,10 @@ class Lab:
         res["diff"] = two_member_diff(before, work)
         res["ok"] = True
         return res
+
+    def bench(self, fixture):
+        """A copy of the fixture kept open in Dorico for many command experiments in a row (see Bench)."""
+        return Bench(self, fixture)
 
     def normalized(self, fixture):
         """The fixture as Dorico itself saves it (cached for this Lab). Dorico rewrites some records the first
@@ -513,6 +562,131 @@ def user_questions(paths=(), texts=()):
                 out += [{"id": "user", "question": l.strip(), "priority": True} for l in f
                         if l.strip() and not l.startswith("#")]
     return out
+
+
+_BENCH_IGNORE = re.compile(r"/idGenerators/|/info/|/lastSaved")
+
+
+class Bench:
+    """
+    Fast command experiments: one copy of a fixture stays open in Dorico (opened once, about 5 s). Each
+    experiment prepares its context (mode, selection, items created for it), saves, runs the command, saves
+    again and compares the two saves; then Edit.Undo (once, plus once per item created) puts the copy back. If
+    the copy is not back where it started (anything but id counters and dates differs), or a dialog was
+    closed, or Dorico quit, the next experiment starts from a fresh copy. About 20 s per experiment instead of
+    about a minute with a fresh copy each time. The caller holds the reservation (hs.session) around the run.
+    """
+    def __init__(self, lab, fixture):
+        self.lab, self.hs, self.fixture = lab, lab.hs, fixture
+        self.work = self.base = self.name = None
+        self.reopened = 0
+        self.wait = 8          # s to wait for a command in Dorico's log: commands run in ms; one that does not
+                               # run in the context is never logged, and waiting longer only slows the sweep
+
+    def _snap(self, name):
+        p = os.path.join(os.path.dirname(self.work), name + ".dorico")
+        shutil.copy2(self.work, p)
+        return p
+
+    def open(self):
+        if self.name:
+            self.hs.close_all(discard=[self.name])
+        src = self.lab.fixture(self.fixture)
+        d = self.lab._new_dir("bench")
+        self.name = "exp-" + os.path.basename(d)[4:]
+        self.work = self.lab._open_copy(src, d, self.name)
+        self.open_dialogs = self.lab.open_dialogs
+        ok, text = self.hs.save()
+        if not ok:
+            raise RuntimeError("could not save the copy first: %s" % text)
+        time.sleep(0.5)
+        self.base = self._snap("base")
+        self.reopened += 1
+
+    def close(self):
+        if self.name:
+            self.hs.close_all(discard=[self.name])
+            self.name = None
+
+    def _send(self, cmds):
+        """Send commands through the Remote Control API without waiting for them in the log (context and undo
+        steps: they are checked by the saves around the experiment). Returns the answers, e.g. "kOK kOK"."""
+        if not cmds:
+            return ""
+        try:
+            res = self.hs.remote([{"command": c} for c in cmds], timeout=40)
+            codes = [(r or {}).get("detail") or (r or {}).get("code") or "?" for r in res]
+            if "kCommandNotAllowed" in codes:          # editing commands need Dorico active (LIVE-18)
+                self.hs.run("DB.activate(); return 1", 20)
+                res = self.hs.remote([{"command": c} for c in cmds], timeout=40)
+                codes = [(r or {}).get("detail") or (r or {}).get("code") or "?" for r in res]
+            return " ".join(codes)
+        except Exception as e:  # noqa: BLE001 - the saves show what happened
+            return "error: %s" % e
+
+    def clean(self):
+        """Is the open copy where it started (ignoring id counters and dates)?"""
+        for m in ("score.dtn", "scorelibrary.dtn"):           # playback/printing state and dates aside
+            try:
+                lines = tree_diff(self.base, self.work, m)
+            except KeyError:
+                continue
+            if any(not _BENCH_IGNORE.search(_path(l)) and not any(x in _path(l) for x in DIFF_IGNORE) for l in lines):
+                return False
+        return True
+
+    def experiment(self, commands, select=(), setup=(), creates=0):
+        """Like Lab.command_experiment, on the open copy. creates: how many undo steps the context's own
+        commands add (items created for the experiment)."""
+        for c in list(select or []) + list(commands):
+            why = self.lab.allowed(c)
+            if why:
+                return {"ok": False, "error": why}
+        if not self.name:
+            self.open()
+        res = {"ok": False, "kind": "command", "fixture": self.fixture, "commands": list(setup) + list(select) +
+               list(commands), "dir": os.path.dirname(self.work), "bench": True}
+        if self.open_dialogs and self.reopened == 1:
+            res["open_dialogs"] = self.open_dialogs
+        res["context"] = self._send(list(setup) + list(select))
+        ok, text = self.hs.save()
+        if not ok:
+            res["error"] = "could not save before the command: %s" % text
+            self.name = None
+            return res
+        before = self._snap("before")
+        mark = self.hs.log_mark()
+        ok, text = self.hs.command(*commands, wait=self.wait, via="remote")
+        res["dorico"] = text.strip()[:600]
+        alive, n = self.lab.after_command()
+        if not alive:
+            self.name = None                                   # the copy is gone with Dorico
+            res.update(ok=True, crashed=True)
+            return res
+        if n:
+            res["dialogs"] = n
+            self.lab.dialogs.update(c.split("?", 1)[0] for c in commands)
+        ok2, text2 = self.hs.save()
+        res["saved"] = ok2
+        res["log_errors"] = self.lab._log_errors(mark)
+        res["ms"] = self.lab._timings(mark)
+        time.sleep(0.3)
+        after = self._snap("after")
+        res["diff"] = two_member_diff(before, after)
+        res["ok"] = True
+        # put the copy back
+        if n:
+            self.open()
+            return res
+        self._send(["Edit.Undo"] * (1 + int(creates or 0)))
+        self.hs.save()
+        time.sleep(0.3)
+        if self.clean():
+            self.base = self._snap("base")                     # counters may stay raised: the new start
+        else:
+            res["reopened"] = True
+            self.open()
+        return res
 
 
 def spec_questions(spec):

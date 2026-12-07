@@ -124,12 +124,13 @@ local function lastLine(path)
 end
 
 -- what each kind of run is called, and its log
-local MODES = { run = "file-format discover", live = "experiments in Dorico", sweep = "command sweep in Dorico" }
+local MODES = { run = "file-format discover", live = "experiments in Dorico", sweep = "command sweep in Dorico",
+  describe = "description of sweep results" }
 local function dLogOf(st) return st and st.out and (st.out .. "/" .. (st.mode == "live" and "live" or st.mode == "sweep" and "sweep" or "discover") .. ".log") end
 
 local function dStart(agent, mode)
   mode = (mode == true and "live") or mode or "run"
-  local live = mode ~= "run"
+  local live = mode == "live" or mode == "sweep"
   local c = dConf()
   if not c.python then
     dNotify("set it up once in Terminal: dorico-bridge discover config --corpus FOLDER")
@@ -222,19 +223,21 @@ local function dMenu()
           n2, l2, st.updated or "?"), disabled = true }
       end
     end
-    local start, live, sweep = {}, {}, {}
+    local start, live, sweep, describe = {}, {}, {}, {}
     for _, n in ipairs(dAgents()) do
       start[#start + 1] = { title = n, fn = function() dStart(n, "run") end }
       live[#live + 1] = { title = n, fn = function() dStart(n, "live") end }
       sweep[#sweep + 1] = { title = n, fn = function() dStart(n, "sweep") end }
+      describe[#describe + 1] = { title = n, fn = function() dStart(n, "describe") end }
     end
     if #start == 0 then
       start = { { title = "No agents: copy examples/agents.json to ~/.dorico-bridge/", disabled = true } }
-      live, sweep = start, start
+      live, sweep, describe = start, start, start
     end
     items[#items + 1] = { title = "Start with agent (file format)", menu = start }
     items[#items + 1] = { title = "Experiments in Dorico with agent", menu = live }
-    items[#items + 1] = { title = "Sweep Dorico commands with agent", menu = sweep }
+    items[#items + 1] = { title = "Sweep Dorico commands (fast; the agent answers dialogs)", menu = sweep }
+    items[#items + 1] = { title = "Describe sweep results with agent (no Dorico)", menu = describe }
   end
   if st and st.out then
     items[#items + 1] = { title = "Open the report", fn = function()      -- HTML: .md may belong to any app

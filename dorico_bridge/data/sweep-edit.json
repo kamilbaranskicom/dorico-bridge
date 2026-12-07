@@ -1,6 +1,6 @@
 {
  "version": 1,
- "about": "Commands of Dorico 6.2 that edit a project, have no required parameters and open no dialog, each run once on a copy of fixture F10 in one context. Written by Claude Code from Dorico's Remote Control command list; extend it with more contexts (selections, modes) and parameter values as results show what is needed.",
+ "about": "Commands of Dorico 6.2 that edit a project, have no required parameters and open no dialog, each run once on a copy of fixture F10 in one context. Written by Claude Code from Dorico's Remote Control command list; extend it with more contexts (selections, modes) and parameter values as results show what is needed. Pass 2 (added 7 December 2026): each command that changed nothing or did not run in pass 1 is tried in the other contexts (top notes, chord symbols, a created dynamic, nothing selected, Engrave mode).",
  "dorico": "6.2.40",
  "fixture": "F10",
  "contexts": {
@@ -35,6 +35,49 @@
    "mode": "setup",
    "select": [],
    "about": "Setup mode, nothing selected"
+  },
+  "top-notes": {
+   "mode": "write",
+   "select": [
+    "Edit.SelectAll",
+    "Filter.NotesInChordsFromTop1"
+   ],
+   "about": "single notes and the top note of each chord"
+  },
+  "chord-symbols": {
+   "mode": "write",
+   "select": [
+    "Edit.SelectAll",
+    "Filter.ChordSymbols"
+   ],
+   "about": "all chord symbols"
+  },
+  "dynamics": {
+   "mode": "write",
+   "setup": [
+    "Edit.SelectAll",
+    "Filter.NotesAndChords",
+    "NoteInput.CreateDynamic?Definition=mf"
+   ],
+   "select": [
+    "Edit.SelectAll",
+    "Filter.Dynamics"
+   ],
+   "creates": 1,
+   "about": "an mf dynamic created on every staff first, then all dynamics selected"
+  },
+  "engrave-notes": {
+   "mode": "engrave",
+   "select": [
+    "Edit.SelectAll",
+    "Filter.NotesAndChords"
+   ],
+   "about": "all notes and chords in Engrave mode"
+  },
+  "engrave-none": {
+   "mode": "engrave",
+   "select": [],
+   "about": "Engrave mode, nothing selected"
   }
  },
  "tasks": [
@@ -1501,6 +1544,4570 @@
    "display": "Move Player Up",
    "context": "setup",
    "area": "Setup"
+  },
+  {
+   "command": "Edit.AddAngledLineToOttavaLine",
+   "display": "Add Angle to Octave Line",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddAngledLineToOttavaLine",
+   "display": "Add Angle to Octave Line",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddAngledLineToOttavaLine",
+   "display": "Add Angle to Octave Line",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddAngledLineToOttavaLine",
+   "display": "Add Angle to Octave Line",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddAngledLineToOttavaLine",
+   "display": "Add Angle to Octave Line",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddBarNumberChange",
+   "display": "Add Bar Number Change",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddBarNumberChange",
+   "display": "Add Bar Number Change",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddBarNumberChange",
+   "display": "Add Bar Number Change",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddBarNumberChange",
+   "display": "Add Bar Number Change",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddBarNumberChange",
+   "display": "Add Bar Number Change",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddBarNumbersToSelection",
+   "display": "Add Bar Numbers to Selection",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddBarNumbersToSelection",
+   "display": "Add Bar Numbers to Selection",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddBarNumbersToSelection",
+   "display": "Add Bar Numbers to Selection",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddBarNumbersToSelection",
+   "display": "Add Bar Numbers to Selection",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddBarNumbersToSelection",
+   "display": "Add Bar Numbers to Selection",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddChordSymbolsToSelection",
+   "display": "Add Chord Symbols to Selection",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddChordSymbolsToSelection",
+   "display": "Add Chord Symbols to Selection",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddChordSymbolsToSelection",
+   "display": "Add Chord Symbols to Selection",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddChordSymbolsToSelection",
+   "display": "Add Chord Symbols to Selection",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddChordSymbolsToSelection",
+   "display": "Add Chord Symbols to Selection",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddCornerToOttavaLine",
+   "display": "Add Corner to Octave Line",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddCornerToOttavaLine",
+   "display": "Add Corner to Octave Line",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddCornerToOttavaLine",
+   "display": "Add Corner to Octave Line",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddCornerToOttavaLine",
+   "display": "Add Corner to Octave Line",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddCornerToOttavaLine",
+   "display": "Add Corner to Octave Line",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToHalf",
+   "display": "Add Change to 1/2",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToHalf",
+   "display": "Add Change to 1/2",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToHalf",
+   "display": "Add Change to 1/2",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToHalf",
+   "display": "Add Change to 1/2",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToHalf",
+   "display": "Add Change to 1/2",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToOne",
+   "display": "Add Change to 1",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToOne",
+   "display": "Add Change to 1",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToOne",
+   "display": "Add Change to 1",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToOne",
+   "display": "Add Change to 1",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToOne",
+   "display": "Add Change to 1",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToQuarter",
+   "display": "Add Change to 1/4",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToQuarter",
+   "display": "Add Change to 1/4",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToQuarter",
+   "display": "Add Change to 1/4",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToQuarter",
+   "display": "Add Change to 1/4",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToQuarter",
+   "display": "Add Change to 1/4",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToThreeQuarters",
+   "display": "Add Change to 3/4",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToThreeQuarters",
+   "display": "Add Change to 3/4",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToThreeQuarters",
+   "display": "Add Change to 3/4",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToThreeQuarters",
+   "display": "Add Change to 3/4",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToThreeQuarters",
+   "display": "Add Change to 3/4",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineRetake",
+   "display": "Add Retake",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineRetake",
+   "display": "Add Retake",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineRetake",
+   "display": "Add Retake",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineRetake",
+   "display": "Add Retake",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddPedalLineRetake",
+   "display": "Add Retake",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddSegmentToRepeatEndingLine",
+   "display": "Add To Repeat Ending",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddSegmentToRepeatEndingLine",
+   "display": "Add To Repeat Ending",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddSegmentToRepeatEndingLine",
+   "display": "Add To Repeat Ending",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddSegmentToRepeatEndingLine",
+   "display": "Add To Repeat Ending",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddSegmentToRepeatEndingLine",
+   "display": "Add To Repeat Ending",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddStaffAbove",
+   "display": "Add Staff Above",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddStaffAbove",
+   "display": "Add Staff Above",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddStaffAbove",
+   "display": "Add Staff Above",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddStaffAbove",
+   "display": "Add Staff Above",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddStaffAbove",
+   "display": "Add Staff Above",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddStaffBelow",
+   "display": "Add Staff Below",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddStaffBelow",
+   "display": "Add Staff Below",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddStaffBelow",
+   "display": "Add Staff Below",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddStaffBelow",
+   "display": "Add Staff Below",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AddStaffBelow",
+   "display": "Add Staff Below",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AlignDynamics",
+   "display": "Align Dynamics",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AlignDynamics",
+   "display": "Align Dynamics",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AlignDynamics",
+   "display": "Align Dynamics",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AlignDynamics",
+   "display": "Align Dynamics",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.AlignDynamics",
+   "display": "Align Dynamics",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.BeamTogether",
+   "display": "Beam Together",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.BeamTogether",
+   "display": "Beam Together",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.BeamTogether",
+   "display": "Beam Together",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.BeamTogether",
+   "display": "Beam Together",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.BeamTogether",
+   "display": "Beam Together",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CalculateHarpPedal",
+   "display": "Calculate Harp Pedals",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CalculateHarpPedal",
+   "display": "Calculate Harp Pedals",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CalculateHarpPedal",
+   "display": "Calculate Harp Pedals",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CalculateHarpPedal",
+   "display": "Calculate Harp Pedals",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CalculateHarpPedal",
+   "display": "Calculate Harp Pedals",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeStaffTextToSystemText",
+   "display": "Change Text to System Text",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeStaffTextToSystemText",
+   "display": "Change Text to System Text",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeStaffTextToSystemText",
+   "display": "Change Text to System Text",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeStaffTextToSystemText",
+   "display": "Change Text to System Text",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeStaffTextToSystemText",
+   "display": "Change Text to System Text",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem1",
+   "display": "Change Voice to Down-stem Voice 1",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem1",
+   "display": "Change Voice to Down-stem Voice 1",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem1",
+   "display": "Change Voice to Down-stem Voice 1",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem1",
+   "display": "Change Voice to Down-stem Voice 1",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem1",
+   "display": "Change Voice to Down-stem Voice 1",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem2",
+   "display": "Change Voice to Down-stem Voice 2",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem2",
+   "display": "Change Voice to Down-stem Voice 2",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem2",
+   "display": "Change Voice to Down-stem Voice 2",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem2",
+   "display": "Change Voice to Down-stem Voice 2",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem2",
+   "display": "Change Voice to Down-stem Voice 2",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem3",
+   "display": "Change Voice to Down-stem Voice 3",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem3",
+   "display": "Change Voice to Down-stem Voice 3",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem3",
+   "display": "Change Voice to Down-stem Voice 3",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem3",
+   "display": "Change Voice to Down-stem Voice 3",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem3",
+   "display": "Change Voice to Down-stem Voice 3",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem4",
+   "display": "Change Voice to Down-stem Voice 4",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem4",
+   "display": "Change Voice to Down-stem Voice 4",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem4",
+   "display": "Change Voice to Down-stem Voice 4",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem4",
+   "display": "Change Voice to Down-stem Voice 4",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem4",
+   "display": "Change Voice to Down-stem Voice 4",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash1",
+   "display": "Change Voice to Down-stem Slash Voice 1",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash1",
+   "display": "Change Voice to Down-stem Slash Voice 1",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash1",
+   "display": "Change Voice to Down-stem Slash Voice 1",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash1",
+   "display": "Change Voice to Down-stem Slash Voice 1",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash1",
+   "display": "Change Voice to Down-stem Slash Voice 1",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash2",
+   "display": "Change Voice to Down-stem Slash Voice 2",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash2",
+   "display": "Change Voice to Down-stem Slash Voice 2",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash2",
+   "display": "Change Voice to Down-stem Slash Voice 2",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash2",
+   "display": "Change Voice to Down-stem Slash Voice 2",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash2",
+   "display": "Change Voice to Down-stem Slash Voice 2",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToNext",
+   "display": "Change Voice to Next Voice on Staff",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToNext",
+   "display": "Change Voice to Next Voice on Staff",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToNext",
+   "display": "Change Voice to Next Voice on Staff",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToNext",
+   "display": "Change Voice to Next Voice on Staff",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToNext",
+   "display": "Change Voice to Next Voice on Staff",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToPrevious",
+   "display": "Change Voice to Previous Voice on Staff",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToPrevious",
+   "display": "Change Voice to Previous Voice on Staff",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToPrevious",
+   "display": "Change Voice to Previous Voice on Staff",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToPrevious",
+   "display": "Change Voice to Previous Voice on Staff",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToPrevious",
+   "display": "Change Voice to Previous Voice on Staff",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash1",
+   "display": "Change Voice to stemless Slash Voice 1",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash1",
+   "display": "Change Voice to stemless Slash Voice 1",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash1",
+   "display": "Change Voice to stemless Slash Voice 1",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash1",
+   "display": "Change Voice to stemless Slash Voice 1",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash1",
+   "display": "Change Voice to stemless Slash Voice 1",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash2",
+   "display": "Change Voice to stemless Slash Voice 2",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash2",
+   "display": "Change Voice to stemless Slash Voice 2",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash2",
+   "display": "Change Voice to stemless Slash Voice 2",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash2",
+   "display": "Change Voice to stemless Slash Voice 2",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash2",
+   "display": "Change Voice to stemless Slash Voice 2",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem1",
+   "display": "Change Voice to Up-stem Voice 1",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem1",
+   "display": "Change Voice to Up-stem Voice 1",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem1",
+   "display": "Change Voice to Up-stem Voice 1",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem1",
+   "display": "Change Voice to Up-stem Voice 1",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem1",
+   "display": "Change Voice to Up-stem Voice 1",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem2",
+   "display": "Change Voice to Up-stem Voice 2",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem2",
+   "display": "Change Voice to Up-stem Voice 2",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem2",
+   "display": "Change Voice to Up-stem Voice 2",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem2",
+   "display": "Change Voice to Up-stem Voice 2",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem2",
+   "display": "Change Voice to Up-stem Voice 2",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem3",
+   "display": "Change Voice to Up-stem Voice 3",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem3",
+   "display": "Change Voice to Up-stem Voice 3",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem3",
+   "display": "Change Voice to Up-stem Voice 3",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem3",
+   "display": "Change Voice to Up-stem Voice 3",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem3",
+   "display": "Change Voice to Up-stem Voice 3",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem4",
+   "display": "Change Voice to Up-stem Voice 4",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem4",
+   "display": "Change Voice to Up-stem Voice 4",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem4",
+   "display": "Change Voice to Up-stem Voice 4",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem4",
+   "display": "Change Voice to Up-stem Voice 4",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem4",
+   "display": "Change Voice to Up-stem Voice 4",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash1",
+   "display": "Change Voice to Up-stem Slash Voice 1",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash1",
+   "display": "Change Voice to Up-stem Slash Voice 1",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash1",
+   "display": "Change Voice to Up-stem Slash Voice 1",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash1",
+   "display": "Change Voice to Up-stem Slash Voice 1",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash1",
+   "display": "Change Voice to Up-stem Slash Voice 1",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash2",
+   "display": "Change Voice to Up-stem Slash Voice 2",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash2",
+   "display": "Change Voice to Up-stem Slash Voice 2",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash2",
+   "display": "Change Voice to Up-stem Slash Voice 2",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash2",
+   "display": "Change Voice to Up-stem Slash Voice 2",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash2",
+   "display": "Change Voice to Up-stem Slash Voice 2",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearMultiNoteTremolo",
+   "display": "Remove Multi-note Tremolo",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearMultiNoteTremolo",
+   "display": "Remove Multi-note Tremolo",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearMultiNoteTremolo",
+   "display": "Remove Multi-note Tremolo",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearMultiNoteTremolo",
+   "display": "Remove Multi-note Tremolo",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearMultiNoteTremolo",
+   "display": "Remove Multi-note Tremolo",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearNoteheadSetOverride",
+   "display": "Reset to Default Notehead",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearNoteheadSetOverride",
+   "display": "Reset to Default Notehead",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearNoteheadSetOverride",
+   "display": "Reset to Default Notehead",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearNoteheadSetOverride",
+   "display": "Reset to Default Notehead",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearNoteheadSetOverride",
+   "display": "Reset to Default Notehead",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearSingleNoteTremolo",
+   "display": "Remove Single-note Tremolo",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearSingleNoteTremolo",
+   "display": "Remove Single-note Tremolo",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearSingleNoteTremolo",
+   "display": "Remove Single-note Tremolo",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearSingleNoteTremolo",
+   "display": "Remove Single-note Tremolo",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClearSingleNoteTremolo",
+   "display": "Remove Single-note Tremolo",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefAfterBarline",
+   "display": "After Barline",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefAfterBarline",
+   "display": "After Barline",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefAfterBarline",
+   "display": "After Barline",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefAfterBarline",
+   "display": "After Barline",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefAfterBarline",
+   "display": "After Barline",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefAfterGraceNotes",
+   "display": "After Grace Notes",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefAfterGraceNotes",
+   "display": "After Grace Notes",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefAfterGraceNotes",
+   "display": "After Grace Notes",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefAfterGraceNotes",
+   "display": "After Grace Notes",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefAfterGraceNotes",
+   "display": "After Grace Notes",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefResetPosition",
+   "display": "Reset Clef Position",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefResetPosition",
+   "display": "Reset Clef Position",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefResetPosition",
+   "display": "Reset Clef Position",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefResetPosition",
+   "display": "Reset Clef Position",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ClefResetPosition",
+   "display": "Reset Clef Position",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelThreeLines",
+   "display": "Accelerando (Three Lines)",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelThreeLines",
+   "display": "Accelerando (Three Lines)",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelThreeLines",
+   "display": "Accelerando (Three Lines)",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelThreeLines",
+   "display": "Accelerando (Three Lines)",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelThreeLines",
+   "display": "Accelerando (Three Lines)",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelTwoLines",
+   "display": "Accelerando (Two Lines)",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelTwoLines",
+   "display": "Accelerando (Two Lines)",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelTwoLines",
+   "display": "Accelerando (Two Lines)",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelTwoLines",
+   "display": "Accelerando (Two Lines)",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelTwoLines",
+   "display": "Accelerando (Two Lines)",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallThreeLines",
+   "display": "Rallentando (Three Lines)",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallThreeLines",
+   "display": "Rallentando (Three Lines)",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallThreeLines",
+   "display": "Rallentando (Three Lines)",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallThreeLines",
+   "display": "Rallentando (Three Lines)",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallThreeLines",
+   "display": "Rallentando (Three Lines)",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallTwoLines",
+   "display": "Rallentando (Two Lines)",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallTwoLines",
+   "display": "Rallentando (Two Lines)",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallTwoLines",
+   "display": "Rallentando (Two Lines)",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallTwoLines",
+   "display": "Rallentando (Two Lines)",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallTwoLines",
+   "display": "Rallentando (Two Lines)",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateMarker",
+   "display": "Create Marker",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateMarker",
+   "display": "Create Marker",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateMarker",
+   "display": "Create Marker",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateMarker",
+   "display": "Create Marker",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreateMarker",
+   "display": "Create Marker",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegend",
+   "display": "Legend for All Instruments",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegend",
+   "display": "Legend for All Instruments",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegend",
+   "display": "Legend for All Instruments",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegend",
+   "display": "Legend for All Instruments",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegend",
+   "display": "Legend for All Instruments",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSelectedInstruments",
+   "display": "Legend for Selected Instruments",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSelectedInstruments",
+   "display": "Legend for Selected Instruments",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSelectedInstruments",
+   "display": "Legend for Selected Instruments",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSelectedInstruments",
+   "display": "Legend for Selected Instruments",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSelectedInstruments",
+   "display": "Legend for Selected Instruments",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSoundingInstruments",
+   "display": "Legend for Sounding Instruments",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSoundingInstruments",
+   "display": "Legend for Sounding Instruments",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSoundingInstruments",
+   "display": "Legend for Sounding Instruments",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSoundingInstruments",
+   "display": "Legend for Sounding Instruments",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSoundingInstruments",
+   "display": "Legend for Sounding Instruments",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CrossStaffAbove",
+   "display": "Cross to Staff Above",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CrossStaffAbove",
+   "display": "Cross to Staff Above",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CrossStaffAbove",
+   "display": "Cross to Staff Above",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CrossStaffAbove",
+   "display": "Cross to Staff Above",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CrossStaffAbove",
+   "display": "Cross to Staff Above",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CrossStaffReset",
+   "display": "Reset to Original Staff",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CrossStaffReset",
+   "display": "Reset to Original Staff",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CrossStaffReset",
+   "display": "Reset to Original Staff",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CrossStaffReset",
+   "display": "Reset to Original Staff",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.CrossStaffReset",
+   "display": "Reset to Original Staff",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DeleteInitialExplicitClefs",
+   "display": "Delete Initial Clefs",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DeleteInitialExplicitClefs",
+   "display": "Delete Initial Clefs",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DeleteInitialExplicitClefs",
+   "display": "Delete Initial Clefs",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DeleteInitialExplicitClefs",
+   "display": "Delete Initial Clefs",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DeleteInitialExplicitClefs",
+   "display": "Delete Initial Clefs",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DeleteTonalitySystem",
+   "display": "Delete Tonality System",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DeleteTonalitySystem",
+   "display": "Delete Tonality System",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DeleteTonalitySystem",
+   "display": "Delete Tonality System",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DeleteTonalitySystem",
+   "display": "Delete Tonality System",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DeleteTonalitySystem",
+   "display": "Delete Tonality System",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DuplicateTonalitySystem",
+   "display": "Duplicate Tonality System",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DuplicateTonalitySystem",
+   "display": "Duplicate Tonality System",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DuplicateTonalitySystem",
+   "display": "Duplicate Tonality System",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DuplicateTonalitySystem",
+   "display": "Duplicate Tonality System",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.DuplicateTonalitySystem",
+   "display": "Duplicate Tonality System",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.FilterSelectedInstruments",
+   "display": "Create Preset from Selection",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.FilterSelectedInstruments",
+   "display": "Create Preset from Selection",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.FilterSelectedInstruments",
+   "display": "Create Preset from Selection",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.FilterSelectedInstruments",
+   "display": "Create Preset from Selection",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.FilterSelectedInstruments",
+   "display": "Create Preset from Selection",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ForceStemletBeam",
+   "display": "Force Stemlet Beam",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ForceStemletBeam",
+   "display": "Force Stemlet Beam",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ForceStemletBeam",
+   "display": "Force Stemlet Beam",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ForceStemletBeam",
+   "display": "Force Stemlet Beam",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ForceStemletBeam",
+   "display": "Force Stemlet Beam",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.GroupDynamicsTogether",
+   "display": "Group Dynamics Together",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.GroupDynamicsTogether",
+   "display": "Group Dynamics Together",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.GroupDynamicsTogether",
+   "display": "Group Dynamics Together",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.GroupDynamicsTogether",
+   "display": "Group Dynamics Together",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.GroupDynamicsTogether",
+   "display": "Group Dynamics Together",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.GroupPlayingTechniques",
+   "display": "Group Playing Techniques",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.GroupPlayingTechniques",
+   "display": "Group Playing Techniques",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.GroupPlayingTechniques",
+   "display": "Group Playing Techniques",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.GroupPlayingTechniques",
+   "display": "Group Playing Techniques",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.GroupPlayingTechniques",
+   "display": "Group Playing Techniques",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.LinkElements",
+   "display": "Link Elements",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.LinkElements",
+   "display": "Link Elements",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.LinkElements",
+   "display": "Link Elements",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.LinkElements",
+   "display": "Link Elements",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.LinkElements",
+   "display": "Link Elements",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.MoveToStringAbove",
+   "display": "Move to String Above",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.MoveToStringAbove",
+   "display": "Move to String Above",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.MoveToStringAbove",
+   "display": "Move to String Above",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.MoveToStringAbove",
+   "display": "Move to String Above",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.MoveToStringAbove",
+   "display": "Move to String Above",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.MoveToStringBelow",
+   "display": "Move to String Below",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.MoveToStringBelow",
+   "display": "Move to String Below",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.MoveToStringBelow",
+   "display": "Move to String Below",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.MoveToStringBelow",
+   "display": "Move to String Below",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.MoveToStringBelow",
+   "display": "Move to String Below",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.NewTonalitySystem",
+   "display": "New Tonality System",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.NewTonalitySystem",
+   "display": "New Tonality System",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.NewTonalitySystem",
+   "display": "New Tonality System",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.NewTonalitySystem",
+   "display": "New Tonality System",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.NewTonalitySystem",
+   "display": "New Tonality System",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineMerge",
+   "display": "Merge Pedal Lines",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineMerge",
+   "display": "Merge Pedal Lines",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineMerge",
+   "display": "Merge Pedal Lines",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineMerge",
+   "display": "Merge Pedal Lines",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineMerge",
+   "display": "Merge Pedal Lines",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineRemoveNotch",
+   "display": "Remove Retake",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineRemoveNotch",
+   "display": "Remove Retake",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineRemoveNotch",
+   "display": "Remove Retake",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineRemoveNotch",
+   "display": "Remove Retake",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineRemoveNotch",
+   "display": "Remove Retake",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineSplit",
+   "display": "Split Pedal Lines",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineSplit",
+   "display": "Split Pedal Lines",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineSplit",
+   "display": "Split Pedal Lines",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineSplit",
+   "display": "Split Pedal Lines",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PedalLineSplit",
+   "display": "Split Pedal Lines",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropagateProperties",
+   "display": "Propagate Properties",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropagateProperties",
+   "display": "Propagate Properties",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropagateProperties",
+   "display": "Propagate Properties",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropagateProperties",
+   "display": "Propagate Properties",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropagateProperties",
+   "display": "Propagate Properties",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesSetGlobal",
+   "display": "Set Properties Globally",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesSetGlobal",
+   "display": "Set Properties Globally",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesSetGlobal",
+   "display": "Set Properties Globally",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesSetGlobal",
+   "display": "Set Properties Globally",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesSetGlobal",
+   "display": "Set Properties Globally",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesSetLocal",
+   "display": "Set Properties Locally",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesSetLocal",
+   "display": "Set Properties Locally",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesSetLocal",
+   "display": "Set Properties Locally",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesSetLocal",
+   "display": "Set Properties Locally",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesSetLocal",
+   "display": "Set Properties Locally",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesToggleGlobalLocal",
+   "display": "Toggle Set Properties Scope",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesToggleGlobalLocal",
+   "display": "Toggle Set Properties Scope",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesToggleGlobalLocal",
+   "display": "Toggle Set Properties Scope",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesToggleGlobalLocal",
+   "display": "Toggle Set Properties Scope",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.PropertiesToggleGlobalLocal",
+   "display": "Toggle Set Properties Scope",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveCornerOrAngledLineFromOttavaLine",
+   "display": "Remove Corner or Angle from Octave Line",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveCornerOrAngledLineFromOttavaLine",
+   "display": "Remove Corner or Angle from Octave Line",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveCornerOrAngledLineFromOttavaLine",
+   "display": "Remove Corner or Angle from Octave Line",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveCornerOrAngledLineFromOttavaLine",
+   "display": "Remove Corner or Angle from Octave Line",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveCornerOrAngledLineFromOttavaLine",
+   "display": "Remove Corner or Angle from Octave Line",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveFromDynamicGroup",
+   "display": "Remove Dynamic from Group",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveFromDynamicGroup",
+   "display": "Remove Dynamic from Group",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveFromDynamicGroup",
+   "display": "Remove Dynamic from Group",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveFromDynamicGroup",
+   "display": "Remove Dynamic from Group",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveFromDynamicGroup",
+   "display": "Remove Dynamic from Group",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemovePlayingTechniqueFromGroup",
+   "display": "Remove Playing Technique from group",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemovePlayingTechniqueFromGroup",
+   "display": "Remove Playing Technique from group",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemovePlayingTechniqueFromGroup",
+   "display": "Remove Playing Technique from group",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemovePlayingTechniqueFromGroup",
+   "display": "Remove Playing Technique from group",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemovePlayingTechniqueFromGroup",
+   "display": "Remove Playing Technique from group",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveRests",
+   "display": "Remove Rests",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveRests",
+   "display": "Remove Rests",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveRests",
+   "display": "Remove Rests",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveRests",
+   "display": "Remove Rests",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.RemoveRests",
+   "display": "Remove Rests",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetAppearance",
+   "display": "Reset Appearance",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetAppearance",
+   "display": "Reset Appearance",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetAppearance",
+   "display": "Reset Appearance",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetAppearance",
+   "display": "Reset Appearance",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetAppearance",
+   "display": "Reset Appearance",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetBeaming",
+   "display": "Reset Beaming",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetBeaming",
+   "display": "Reset Beaming",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetBeaming",
+   "display": "Reset Beaming",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetBeaming",
+   "display": "Reset Beaming",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetBeaming",
+   "display": "Reset Beaming",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetFiguredBass",
+   "display": "Reset Figured Bass",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetFiguredBass",
+   "display": "Reset Figured Bass",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetFiguredBass",
+   "display": "Reset Figured Bass",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetFiguredBass",
+   "display": "Reset Figured Bass",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetFiguredBass",
+   "display": "Reset Figured Bass",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetFingering",
+   "display": "Reset Fingering",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetFingering",
+   "display": "Reset Fingering",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetFingering",
+   "display": "Reset Fingering",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetFingering",
+   "display": "Reset Fingering",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetFingering",
+   "display": "Reset Fingering",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetInstrumentNames",
+   "display": "Reset Instrument Names",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetInstrumentNames",
+   "display": "Reset Instrument Names",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetInstrumentNames",
+   "display": "Reset Instrument Names",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetInstrumentNames",
+   "display": "Reset Instrument Names",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetInstrumentNames",
+   "display": "Reset Instrument Names",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetPercussionDestinationVoice",
+   "display": "Reset Note Destination Voice",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetPercussionDestinationVoice",
+   "display": "Reset Note Destination Voice",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetPercussionDestinationVoice",
+   "display": "Reset Note Destination Voice",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetPercussionDestinationVoice",
+   "display": "Reset Note Destination Voice",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetPercussionDestinationVoice",
+   "display": "Reset Note Destination Voice",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetPosition",
+   "display": "Reset Position",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetPosition",
+   "display": "Reset Position",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetPosition",
+   "display": "Reset Position",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetPosition",
+   "display": "Reset Position",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ResetPosition",
+   "display": "Reset Position",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetChordSymbolLineNumber",
+   "display": "Set Chord Symbol Line Number",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetChordSymbolLineNumber",
+   "display": "Set Chord Symbol Line Number",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetChordSymbolLineNumber",
+   "display": "Set Chord Symbol Line Number",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetChordSymbolLineNumber",
+   "display": "Set Chord Symbol Line Number",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetChordSymbolLineNumber",
+   "display": "Set Chord Symbol Line Number",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetLyricLineNumber",
+   "display": "Set Lyric Line Number",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetLyricLineNumber",
+   "display": "Set Lyric Line Number",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetLyricLineNumber",
+   "display": "Set Lyric Line Number",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetLyricLineNumber",
+   "display": "Set Lyric Line Number",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetLyricLineNumber",
+   "display": "Set Lyric Line Number",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionLeft",
+   "display": "Set Partial Beam Direction Left",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionLeft",
+   "display": "Set Partial Beam Direction Left",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionLeft",
+   "display": "Set Partial Beam Direction Left",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionLeft",
+   "display": "Set Partial Beam Direction Left",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionLeft",
+   "display": "Set Partial Beam Direction Left",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionRight",
+   "display": "Set Partial Beam Direction Right",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionRight",
+   "display": "Set Partial Beam Direction Right",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionRight",
+   "display": "Set Partial Beam Direction Right",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionRight",
+   "display": "Set Partial Beam Direction Right",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionRight",
+   "display": "Set Partial Beam Direction Right",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SplitFlowAtSelection",
+   "display": "Split Flow",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SplitFlowAtSelection",
+   "display": "Split Flow",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SplitFlowAtSelection",
+   "display": "Split Flow",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SplitFlowAtSelection",
+   "display": "Split Flow",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SplitFlowAtSelection",
+   "display": "Split Flow",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SplitSecondaryBeam",
+   "display": "Split Secondary Beam",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SplitSecondaryBeam",
+   "display": "Split Secondary Beam",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SplitSecondaryBeam",
+   "display": "Split Secondary Beam",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SplitSecondaryBeam",
+   "display": "Split Secondary Beam",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SplitSecondaryBeam",
+   "display": "Split Secondary Beam",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.StemRemoveCentredBeam",
+   "display": "Reset Centered Beam",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.StemRemoveCentredBeam",
+   "display": "Reset Centered Beam",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.StemRemoveCentredBeam",
+   "display": "Reset Centered Beam",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.StemRemoveCentredBeam",
+   "display": "Reset Centered Beam",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.StemRemoveCentredBeam",
+   "display": "Reset Centered Beam",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.StemRemoveForceDirection",
+   "display": "Remove Forced Stem",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.StemRemoveForceDirection",
+   "display": "Remove Forced Stem",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.StemRemoveForceDirection",
+   "display": "Remove Forced Stem",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.StemRemoveForceDirection",
+   "display": "Remove Forced Stem",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.StemRemoveForceDirection",
+   "display": "Remove Forced Stem",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SuppressStemletBeam",
+   "display": "Suppress Stemlet Beam",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SuppressStemletBeam",
+   "display": "Suppress Stemlet Beam",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SuppressStemletBeam",
+   "display": "Suppress Stemlet Beam",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SuppressStemletBeam",
+   "display": "Suppress Stemlet Beam",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SuppressStemletBeam",
+   "display": "Suppress Stemlet Beam",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SwapVoiceOrder",
+   "display": "Swap Voice Order",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SwapVoiceOrder",
+   "display": "Swap Voice Order",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SwapVoiceOrder",
+   "display": "Swap Voice Order",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SwapVoiceOrder",
+   "display": "Swap Voice Order",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SwapVoiceOrder",
+   "display": "Swap Voice Order",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SwapVoices",
+   "display": "Swap Voice Contents",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SwapVoices",
+   "display": "Swap Voice Contents",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SwapVoices",
+   "display": "Swap Voice Contents",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SwapVoices",
+   "display": "Swap Voice Contents",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.SwapVoices",
+   "display": "Swap Voice Contents",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ToggleHideEvent",
+   "display": "Hide/Show Item",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ToggleHideEvent",
+   "display": "Hide/Show Item",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ToggleHideEvent",
+   "display": "Hide/Show Item",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ToggleHideEvent",
+   "display": "Hide/Show Item",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.ToggleHideEvent",
+   "display": "Hide/Show Item",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.TrimFlow",
+   "display": "Trim Flow",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.TrimFlow",
+   "display": "Trim Flow",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.TrimFlow",
+   "display": "Trim Flow",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.TrimFlow",
+   "display": "Trim Flow",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.TrimFlow",
+   "display": "Trim Flow",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UngroupDynamics",
+   "display": "Ungroup Dynamics",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UngroupDynamics",
+   "display": "Ungroup Dynamics",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UngroupDynamics",
+   "display": "Ungroup Dynamics",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UngroupDynamics",
+   "display": "Ungroup Dynamics",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UngroupDynamics",
+   "display": "Ungroup Dynamics",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UngroupPlayingTechniques",
+   "display": "Ungroup Playing Techniques",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UngroupPlayingTechniques",
+   "display": "Ungroup Playing Techniques",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UngroupPlayingTechniques",
+   "display": "Ungroup Playing Techniques",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UngroupPlayingTechniques",
+   "display": "Ungroup Playing Techniques",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UngroupPlayingTechniques",
+   "display": "Ungroup Playing Techniques",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UnlinkElement",
+   "display": "Unlink Element",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UnlinkElement",
+   "display": "Unlink Element",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UnlinkElement",
+   "display": "Unlink Element",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UnlinkElement",
+   "display": "Unlink Element",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.UnlinkElement",
+   "display": "Unlink Element",
+   "context": "all",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.kForceCurrentAppearanceOfFiguredBass",
+   "display": "Force Current Appearance",
+   "context": "top-notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.kForceCurrentAppearanceOfFiguredBass",
+   "display": "Force Current Appearance",
+   "context": "chord-symbols",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.kForceCurrentAppearanceOfFiguredBass",
+   "display": "Force Current Appearance",
+   "context": "dynamics",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.kForceCurrentAppearanceOfFiguredBass",
+   "display": "Force Current Appearance",
+   "context": "none",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Edit.kForceCurrentAppearanceOfFiguredBass",
+   "display": "Force Current Appearance",
+   "context": "notes",
+   "area": "Edit",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.ClearLayoutHorizontalSpacingAdjustments",
+   "display": "Reset Note Spacing",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.ClearLayoutHorizontalSpacingAdjustments",
+   "display": "Reset Note Spacing",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.ClearLayoutVerticalSpacingAdjustments",
+   "display": "Reset Staff Spacing",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.ClearLayoutVerticalSpacingAdjustments",
+   "display": "Reset Staff Spacing",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateBarlineOverride",
+   "display": "Create Barline Override",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateBarlineOverride",
+   "display": "Create Barline Override",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateBrace",
+   "display": "Create Brace",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateBrace",
+   "display": "Create Brace",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateBracket",
+   "display": "Create Bracket",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateBracket",
+   "display": "Create Bracket",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateBracketAndBarlineChange",
+   "display": "Create Bracket and Barline Change",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateBracketAndBarlineChange",
+   "display": "Create Bracket and Barline Change",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateBracketAndBarlineReset",
+   "display": "Reset Bracketing",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateBracketAndBarlineReset",
+   "display": "Reset Bracketing",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateSubBracket",
+   "display": "Create Sub-Bracket",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateSubBracket",
+   "display": "Create Sub-Bracket",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateSubSubBracket",
+   "display": "Create Sub-Sub-Bracket",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.CreateSubSubBracket",
+   "display": "Create Sub-Sub-Bracket",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.LyricLineUserYOffsetsReset",
+   "display": "Reset Lyric Offsets",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.LyricLineUserYOffsetsReset",
+   "display": "Reset Lyric Offsets",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.SplitMultirest",
+   "display": "Split Multi-bar Rest",
+   "context": "engrave-notes",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "Engrave.SplitMultirest",
+   "display": "Split Multi-bar Rest",
+   "context": "engrave-none",
+   "area": "Engrave",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.CopyShapeToMatchingChordSymbols",
+   "display": "Copy Shape to Matching Chord Symbols",
+   "context": "top-notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.CopyShapeToMatchingChordSymbols",
+   "display": "Copy Shape to Matching Chord Symbols",
+   "context": "chord-symbols",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.CopyShapeToMatchingChordSymbols",
+   "display": "Copy Shape to Matching Chord Symbols",
+   "context": "dynamics",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.CopyShapeToMatchingChordSymbols",
+   "display": "Copy Shape to Matching Chord Symbols",
+   "context": "none",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.CopyShapeToMatchingChordSymbols",
+   "display": "Copy Shape to Matching Chord Symbols",
+   "context": "notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.Delete",
+   "display": "",
+   "context": "top-notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.Delete",
+   "display": "",
+   "context": "chord-symbols",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.Delete",
+   "display": "",
+   "context": "dynamics",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.Delete",
+   "display": "",
+   "context": "none",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.Delete",
+   "display": "",
+   "context": "notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.DynamicIntensityDecrease",
+   "display": "Decrease Dynamic Intensity",
+   "context": "top-notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.DynamicIntensityDecrease",
+   "display": "Decrease Dynamic Intensity",
+   "context": "chord-symbols",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.DynamicIntensityDecrease",
+   "display": "Decrease Dynamic Intensity",
+   "context": "dynamics",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.DynamicIntensityDecrease",
+   "display": "Decrease Dynamic Intensity",
+   "context": "none",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.DynamicIntensityDecrease",
+   "display": "Decrease Dynamic Intensity",
+   "context": "notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.DynamicIntensityIncrease",
+   "display": "Increase Dynamic Intensity",
+   "context": "top-notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.DynamicIntensityIncrease",
+   "display": "Increase Dynamic Intensity",
+   "context": "chord-symbols",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.DynamicIntensityIncrease",
+   "display": "Increase Dynamic Intensity",
+   "context": "dynamics",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.DynamicIntensityIncrease",
+   "display": "Increase Dynamic Intensity",
+   "context": "none",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.DynamicIntensityIncrease",
+   "display": "Increase Dynamic Intensity",
+   "context": "notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ExtendToNextEvent",
+   "display": "Extend to Next Note",
+   "context": "top-notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ExtendToNextEvent",
+   "display": "Extend to Next Note",
+   "context": "chord-symbols",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ExtendToNextEvent",
+   "display": "Extend to Next Note",
+   "context": "dynamics",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ExtendToNextEvent",
+   "display": "Extend to Next Note",
+   "context": "none",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ExtendToNextEvent",
+   "display": "Extend to Next Note",
+   "context": "all",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.MoveLeft",
+   "display": "Move Left",
+   "context": "top-notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.MoveLeft",
+   "display": "Move Left",
+   "context": "chord-symbols",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.MoveLeft",
+   "display": "Move Left",
+   "context": "dynamics",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.MoveLeft",
+   "display": "Move Left",
+   "context": "none",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.MoveLeft",
+   "display": "Move Left",
+   "context": "all",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.MoveLeftByGrid",
+   "display": "Move Left by Grid Value",
+   "context": "top-notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.MoveLeftByGrid",
+   "display": "Move Left by Grid Value",
+   "context": "chord-symbols",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.MoveLeftByGrid",
+   "display": "Move Left by Grid Value",
+   "context": "dynamics",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.MoveLeftByGrid",
+   "display": "Move Left by Grid Value",
+   "context": "none",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.MoveLeftByGrid",
+   "display": "Move Left by Grid Value",
+   "context": "all",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ResetChordDiagramFingerNumbering",
+   "display": "Reset Chord Diagram Finger Numbering",
+   "context": "top-notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ResetChordDiagramFingerNumbering",
+   "display": "Reset Chord Diagram Finger Numbering",
+   "context": "chord-symbols",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ResetChordDiagramFingerNumbering",
+   "display": "Reset Chord Diagram Finger Numbering",
+   "context": "dynamics",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ResetChordDiagramFingerNumbering",
+   "display": "Reset Chord Diagram Finger Numbering",
+   "context": "none",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ResetChordDiagramFingerNumbering",
+   "display": "Reset Chord Diagram Finger Numbering",
+   "context": "notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ShortenToNextEvent",
+   "display": "Shorten to Next Note",
+   "context": "top-notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ShortenToNextEvent",
+   "display": "Shorten to Next Note",
+   "context": "chord-symbols",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ShortenToNextEvent",
+   "display": "Shorten to Next Note",
+   "context": "dynamics",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ShortenToNextEvent",
+   "display": "Shorten to Next Note",
+   "context": "none",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ShortenToNextEvent",
+   "display": "Shorten to Next Note",
+   "context": "all",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ShowNextChordDiagramVariant",
+   "display": "Cycle Chord Diagram",
+   "context": "top-notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ShowNextChordDiagramVariant",
+   "display": "Cycle Chord Diagram",
+   "context": "chord-symbols",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ShowNextChordDiagramVariant",
+   "display": "Cycle Chord Diagram",
+   "context": "dynamics",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ShowNextChordDiagramVariant",
+   "display": "Cycle Chord Diagram",
+   "context": "none",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "EventEdit.ShowNextChordDiagramVariant",
+   "display": "Cycle Chord Diagram",
+   "context": "notes",
+   "area": "EventEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.PropagateSpelling",
+   "display": "Propagate Note Spellings",
+   "context": "top-notes",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.PropagateSpelling",
+   "display": "Propagate Note Spellings",
+   "context": "chord-symbols",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.PropagateSpelling",
+   "display": "Propagate Note Spellings",
+   "context": "dynamics",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.PropagateSpelling",
+   "display": "Propagate Note Spellings",
+   "context": "none",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.PropagateSpelling",
+   "display": "Propagate Note Spellings",
+   "context": "all",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInAllLayouts",
+   "display": "Reset Note Spellings in All Layouts",
+   "context": "top-notes",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInAllLayouts",
+   "display": "Reset Note Spellings in All Layouts",
+   "context": "chord-symbols",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInAllLayouts",
+   "display": "Reset Note Spellings in All Layouts",
+   "context": "dynamics",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInAllLayouts",
+   "display": "Reset Note Spellings in All Layouts",
+   "context": "none",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInAllLayouts",
+   "display": "Reset Note Spellings in All Layouts",
+   "context": "all",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInCurrentLayout",
+   "display": "Reset Note Spellings in Current Layout",
+   "context": "top-notes",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInCurrentLayout",
+   "display": "Reset Note Spellings in Current Layout",
+   "context": "chord-symbols",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInCurrentLayout",
+   "display": "Reset Note Spellings in Current Layout",
+   "context": "dynamics",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInCurrentLayout",
+   "display": "Reset Note Spellings in Current Layout",
+   "context": "none",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInCurrentLayout",
+   "display": "Reset Note Spellings in Current Layout",
+   "context": "all",
+   "area": "NoteEdit",
+   "pass": 2
+  },
+  {
+   "command": "Page.ClearAllDefinitionOverrides",
+   "display": "Remove All Page Overrides",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.ClearAllDefinitionOverrides",
+   "display": "Remove All Page Overrides",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.ClearAllPageNumberChanges",
+   "display": "Remove All Page Number Changes",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.ClearAllPageNumberChanges",
+   "display": "Remove All Page Number Changes",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.ClearDefinitionOverride",
+   "display": "Remove Page Override(s)",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.ClearDefinitionOverride",
+   "display": "Remove Page Override(s)",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.ClearPageNumberChange",
+   "display": "Remove Page Number Change(s)",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.ClearPageNumberChange",
+   "display": "Remove Page Number Change(s)",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.CopySelectedFramesToSelectedPages",
+   "display": "Copy Selected Frames to Selected Pages",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.CopySelectedFramesToSelectedPages",
+   "display": "Copy Selected Frames to Selected Pages",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.CreateFlowHeadingInSet",
+   "display": "Create Flow Heading",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.CreateFlowHeadingInSet",
+   "display": "Create Flow Heading",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.CreateMasterPagePairInSet",
+   "display": "Add Page Template",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.CreateMasterPagePairInSet",
+   "display": "Add Page Template",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteAllFlowHeadingChanges",
+   "display": "Remove All Flow Heading Changes",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteAllFlowHeadingChanges",
+   "display": "Remove All Flow Heading Changes",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteAllMasterPageChanges",
+   "display": "Remove All Page Template Changes",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteAllMasterPageChanges",
+   "display": "Remove All Page Template Changes",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteFlowHeadingChange",
+   "display": "Remove Flow Heading Change(s)",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteFlowHeadingChange",
+   "display": "Remove Flow Heading Change(s)",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteFlowHeadingInSet",
+   "display": "Delete Flow Heading",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteFlowHeadingInSet",
+   "display": "Delete Flow Heading",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteMasterPageChange",
+   "display": "Remove Page Template Change(s)",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteMasterPageChange",
+   "display": "Remove Page Template Change(s)",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteMasterPagePairInSet",
+   "display": "Delete Page Template",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.DeleteMasterPagePairInSet",
+   "display": "Delete Page Template",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.LockFrame",
+   "display": "Lock Frame",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.LockFrame",
+   "display": "Lock Frame",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.LockSystem",
+   "display": "Lock System",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.LockSystem",
+   "display": "Lock System",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MakeIntoFrame",
+   "display": "Make Into Frame",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MakeIntoFrame",
+   "display": "Make Into Frame",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MakeIntoSystem",
+   "display": "Make Into System",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MakeIntoSystem",
+   "display": "Make Into System",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MasterPageCopyLeftToRight",
+   "display": "Copy Left Page Template to Right",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MasterPageCopyLeftToRight",
+   "display": "Copy Left Page Template to Right",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MasterPageCopyRightToLeft",
+   "display": "Copy Right Page Template to Left",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MasterPageCopyRightToLeft",
+   "display": "Copy Right Page Template to Left",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MoveBarsToNextSystem",
+   "display": "Move Bars to Next System",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MoveBarsToNextSystem",
+   "display": "Move Bars to Next System",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MoveBarsToPreviousSystem",
+   "display": "Move Bars to Previous System",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MoveBarsToPreviousSystem",
+   "display": "Move Bars to Previous System",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MovePagesEarlier",
+   "display": "Swap with Previous Page",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MovePagesEarlier",
+   "display": "Swap with Previous Page",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MovePagesLater",
+   "display": "Swap with Next Page",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.MovePagesLater",
+   "display": "Swap with Next Page",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.UnlockLayout",
+   "display": "Reset Layout",
+   "context": "engrave-notes",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Page.UnlockLayout",
+   "display": "Reset Layout",
+   "context": "engrave-none",
+   "area": "Page",
+   "pass": 2
+  },
+  {
+   "command": "Project.ClearProofingSuppressions",
+   "display": "Clear Ignored Proofreading Issues",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.ClearProofingSuppressions",
+   "display": "Clear Ignored Proofreading Issues",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.DontShowChordDiagrams",
+   "display": "No Chord Diagrams",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.DontShowChordDiagrams",
+   "display": "No Chord Diagrams",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Flows.Duplicate",
+   "display": "Duplicate Flow",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Flows.Duplicate",
+   "display": "Duplicate Flow",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Instrument.Delete",
+   "display": "Delete Instrument",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Instrument.Delete",
+   "display": "Delete Instrument",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Instruments.Renumber",
+   "display": "Renumber Instruments",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Instruments.Renumber",
+   "display": "Renumber Instruments",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Layout.NewDefaultParts",
+   "display": "Create Default Part Layouts",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Layout.NewDefaultParts",
+   "display": "Create Default Part Layouts",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Layouts.Delete",
+   "display": "Delete Layout",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Layouts.Delete",
+   "display": "Delete Layout",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Layouts.Duplicate",
+   "display": "Duplicate Layout",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Layouts.Duplicate",
+   "display": "Duplicate Layout",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Layouts.Renumber",
+   "display": "Renumber Layouts",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Layouts.Renumber",
+   "display": "Renumber Layouts",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Layouts.Sort",
+   "display": "Sort Layouts",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Layouts.Sort",
+   "display": "Sort Layouts",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Player.SetCapoChordSymbolVisibility",
+   "display": "Capo Chord Symbol Visibility for Player",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Player.SetCapoChordSymbolVisibility",
+   "display": "Capo Chord Symbol Visibility for Player",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Player.SetChordSymbolVisibility",
+   "display": "Chord Symbol Visibility for Player",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Player.SetChordSymbolVisibility",
+   "display": "Chord Symbol Visibility for Player",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Players.Delete",
+   "display": "Delete Player",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Players.Delete",
+   "display": "Delete Player",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Players.Sort",
+   "display": "Sort Players",
+   "context": "all",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Project.Players.Sort",
+   "display": "Sort Players",
+   "context": "setup",
+   "area": "Project",
+   "pass": 2
+  },
+  {
+   "command": "Setup.Delete",
+   "display": "Delete Player/Instrument/Flow/Layout",
+   "context": "all",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.Delete",
+   "display": "Delete Player/Instrument/Flow/Layout",
+   "context": "none",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveLeft",
+   "display": "Move Flow Left",
+   "context": "all",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveLeft",
+   "display": "Move Flow Left",
+   "context": "none",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveRight",
+   "display": "Move Flow Right",
+   "context": "all",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveRight",
+   "display": "Move Flow Right",
+   "context": "none",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveToEnd",
+   "display": "Move Flow to End",
+   "context": "all",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveToEnd",
+   "display": "Move Flow to End",
+   "context": "none",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveToStart",
+   "display": "Move Flow to Start",
+   "context": "all",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveToStart",
+   "display": "Move Flow to Start",
+   "context": "none",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveToTop",
+   "display": "Move Player to Top",
+   "context": "all",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveToTop",
+   "display": "Move Player to Top",
+   "context": "none",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveUp",
+   "display": "Move Player Up",
+   "context": "all",
+   "area": "Setup",
+   "pass": 2
+  },
+  {
+   "command": "Setup.MoveUp",
+   "display": "Move Player Up",
+   "context": "none",
+   "area": "Setup",
+   "pass": 2
   }
  ],
  "skipped": [

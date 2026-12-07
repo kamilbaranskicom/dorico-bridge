@@ -99,8 +99,10 @@ def changed_lines(res, limit=40):
 
 class Sweep:
     def __init__(self, agent, lab, catalogue, out, share=None, log=None, status=None, keep_awake=False,
-                 only=None):
+                 only=None, fast=True, describe=False):
         self.agent, self.lab, self.cat, self.out, self.share = agent, lab, catalogue, out, share
+        self.fast, self.describe_now = fast, describe          # describe=False: `discover describe` later
+        self.benches = {}
         self.only = [a.strip() for a in only.split(",")] if isinstance(only, str) else only
         self._print, self.status_path, self.keep_awake = log, status, keep_awake
         self.stats = dict(commands=0, changed=0, unchanged=0, not_run=0, crashed=0, errors=0, surprising=0)
@@ -183,6 +185,10 @@ class Sweep:
         setup = [MODES[c.get("mode", "write")]] + list(c.get("setup", []))
         return setup, list(c.get("select", ["Edit.SelectAll"]))
 
+    def creates(self, task):
+        """Undo steps the context's own commands add (items it creates before the command)."""
+        return int(((self.cat.get("contexts") or {}).get(task.get("context", "all")) or {}).get("creates", 0))
+
     def one(self, task):
         setup, select = self.context(task)
         cmd = task["command"]
@@ -191,8 +197,21 @@ class Sweep:
                "display": task.get("display", ""), "time": time.strftime("%Y-%m-%d %H:%M"),
                "host": os.uname().nodename if hasattr(os, "uname") else "",
                "agent": self.agent.made_with if self.agent else ""}
-        res = self.lab.command_experiment(task["fixture"], [cmd], select=select, setup=setup)
-        if not self.lab.dorico_running():
+        if self.fast:
+            bench = self.benches.get(task["fixture"])
+            if bench is None:
+                bench = self.benches[task["fixture"]] = self.lab.bench(task["fixture"])
+            res = bench.experiment([cmd], select=select, setup=setup, creates=self.creates(task))
+            if res.get("reopened"):
+                rec["reopened"] = True
+        else:
+            res = self.lab.command_experiment(task["fixture"], [cmd], select=select, setup=setup)
+        said = res.get("dorico") or ""
+        if "refused by the Remote Control API" in said:          # kCommandNotAllowed: not in this context
+            res["dorico"] = "NOT CONFIRMED (refused: kCommandNotAllowed)"
+        elif "Remote Control unavailable" in said:
+            raise X.Unavailable("Dorico's Remote Control API does not answer: %s" % said[:200])
+        if res.get("crashed") or (not self.fast and not self.lab.dorico_running()):
             rec.update(result="crashed", summary="Dorico quit (crashed) when this command ran; it is not run "
                                                  "again automatically.", dorico=res.get("dorico", ""))
             self.stats["crashed"] += 1
@@ -224,16 +243,17 @@ class Sweep:
             else:
                 rec["result"] = "changed"
                 self.stats["changed"] += 1
-                rec["summary"], rec["surprising"] = self.describe(task, rec, lines)
-                self.stats["surprising"] += bool(rec["surprising"])
+                if self.describe_now:
+                    rec["summary"], rec["surprising"] = self.describe(task, rec, lines)
+                    self.stats["surprising"] += bool(rec["surprising"])
         return rec
 
     def describe(self, task, rec, lines):
         if not self.agent:
             return "", False
-        setup, select = self.context(task)
+        setup, select = self.context(task) if task else (["?=k" + rec.get("context", "?")], [])
         ask = DESCRIBE % {"command": rec["command"], "display": rec["display"] or "-",
-                          "context": "%s, mode %s, selection: %s" % (task["fixture"], setup[0].rsplit("=k", 1)[-1],
+                          "context": "%s, mode %s, selection: %s" % (rec["fixture"], setup[0].rsplit("=k", 1)[-1],
                                                                      " ; ".join(select) or "none"),
                           "dorico": rec["dorico"][:200], "changes": "\n".join(lines)[:6000]}
         try:
@@ -249,6 +269,49 @@ class Sweep:
             elif l.strip():
                 keep.append(l.strip())
         return " ".join(keep)[:600], surprising
+
+    def describe_pending(self, until=None, max_commands=None):
+        """Describe the changed results that have no description yet (from any earlier sweep), with the agent.
+        Needs no Dorico. The described record is appended to this run's sweep.jsonl (the latest record of a
+        command is the one that counts)."""
+        tasks = {self.key(dict(t, fixture=t.get("fixture") or self.cat.get("fixture", "F02"))): t
+                 for t in self.cat["tasks"]}
+        todo = [recs[-1] for recs in self.history().values()
+                if recs and recs[-1].get("result") == "changed" and not recs[-1].get("summary")]
+        self.log("describe: agent %s; %d changed results without a description" % (self.agent.made_with, len(todo)))
+        self.status("running", "describing %d results" % len(todo))
+        guard = D.MemoryGuard(self.agent, log=self.log, on_change=lambda p, why: self.status(
+            "paused" if p else "running", why))
+        n = 0
+        with D.stop_on_sigterm():
+            try:
+                for rec in todo:
+                    if os.path.exists(os.path.join(self.out, "STOP")) or (max_commands and n >= max_commands) or \
+                            (until and dt.datetime.now() > until):
+                        break
+                    if not guard.wait(lambda: os.path.exists(os.path.join(self.out, "STOP"))):
+                        break
+                    lines = []
+                    for m, dd in (rec.get("diff") or {}).items():
+                        lines.append("%s: %d changes" % (m, dd["changes"]))
+                        lines += ["  " + l[:240] for l in dd.get("lines", [])[:40]]
+                    rec = dict(rec, time_described=time.strftime("%Y-%m-%d %H:%M"), agent=self.agent.made_with)
+                    rec["summary"], rec["surprising"] = self.describe(tasks.get(rec["key"]), rec, lines)
+                    if not rec["summary"]:
+                        continue
+                    self._record(rec)
+                    n += 1
+                    self.stats["changed"] += 1
+                    self.stats["surprising"] += bool(rec["surprising"])
+                    self.log("%s @%s: %s" % (rec["command"], rec.get("context"), rec["summary"][:160]))
+                    self.status("running", "%d of %d described" % (n, len(todo)))
+            except (KeyboardInterrupt, SystemExit):
+                pass
+            finally:
+                self.agent.unload()
+                self.report(finished="described %d" % n)
+                self.status("finished", "described %d of %d results" % (n, len(todo)))
+        return n
 
     # -- the run
     def run(self, until=None, max_commands=None, guard=None):
@@ -273,12 +336,20 @@ class Sweep:
         self.status("running", "%d commands to run" % len(todo))
         why = None
         awake = live._keep_awake() if todo else None
+        session = None
         with D.stop_on_sigterm():
             try:
                 if todo:
                     self.log("checking Dorico ...")
                     self.log("Dorico: %s" % self.lab.ensure_dorico())
                     self.lab.commands()
+                    if self.fast:                     # one reservation for the whole run: the copies stay open
+                        try:
+                            session = self.lab.hs.session("discover sweep (%d commands)" % len(todo), save=False)
+                            session.__enter__()
+                        except Exception as e:  # noqa: BLE001 - BusyError: wait like for any other reservation
+                            session = None
+                            self.log("not reserved yet (%s); each experiment waits for Dorico" % e)
                 for i, t in enumerate(todo):
                     if stop() or not live.wait_for_dorico(stop):
                         break
@@ -292,6 +363,7 @@ class Sweep:
                     if rec["result"] == "crashed":
                         self.log("Dorico crashed: starting it again")
                         self.log("Dorico: %s" % self.lab.ensure_dorico())
+                        self.benches.clear()
                 else:
                     if self.only:
                         why = "done: the commands chosen with --only were run now or before"
@@ -311,6 +383,16 @@ class Sweep:
                 self.log("FAILED (bug in dorico-bridge, please report): %s\n%s" % (self.failed, traceback.format_exc()))
             finally:
                 why = why or (self.failed and "failed: " + self.failed) or stop() or "done"
+                for b in self.benches.values():
+                    try:
+                        b.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                if session is not None:
+                    try:
+                        session.__exit__(None, None, None)
+                    except Exception:  # noqa: BLE001
+                        pass
                 if awake:
                     awake.terminate()
                 if self.agent:

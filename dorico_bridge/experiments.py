@@ -403,6 +403,16 @@ class Lab:
         noise = ("invalid proofers examination", "NudgeController", "Missing content")
         return [e for e in text if not any(x in e for x in noise)][:20]
 
+    def _timings(self, mark):
+        """{command: milliseconds} from Dorico's log since mark (notifyPostCommandExecute lines). A command
+        that ran in a few ms and changed nothing probably acts on something else (note input, the view)."""
+        try:
+            text = self.hs.call("DB.logSince(%d)" % int(mark), 30)
+        except Exception:  # noqa: BLE001
+            return {}
+        text = text if isinstance(text, str) else "\n".join(text) if isinstance(text, list) else ""
+        return {m.group(1): int(m.group(2)) for m in re.finditer(r"notifyPostCommandExecute: (\S+) \((\d+) ms\)", text)}
+
     def command_experiment(self, fixture, commands, select=("Edit.SelectAll",), setup=()):
         """Run select + commands on a copy of the fixture; returns a result dict (see module doc). setup:
         commands run first without the checks of allowed() (e.g. a mode switch from a trusted catalogue)."""
@@ -436,6 +446,7 @@ class Lab:
             ok2, text2 = self.hs.save()
             res["saved"] = ok2
             res["log_errors"] = self._log_errors(mark)
+            res["ms"] = self._timings(mark)
         time.sleep(1)
         res["diff"] = two_member_diff(before, work)
         res["ok"] = True

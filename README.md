@@ -334,6 +334,14 @@ Ctrl+C, `kill` or a crash end at once. Nothing finished is lost:
 - experiments only use copies of fixtures, and edits never overwrite their input, so an interruption cannot
   damage a project. Copies older than 7 days are removed when a run starts.
 
+**Dialogs while a copy opens**: Dorico sometimes asks something when it opens a file ("Activate playback?",
+"created in an earlier version", "uses the factory playback template ..."). The bridge answers the dialogs it
+knows (always keeping the project as it is; "Do not show this again" is never ticked). A dialog it does not know
+ends the open within seconds with the dialog's text and buttons, instead of waiting. In `discover live` the agent
+then chooses the button that changes the least, the answer is kept in `~/.dorico-bridge/dialogs.json` (with who
+chose it; edit or delete entries there) and used by later experiments, and the agent is told what Dorico asked,
+since that is Dorico's behaviour too. These learned answers are used only for experiment copies.
+
 **Screen saver and lock screen**: Dorico does not open projects while macOS shows the screen saver or the lock
 screen. A run then pauses ("waiting: the screen is locked ..." in the log, *paused* in the menu) and goes on when
 you unlock the screen; an experiment that the lock interrupted is run again. To let a run go on while you are

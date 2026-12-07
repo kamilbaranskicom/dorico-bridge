@@ -5,6 +5,11 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Opening a project: dialogs Dorico shows on the way are read (text and buttons). Known ones are answered as
+  before; an unknown one ends the open within seconds with `ERROR dialog: {"text": ..., "buttons": [...]}`
+  instead of a 3-minute wait for "could not open". `live.Hammerspoon.open(path, answers, launch)` takes extra
+  answers. discover live: the agent chooses an answer for a new dialog once; it is kept in
+  `~/.dorico-bridge/dialogs.json` for later experiments, and experiment results say which dialogs Dorico showed.
 - discover live: the screen saver or the lock screen pauses a run (Dorico does not open projects then) instead of
   failing it; an experiment the lock interrupted runs again after the unlock. New setting `keep_awake` (menu
   "Keep the screen awake during experiments", `--keep-awake on|off`): on macOS the run holds `caffeinate -d`, so

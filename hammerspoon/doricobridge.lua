@@ -209,30 +209,99 @@ function M.doricoLua(code, out, wait)
 end
 
 -------------------------------------------------------------------------- projects
--- open a .dorico file (answers "Activate playback?" with "Do Not Activate" and the "earlier version" notice with OK)
-function M.open(path)
+-- Dialogs Dorico shows while it opens a project, and the answer the bridge gives everywhere. An answer keeps
+-- the project as it is and changes no preference ("Do not show this again" is never ticked). `text`: a plain,
+-- lowercase part of the dialog's text (nil: any dialog with that button).
+M.openAnswers = {
+  { button = "Do Not Activate" },                       -- "Activate playback?"
+  { text = "earlier version", button = "OK" },          -- the project was saved by an earlier Dorico
+}
+
+local function isGlyph(t) return t == "" or t:find("^[\238\239]") ~= nil end      -- icon-font buttons
+-- what a dialog says and offers: { text = "...", buttons = { "Continue", ... }, el = <AX element> }
+function M.dialogInfo(x)
+  local text, buttons = {}, {}
+  for _, e in ipairs(M.findAll(x, "AXStaticText", nil, 8, 400)) do
+    local v = A(e, "AXValue") or A(e, "AXTitle") or ""
+    if v ~= "" then text[#text + 1] = v end
+  end
+  for _, e in ipairs(M.findAll(x, "AXButton", nil, 8, 400)) do
+    local t = A(e, "AXTitle") or A(e, "AXDescription") or ""
+    if not isGlyph(t) then buttons[#buttons + 1] = t end
+  end
+  return { text = table.concat(text, " "), buttons = buttons, el = x }
+end
+
+-- the dialogs on screen (not project windows, the Hub or "Flow" windows): dialog windows and sheets
+function M.dialogs()
+  local out = {}
+  for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
+    local sub, title = A(x, "AXSubrole"), A(x, "AXTitle") or ""
+    if sub ~= "AXStandardWindow" and not title:find("^Flow ") then out[#out + 1] = M.dialogInfo(x) end
+    for _, k in ipairs(A(x, "AXChildren") or {}) do
+      if A(k, "AXRole") == "AXSheet" then out[#out + 1] = M.dialogInfo(k) end
+    end
+  end
+  return out
+end
+
+local function answerFor(d, answers)
+  local low = d.text:lower()
+  for _, r in ipairs(answers) do
+    if not r.text or low:find(r.text:lower(), 1, true) then
+      for _, b in ipairs(d.buttons) do if b == r.button then return r end end
+    end
+  end
+end
+
+-- Open a .dorico file and answer the dialogs Dorico shows on the way: M.openAnswers, then `answers` (the
+-- caller's, e.g. learned in experiments). A dialog with no answer ends the open at once with
+-- nil, "dialog: " .. JSON {text, buttons}, so that the caller can decide (it stays on screen). A dialog with
+-- only Cancel is Dorico working (a progress window) and is waited for. launch = false: do not ask macOS to open
+-- the file again (it is already opening, e.g. behind a dialog). Returns the window and the dialogs answered.
+function M.open(path, answers, launch)
   local name = path:match("([^/]+)%.dorico$")
   local pat = M.loose(name)
+  local rules = {}
+  for _, r in ipairs(M.openAnswers) do rules[#rules + 1] = r end
+  for _, r in ipairs(answers or {}) do rules[#rules + 1] = r end
+  M.lastOpenDialogs = {}
   local function win()
     for _, p in ipairs(M.projects()) do
       if p.name:find("^" .. pat .. "$") then return p.w end
     end
   end
-  if not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
+  if launch ~= false and not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
+  local unknown, since = nil, 0
   for i = 1, 180 do
     M.sleep(1)
     if M.app() then
-      for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
-        if not (A(x, "AXTitle") or ""):find("^Flow ") then
-          M.press(M.find(x, "AXButton", "Do Not Activate", 6))
-          if M.find(x, "AXStaticText", "earlier version", 2) then M.press(M.find(x, "AXButton", "^OK$", 4)) end
+      local seen
+      for _, d in ipairs(M.dialogs()) do
+        local onlyCancel = #d.buttons == 0 or (#d.buttons == 1 and d.buttons[1] == "Cancel")
+        if not onlyCancel then
+          local r = answerFor(d, rules)
+          if r then
+            M.press(M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
+            M.lastOpenDialogs[#M.lastOpenDialogs + 1] = { text = d.text, buttons = d.buttons, pressed = r.button }
+          else
+            seen = d
+          end
         end
       end
       local w = win()
       if w then
         M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
         M.placeWindows()
-        return w
+        return w, nil, M.lastOpenDialogs
+      end
+      if seen then                                   -- unknown dialog: still there after 3 s -> ask the caller
+        if unknown == seen.text then since = since + 1 else unknown, since = seen.text, 1 end
+        if since >= 3 then
+          return nil, "dialog: " .. hs.json.encode({ text = seen.text, buttons = seen.buttons }, false)
+        end
+      else
+        unknown, since = nil, 0
       end
     end
   end

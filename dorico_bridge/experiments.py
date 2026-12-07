@@ -135,11 +135,15 @@ class Lab:
     the copies (visible to Dorico). to_dorico: maps a local path to the path Dorico sees (identity on the Mac
     itself; set it when this runs in a VM that sees the folder elsewhere).
     """
-    def __init__(self, hs, fixtures, work, to_dorico=None, log=print):
+    def __init__(self, hs, fixtures, work, to_dorico=None, log=print, dialogs_file=None):
         self.hs, self.fixtures, self.work = hs, fixtures, work
         self.to_dorico = to_dorico or (lambda p: p)
         self.log = log
         self.dialogs = set()
+        # answers to dialogs Dorico shows while opening copies, learned in experiments (see answer_dialog)
+        self.dialogs_file = dialogs_file or os.path.join(os.path.dirname(D.DISCOVER_DIR), "dialogs.json")
+        self.on_dialog = None           # dialog -> (button, who chose it) or None; set by LiveDiscovery
+        self.open_dialogs = []          # the dialogs answered while the last copy opened
         self._normalized = {}
         os.makedirs(work, exist_ok=True)
         self._commands = None
@@ -299,10 +303,61 @@ class Lab:
     def _open_copy(self, src, d, name):
         work = os.path.join(d, name + ".dorico")
         shutil.copy2(src, work)
-        ok, text = self.hs.open(self.to_dorico(work))
-        if not ok or "ERROR" in text:
-            raise RuntimeError("Dorico could not open the copy: %s" % text)
-        return work
+        self.open_dialogs = []
+        answers, launch = self.dialog_answers(), True
+        for _ in range(6):
+            ok, text = self.hs.open(self.to_dorico(work), answers, launch=launch)
+            text = text or ""
+            if ok and text.startswith("opened"):
+                if "| dialogs: " in text:
+                    self.open_dialogs += json.loads(text.split("| dialogs: ", 1)[1])
+                return work
+            m = re.match(r"ERROR dialog: (.*)", text, re.S)
+            if not m:
+                raise RuntimeError("Dorico could not open the copy: %s" % text)
+            answers = answers + [self.answer_dialog(json.loads(m.group(1)))]
+            launch = False                              # the file is already opening behind the dialog
+        raise RuntimeError("Dorico could not open the copy: it kept showing dialogs")
+
+    # -- dialogs Dorico shows while opening a copy
+    def dialog_answers(self):
+        try:
+            with open(self.dialogs_file, encoding="utf-8") as f:
+                return [a for a in json.load(f) if isinstance(a, dict) and a.get("button")]
+        except (OSError, ValueError):
+            return []
+
+    def answer_dialog(self, dlg):
+        """A dialog without an answer: ask on_dialog (the agent), remember the answer in dialogs_file (used by
+        later experiments, also on other runs) and return it as a rule. No answer: Unavailable with the text."""
+        text, buttons = dlg.get("text", ""), [b for b in dlg.get("buttons", []) if b]
+        choice = None
+        if self.on_dialog:
+            try:
+                choice = self.on_dialog({"text": text, "buttons": buttons})
+            except Exception as e:  # noqa: BLE001
+                if self.log:
+                    self.log("  could not ask about the dialog: %s" % e)
+        if not choice or choice[0] not in buttons:
+            raise Unavailable("Dorico shows a dialog the bridge has no answer for: %r (buttons: %s). Answer it in "
+                              "Dorico; to answer it automatically from now on, add {\"text\": \"part of the text\", "
+                              "\"button\": \"...\"} to %s" % (text[:300], " / ".join(buttons), self.dialogs_file))
+        rule = {"text": dialog_key(text), "button": choice[0], "by": choice[1],
+                "time": time.strftime("%Y-%m-%d %H:%M"), "dialog": text[:600], "buttons": buttons}
+        rules = [a for a in self.dialog_answers() if a.get("text") != rule["text"]] + [rule]
+        try:
+            os.makedirs(os.path.dirname(self.dialogs_file), exist_ok=True)
+            tmp = self.dialogs_file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(rules, f, indent=1, ensure_ascii=False)
+            os.replace(tmp, self.dialogs_file)
+        except OSError as e:
+            if self.log:
+                self.log("  could not save the answer in %s: %s" % (self.dialogs_file, e))
+        if self.log:
+            self.log("  new dialog: %r -> %s (chosen by %s, kept in %s)" % (text[:160], choice[0], choice[1],
+                                                                            self.dialogs_file))
+        return rule
 
     def _log_errors(self, mark):
         try:
@@ -325,6 +380,8 @@ class Lab:
         res = {"ok": False, "kind": "command", "fixture": os.path.basename(src), "commands": cmds, "dir": d}
         with self.hs.session("experiment: %s" % " ; ".join(cmds)[:120]):
             work = self._open_copy(src, d, name)
+            if self.open_dialogs:
+                res["open_dialogs"] = self.open_dialogs
             ok, text = self.hs.save()                 # the "before" is what Dorico itself writes
             if not ok:
                 res["error"] = "could not save the copy first: %s" % text
@@ -385,6 +442,8 @@ class Lab:
         with self.hs.session("experiment: edit of %s" % fixture):
             mark = self.hs.log_mark()
             work = self._open_copy(edited, d, name)
+            if self.open_dialogs:
+                res["open_dialogs"] = self.open_dialogs
             time.sleep(2)
             res["log_errors"] = self._log_errors(mark)
             ok, text = self.hs.save()
@@ -498,11 +557,21 @@ def parse_action(text):
     return act
 
 
+def dialog_key(text):
+    """The part of a dialog's text that identifies it: lowercase, up to the first quote (names of templates,
+    projects or files follow there) and at most 80 characters."""
+    t = re.split(r"[\"'\u2018\u201c]", (text or "").lower(), maxsplit=1)[0].strip()
+    return t[:80] or (text or "").lower()[:80]
+
+
 def describe(res, hints=()):
     """A result as text for the agent; hints: commands worth trying when one did not run."""
     if not res.get("ok"):
         return "The experiment did not run: %s" % res.get("error")
     parts = []
+    for dl in res.get("open_dialogs") or []:
+        parts.append("While the copy opened, Dorico showed a dialog: %r; the bridge answered %r. This is Dorico's "
+                     "behaviour too: it may matter for the question." % (dl.get("text", "")[:300], dl.get("pressed")))
     if res["kind"] == "command":
         parts.append("Commands run: %s\nDorico: %s" % (" ; ".join(res["commands"]), res.get("dorico", "")))
         if "NOT CONFIRMED" in res.get("dorico", ""):
@@ -524,6 +593,17 @@ def describe(res, hints=()):
     return "\n".join(parts)
 
 
+DIALOG = """Dorico shows a dialog while it opens a throwaway copy of a test file for an experiment:
+
+%(text)s
+
+Buttons:
+%(buttons)s
+
+Which button lets the experiment go on with the file and Dorico's settings changed as little as possible? Reply
+with the exact title of one button, nothing else."""
+
+
 class LiveDiscovery:
     """Questions -> experiments -> conclusions, recorded in out/experiments.jsonl and out/report.md/html.
     share: an optional folder that several computers write to (each its own subfolder), so that one does not
@@ -532,6 +612,8 @@ class LiveDiscovery:
                  keep_awake=False):
         self.agent, self.lab, self.out, self.budget, self.share = agent, lab, out, budget, share
         self.keep_awake = keep_awake
+        if getattr(lab, "on_dialog", "x") is None:
+            lab.on_dialog = self.choose_dialog_answer
         self.questions = list(questions)
         self.rnd = random.Random(seed)
         self._print = log
@@ -690,6 +772,19 @@ class LiveDiscovery:
                 self.status("failed" if self.failed else "finished", why)
                 self.log("end (%s): %s" % (why, self.stats))
         return self.stats
+
+    def choose_dialog_answer(self, dlg):
+        """A dialog Dorico shows while opening a throwaway copy, and the bridge has no answer yet: the agent
+        chooses; returns (button, who chose it)."""
+        ask = DIALOG % {"text": dlg["text"][:1500], "buttons": "\n".join("- " + b for b in dlg["buttons"])}
+        reply = (self.agent.ask([{"role": "user", "content": ask}]) or "").strip()
+        low = reply.lower()
+        found = [b for b in dlg["buttons"] if b.lower() in low]
+        exact = [b for b in found if b.lower() == low.strip(" .\"'`*")]
+        pick = (exact or sorted(found, key=len, reverse=True) or [None])[0]
+        self.log("  Dorico shows a dialog the bridge does not know: %r; buttons %s; %s chose %r" % (
+            dlg["text"][:200], " / ".join(dlg["buttons"]), self.agent.name, pick or reply[:80]))
+        return (pick, self.agent.made_with) if pick else None
 
     def _keep_awake(self):
         """macOS, when asked (keep_awake): no screen saver and no lock while the run goes on (`caffeinate -d`,

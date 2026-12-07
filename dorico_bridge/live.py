@@ -335,9 +335,17 @@ class Hammerspoon:
         """Names of the projects open in Dorico (one entry per score window)."""
         return self.call("(function() local t = {} for _, p in ipairs(DB.projects()) do t[#t + 1] = p.name end return t end)()", 20) or []
 
-    def open(self, mac_path):
-        """Open a project. With a reservation, it is remembered so that finish() saves and closes it."""
-        ok, text = self.run("local w, e = DB.open(%s); return w and 'opened' or ('ERROR ' .. tostring(e))" % _lua(mac_path), 200)
+    def open(self, mac_path, answers=None, launch=True):
+        """Open a project. With a reservation, it is remembered so that finish() saves and closes it.
+        Dialogs on the way are answered from DB.openAnswers and `answers` ([{"text": part of the dialog's text,
+        lowercase, "button": title}]); the answered ones follow "opened | dialogs: " as JSON. A dialog without an
+        answer gives "ERROR dialog: {"text": ..., "buttons": [...]}" at once (it stays on screen; open again
+        with an answer and launch=False to go on)."""
+        rules = "{" + ",".join("{text=%s, button=%s}" % (_lua(a.get("text") or ""), _lua(a["button"]))
+                               for a in (answers or []) if a.get("button")) + "}"
+        ok, text = self.run("local w, e, d = DB.open(%s, %s, %s); if not w then return 'ERROR ' .. tostring(e) end; "
+                            "if d and #d > 0 then return 'opened | dialogs: ' .. hs.json.encode(d, false) end; "
+                            "return 'opened'" % (_lua(mac_path), rules, "true" if launch else "false"), 200)
         l = self.lease()
         if ok and text.startswith("opened") and l and l["owner"] == self.owner:
             name = os.path.splitext(mac_path.replace("\\", "/").rsplit("/", 1)[-1])[0]

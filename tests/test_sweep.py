@@ -1,0 +1,132 @@
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from dorico_bridge import experiments as X  # noqa: E402
+from dorico_bridge import sweep as S  # noqa: E402
+from dorico_bridge.discover import Agent  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_experiments import FX, FakeDorico  # noqa: E402
+
+
+class SweepDorico(FakeDorico):
+    """FakeDorico that does not run some commands and crashes on one."""
+    def __init__(self, crash_on=None):
+        super().__init__()
+        self.crash_on, self.crashed = crash_on, False
+
+    def command(self, *cmds, wait=30):
+        if any(c.startswith("Edit.NeedsContext") for c in cmds):
+            self.log.append(cmds)
+            return True, "NOT CONFIRMED | log errors: 0"
+        if self.crash_on and self.crash_on in cmds:
+            self.crashed = True
+            return True, "...doricobridge.lua:77: attempt to index a nil value"
+        return super().command(*cmds, wait=wait)
+
+    def run(self, lua, timeout=None, dorico=True):
+        if "DB.app() ~= nil" in lua:
+            was, self.crashed = self.crashed, False                # it is started again afterwards
+            return True, "false" if was else "true"
+        return True, "true"
+
+
+@unittest.skipUnless(os.path.isdir(FX), "needs dorico-file-format next to this checkout")
+class Sweeps(unittest.TestCase):
+    CAT = {"version": 1, "fixture": "F09",
+           "contexts": {"all": {"mode": "write", "select": ["Edit.SelectAll"]}},
+           "tasks": [{"command": "Edit.CrossStaffBelow", "context": "all"},
+                     {"command": "Edit.FlipItem", "context": "all"},
+                     {"command": "Edit.NeedsContext", "context": "all"},
+                     {"command": "Edit.Crashes", "context": "all"}],
+           "skipped": [{"command": "Edit.SelectNone", "why": "selection only"}]}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        script = os.path.join(self.tmp, "agent.py")
+        with open(script, "w") as f:
+            f.write("import sys\ninp = sys.stdin.read()\n"
+                    "print('It sets logicalStaveIDOverride of the selected notes to another staff.')\n"
+                    "print('SURPRISING: no')\n")
+        self.agent = Agent("s", {"kind": "command", "command": [sys.executable, script], "made_with": "s"})
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _sweep(self, out, dorico, share):
+        lab = X.Lab(dorico, FX, os.path.join(self.tmp, "work"), log=None)
+        lab._commands = [{"name": t["command"]} for t in self.CAT["tasks"]] + [{"name": "Edit.SelectAll"}]
+        return S.Sweep(self.agent, lab, self.CAT, out, share=share)
+
+    def test_records_changes_context_and_crashes_and_resumes(self):
+        share = os.path.join(self.tmp, "share")
+        dorico = SweepDorico(crash_on="Edit.Crashes")
+        sw = self._sweep(os.path.join(self.tmp, "o1"), dorico, share)
+        stats = sw.run()
+        self.assertIsNone(sw.failed)
+        self.assertEqual((stats["changed"], stats["unchanged"], stats["not_run"], stats["crashed"]), (1, 1, 1, 1))
+        recs = {r["command"]: r for r in map(json.loads, open(os.path.join(self.tmp, "o1", "sweep.jsonl")))}
+        self.assertIn("logicalStaveIDOverride", recs["Edit.CrossStaffBelow"]["summary"])
+        self.assertFalse(recs["Edit.CrossStaffBelow"]["surprising"])
+        self.assertIn("Window.SwitchMode?WindowMode=kWriteMode", dorico.log[0])   # the context's mode first
+        report = open(os.path.join(self.tmp, "o1", "report.md"), encoding="utf-8").read()
+        self.assertIn("**Edit.Crashes** @all: crashed", report)
+        # a second sweep runs nothing again (done, or crashed before)
+        again = self._sweep(os.path.join(self.tmp, "o2"), SweepDorico(), share)
+        todo, skipped = again.todo()
+        self.assertEqual((todo, skipped["done"], skipped["crashed before"]), ([], 3, 1))
+        self.assertEqual(again.run()["commands"], 0)
+
+    def test_only(self):
+        sw = self._sweep(os.path.join(self.tmp, "o"), SweepDorico(), None)
+        sw.only = ["Edit.FlipItem"]
+        todo, skipped = sw.todo()
+        self.assertEqual([t["command"] for t in todo], ["Edit.FlipItem"])
+
+    def test_shipped_catalogue(self):
+        cat = S.load_catalogue(S.default_catalogue())
+        names = [t["command"] for t in cat["tasks"]]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue(all(t["context"] in cat["contexts"] for t in cat["tasks"]))
+        self.assertTrue(all(s["why"] for s in cat["skipped"]))
+        self.assertFalse(set(names) & {s["command"] for s in cat["skipped"]})
+
+
+class DialogSafety(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_recovery_dialog_only_for_experiment_copies(self):
+        auto = os.path.join(self.tmp, "AutoSave")
+        os.makedirs(auto)
+        lab = X.Lab(FakeDorico(), FX if os.path.isdir(FX) else self.tmp, os.path.join(self.tmp, "w"), log=None,
+                    autosave_dir=auto)
+        self.assertIsNone(lab.recovery_rule())                          # nothing auto-saved
+        open(os.path.join(auto, "exp-20261207-1-cmd-x.dorico"), "w").close()
+        self.assertEqual(lab.recovery_rule()["button"], "Discard All")
+        open(os.path.join(auto, "My Song.dorico"), "w").close()
+        self.assertIsNone(lab.recovery_rule())                          # the user's work: the user decides
+
+    def test_user_only_dialogs_and_destructive_answers(self):
+        lab = X.Lab(FakeDorico(), FX if os.path.isdir(FX) else self.tmp, os.path.join(self.tmp, "w"), log=None,
+                    dialogs_file=os.path.join(self.tmp, "d.json"))
+        lab.on_dialog = lambda d: ("Discard All", "agent")
+        with self.assertRaises(X.Unavailable) as e:
+            lab.answer_dialog({"text": "Dorico did not close correctly last time, and the following auto-saved "
+                                       "projects can be recovered.", "buttons": ["Discard All", "Recover"]})
+        self.assertIn("only you", str(e.exception))
+        lab.on_dialog = lambda d: ("Delete", "agent")
+        with self.assertRaises(X.Unavailable):
+            lab.answer_dialog({"text": "Something new.", "buttons": ["Delete", "Keep"]})
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "d.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()

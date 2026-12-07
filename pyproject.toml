@@ -20,3 +20,6 @@ dorico-bridge-mcp = "dorico_bridge.mcp_server:main"
 
 [tool.setuptools]
 packages = ["dorico_bridge"]
+
+[tool.setuptools.package-data]
+dorico_bridge = ["data/*.json"]

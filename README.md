@@ -350,6 +350,32 @@ away, turn on 🎼 > Discover > Keep the screen awake during experiments (or `di
 `discover live --keep-awake on`): the run holds `caffeinate -d` until it ends, so no screen saver and no lock
 start, and the computer stays **unlocked** while you are away. Use it only where that is safe.
 
+**Crashes**: if Dorico quits while an experiment runs, the command is recorded as having crashed Dorico and is
+not run again automatically. When Dorico starts again it offers its auto-saves; the bridge discards them only if
+every auto-save is an experiment copy (`exp-…`), and otherwise stops and leaves the dialog to you. Dialogs about
+auto-saves, recovering, discarding, deleting or overwriting are never answered by the bridge or an agent.
+
+### Command sweep (discover sweep)
+
+`discover live` asks open questions; `discover sweep` works through a **catalogue** of Dorico commands instead,
+one experiment per command, and records what each one changes in the file. The catalogue says in which context
+each command runs (fixture, Dorico mode, selection) and which commands are left out and why
+(`dorico_bridge/data/sweep-edit.json`: the 244 editing commands of Dorico 6.2 that need no parameters and open no
+dialog, on fixture F10; 85 others are listed as skipped with a reason). The sweep itself chooses nothing, so a
+small local model is enough: it only describes each change in one to three sentences and flags what looks
+surprising. A capable agent or a person then reviews the report and extends the catalogue (more contexts,
+parameter values).
+
+```sh
+dorico-bridge discover sweep --agent local-qwen                    # the whole catalogue (resumes)
+dorico-bridge discover sweep --agent local-qwen --only NoteEdit,EventEdit --max-commands 20
+```
+
+A sweep resumes where the last one stopped (commands done in any earlier sweep are not run again), waits like
+`discover live` (your own project open, locked screen, memory), and writes `sweep.jsonl`, `report.md` and
+`report.html` (grouped by area; the same change on many objects is one line). Menu bar: 🎼 > Discover > Sweep
+Dorico commands with agent. About one minute per command.
+
 **Several computers**: give each the same `--share DIR` (e.g. a folder in iCloud Drive or Dropbox, or set it once
 with `discover config --share DIR`). Each writes its experiments to its own subfolder there; a question that one
 computer has confirmed or refuted is not asked again by another, and `discover report OUT --share DIR` shows

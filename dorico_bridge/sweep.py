@@ -1,0 +1,378 @@
+"""
+discover sweep: run every command of a catalogue in Dorico, one experiment each, and record what it changes
+in the file.
+
+The catalogue (JSON) is written once by a capable agent or a person: which commands to run, in which context
+(fixture, Dorico mode, selection), and which ones not to run and why. The sweep itself is mechanical: it does
+not choose experiments. An agent (a small local model is enough) only describes each change in one to three
+sentences and flags what looks surprising; a capable agent or a person reviews the results afterwards.
+
+Results: OUT/sweep.jsonl (one record per command, written as soon as it is done), OUT/report.md and
+OUT/report.html. A sweep resumes: commands done in any earlier sweep (DISCOVER_DIR, --share) are not run
+again, and commands that crashed Dorico are never run again automatically.
+
+Catalogue:
+{
+  "version": 1,
+  "fixture": "F10",
+  "contexts": {"all": {"mode": "write", "select": ["Edit.SelectAll"]}, ...},
+  "tasks": [{"command": "Edit.FlipItem", "context": "all", "area": "Edit"}, ...],
+  "skipped": [{"command": "Edit.SelectAll", "why": "changes only the selection"}, ...]
+}
+"""
+import datetime as dt
+import json
+import os
+import re
+import time
+
+from . import discover as D
+from . import experiments as X
+
+MODES = {"write": "Window.SwitchMode?WindowMode=kWriteMode", "engrave": "Window.SwitchMode?WindowMode=kEngraveMode",
+         "setup": "Window.SwitchMode?WindowMode=kSetupMode"}
+
+DESCRIBE = """A Dorico command was run in an experiment on a test file.
+
+Command: %(command)s (%(display)s)
+Context: %(context)s
+Dorico: %(dorico)s
+
+What changed in the saved file (records of score.dtn and scorelibrary.dtn; "a -> b" is a changed value, "+" an
+added and "-" a removed record):
+%(changes)s
+
+In one to three plain sentences, say what the command changed in the file. Then one line:
+SURPRISING: yes or no  (yes if the change does not match what the command's name says, or if something
+unrelated changed)"""
+
+
+def load_catalogue(path):
+    with open(path, encoding="utf-8") as f:
+        cat = json.load(f)
+    if not isinstance(cat.get("tasks"), list):
+        raise ValueError("%s: no tasks" % path)
+    return cat
+
+
+def default_catalogue():
+    """The catalogue shipped with dorico-bridge."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "sweep-edit.json")
+
+
+_PREFIXES = [(re.compile(r"kScore/flows/array/flow\[flowID=(\d+)\]/blocks/array/block\[blockID=(\d+)\]/events/"),
+              r"flow \1, block \2: "),
+             (re.compile(r"kScore/flows/array/flow\[flowID=(\d+)\]/"), r"flow \1: "),
+             (re.compile(r"/propertyTable/entries/entry\[propertyType=([^\]]+)\]"), r" property \1"),
+             (re.compile(r"/array/"), "/")]
+_IDS = re.compile(r"\[(\w*ID)=\d+\]")
+
+
+def short(line):
+    """A changed record's path made readable: flow 0, block 11: NoteEventDefinition[eventID=34] property X/..."""
+    for rx, rep in _PREFIXES:
+        line = rx.sub(rep, line)
+    return line
+
+
+def compact(lines, limit=40):
+    """Changed records grouped: the same change on many objects (ids aside) is one line with (xN)."""
+    groups, order = {}, []
+    for l in lines:
+        k = _IDS.sub(r"[\1=*]", short(l))
+        if k not in groups:
+            order.append(k)
+            groups[k] = 0
+        groups[k] += 1
+    out = ["%s%s" % (k, " (x%d)" % groups[k] if groups[k] > 1 else "") for k in order]
+    return out[:limit] + (["... %d more kinds of change" % (len(out) - limit)] if len(out) > limit else [])
+
+
+def changed_lines(res, limit=40):
+    lines = []
+    for m, dd in (res.get("diff") or {}).items():
+        if dd.get("changes"):
+            lines.append("%s: %d changes" % (m, dd["changes"]))
+            lines += ["  " + l[:240] for l in compact(dd.get("lines", []), limit)]
+    return lines
+
+
+class Sweep:
+    def __init__(self, agent, lab, catalogue, out, share=None, log=None, status=None, keep_awake=False,
+                 only=None):
+        self.agent, self.lab, self.cat, self.out, self.share = agent, lab, catalogue, out, share
+        self.only = [a.strip() for a in only.split(",")] if isinstance(only, str) else only
+        self._print, self.status_path, self.keep_awake = log, status, keep_awake
+        self.stats = dict(commands=0, changed=0, unchanged=0, not_run=0, crashed=0, errors=0, surprising=0)
+        self.failed = None
+        self._note = ""
+        os.makedirs(out, exist_ok=True)
+        if getattr(lab, "on_dialog", "x") is None:
+            lab.on_dialog = self._dialog_answer
+
+    # -- the same plumbing as discover live
+    def log(self, *a):
+        line = time.strftime("%H:%M:%S ") + " ".join(str(x) for x in a)
+        with open(os.path.join(self.out, "sweep.log"), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        if self._print:
+            self._print(line)
+
+    def status(self, state, note=""):
+        self._note = "%s%s" % (state, ": " + note if note else "")
+        if self.status_path:
+            st = dict(self.stats, questions=self.stats["commands"], experiments=self.stats["commands"],
+                      confirmed=self.stats["changed"], refuted=0, inconclusive=self.stats["not_run"],
+                      unfinished=0, tries=self.stats["commands"], holds=self.stats["changed"])
+            D.write_status({"state": state, "pid": os.getpid(), "out": os.path.abspath(self.out), "mode": "sweep",
+                            "agent": self.agent.made_with if self.agent else "", "stats": st, "note": note,
+                            "until": ""}, self.status_path)
+
+    def _dialog_answer(self, dlg):
+        live = X.LiveDiscovery.__new__(X.LiveDiscovery)          # reuse its prompt and parsing
+        live.agent, live.log = self.agent, self.log
+        return X.LiveDiscovery.choose_dialog_answer(live, dlg)
+
+    # -- what to run
+    def history(self):
+        """{command@context: [records]} from every earlier sweep (DISCOVER_DIR, this folder, --share)."""
+        seen, hist = set(), {}
+        for r in [self.out, D.DISCOVER_DIR] + ([self.share] if self.share else []):
+            if not r or not os.path.isdir(r):
+                continue
+            for dp, _, fs in os.walk(r):
+                if "sweep.jsonl" not in fs or "experiments-work" in dp:
+                    continue
+                p = os.path.realpath(os.path.join(dp, "sweep.jsonl"))
+                if p in seen:
+                    continue
+                seen.add(p)
+                with open(p, encoding="utf-8") as f:
+                    for l in f:
+                        try:
+                            x = json.loads(l)
+                        except ValueError:
+                            continue
+                        hist.setdefault(x.get("key", ""), []).append(x)
+        return hist
+
+    @staticmethod
+    def key(task):
+        return "%s@%s@%s" % (task["command"], task.get("context", "all"), task.get("fixture", ""))
+
+    def todo(self):
+        hist = self.history()
+        crashed = {k.split("@", 1)[0] for k, recs in hist.items() if any(r.get("result") == "crashed" for r in recs)}
+        out, skipped = [], {"done": 0, "crashed before": 0, "not in --only": 0}
+        for t in self.cat["tasks"]:
+            t = dict(t, fixture=t.get("fixture") or self.cat.get("fixture", "F02"))
+            area = t.get("area") or t["command"].split(".", 1)[0]
+            if self.only and area not in self.only and t["command"] not in self.only:
+                skipped["not in --only"] += 1
+            elif t["command"].split("?", 1)[0] in crashed:
+                skipped["crashed before"] += 1
+            elif any(r.get("result") in ("changed", "unchanged", "not run", "error") for r in hist.get(self.key(t), [])):
+                skipped["done"] += 1
+            else:
+                out.append(t)
+        return out, skipped
+
+    # -- one command
+    def context(self, task):
+        c = (self.cat.get("contexts") or {}).get(task.get("context", "all")) or {}
+        setup = [MODES[c.get("mode", "write")]] + list(c.get("setup", []))
+        return setup, list(c.get("select", ["Edit.SelectAll"]))
+
+    def one(self, task):
+        setup, select = self.context(task)
+        cmd = task["command"]
+        rec = {"key": self.key(task), "command": cmd, "context": task.get("context", "all"),
+               "fixture": task["fixture"], "area": task.get("area") or cmd.split(".", 1)[0],
+               "display": task.get("display", ""), "time": time.strftime("%Y-%m-%d %H:%M"),
+               "host": os.uname().nodename if hasattr(os, "uname") else "",
+               "agent": self.agent.made_with if self.agent else ""}
+        res = self.lab.command_experiment(task["fixture"], [cmd], select=select, setup=setup)
+        if not self.lab.dorico_running():
+            rec.update(result="crashed", summary="Dorico quit (crashed) when this command ran; it is not run "
+                                                 "again automatically.", dorico=res.get("dorico", ""))
+            self.stats["crashed"] += 1
+            return rec
+        rec["dorico"] = (res.get("dorico") or "")[:300]
+        rec["log_errors"] = res.get("log_errors") or []
+        if res.get("open_dialogs"):
+            rec["open_dialogs"] = res["open_dialogs"]
+        if not res.get("ok"):
+            rec.update(result="error", summary=res.get("error", ""))
+            self.stats["errors"] += 1
+        elif "NOT CONFIRMED" in rec["dorico"]:
+            rec.update(result="not run", summary="Dorico did not run the command in this context (selection or "
+                                                 "mode).")
+            self.stats["not_run"] += 1
+        else:
+            lines = changed_lines(res)
+            rec["diff"] = {m: {"changes": dd["changes"], "lines": compact(dd["lines"], 60)}
+                           for m, dd in (res.get("diff") or {}).items() if dd.get("changes")}
+            if res.get("dialogs"):
+                rec["dialog_closed"] = True
+            if not lines:
+                rec.update(result="unchanged", summary="The command ran; the saved file did not change.")
+                self.stats["unchanged"] += 1
+            else:
+                rec["result"] = "changed"
+                self.stats["changed"] += 1
+                rec["summary"], rec["surprising"] = self.describe(task, rec, lines)
+                self.stats["surprising"] += bool(rec["surprising"])
+        return rec
+
+    def describe(self, task, rec, lines):
+        if not self.agent:
+            return "", False
+        setup, select = self.context(task)
+        ask = DESCRIBE % {"command": rec["command"], "display": rec["display"] or "-",
+                          "context": "%s, mode %s, selection: %s" % (task["fixture"], setup[0].rsplit("=k", 1)[-1],
+                                                                     " ; ".join(select) or "none"),
+                          "dorico": rec["dorico"][:200], "changes": "\n".join(lines)[:6000]}
+        try:
+            text = (self.agent.ask([{"role": "user", "content": ask}]) or "").strip()
+        except Exception as e:  # noqa: BLE001 - the record stays; the description can be written later
+            self.log("  agent error: %s" % e)
+            return "", False
+        surprising = False
+        keep = []
+        for l in text.splitlines():
+            if l.strip().upper().startswith("SURPRISING:"):
+                surprising = "yes" in l.lower()
+            elif l.strip():
+                keep.append(l.strip())
+        return " ".join(keep)[:600], surprising
+
+    # -- the run
+    def run(self, until=None, max_commands=None, guard=None):
+        live = X.LiveDiscovery(self.agent, self.lab, [], self.out, keep_awake=self.keep_awake, log=self._print)
+        live.log, live.status = self.log, self.status           # waiting and memory, as in discover live
+        live.guard = guard or D.MemoryGuard(self.agent, log=self.log, on_change=lambda p, why: self.status(
+            "paused" if p else "running", why))
+        self.guard = live.guard
+
+        def stop():
+            if os.path.exists(os.path.join(self.out, "STOP")):
+                return "STOP file"
+            if until and dt.datetime.now() > until - dt.timedelta(minutes=3):
+                return "time is up"
+            if max_commands and self.stats["commands"] >= max_commands:
+                return "%d commands done" % max_commands
+            return None
+        todo, skipped = self.todo()
+        self.log("start: agent %s; catalogue %d commands: %d to run, %s" % (
+            self.agent.made_with if self.agent else "none", len(self.cat["tasks"]), len(todo),
+            ", ".join("%d %s" % (v, k) for k, v in skipped.items() if v) or "none skipped"))
+        self.status("running", "%d commands to run" % len(todo))
+        why = None
+        awake = live._keep_awake() if todo else None
+        with D.stop_on_sigterm():
+            try:
+                if todo:
+                    self.log("checking Dorico ...")
+                    self.log("Dorico: %s" % self.lab.ensure_dorico())
+                    self.lab.commands()
+                for i, t in enumerate(todo):
+                    if stop() or not live.wait_for_dorico(stop):
+                        break
+                    self.stats["commands"] += 1
+                    rec = self.one(t)
+                    self._record(rec)
+                    self.log("%s @%s: %s%s" % (t["command"], rec["context"], rec["result"],
+                                               (" - " + rec["summary"][:160]) if rec.get("summary") else ""))
+                    self.report()
+                    self.status("running", "%d of %d commands" % (i + 1, len(todo)))
+                    if rec["result"] == "crashed":
+                        self.log("Dorico crashed: starting it again")
+                        self.log("Dorico: %s" % self.lab.ensure_dorico())
+                else:
+                    if self.only:
+                        why = "done: the commands chosen with --only were run now or before"
+                    elif todo or skipped["done"]:
+                        why = ("catalogue done: every command was run now or before; review the report, then extend "
+                               "the catalogue (contexts, parameters)")
+                    if why:
+                        self.log(why)
+            except (KeyboardInterrupt, SystemExit):
+                why = "stopped (interrupted)"
+            except X.Unavailable as e:
+                self.failed = str(e)
+                self.log("FAILED: %s" % e)
+            except Exception as e:  # noqa: BLE001
+                import traceback
+                self.failed = "%s: %s" % (type(e).__name__, e)
+                self.log("FAILED (bug in dorico-bridge, please report): %s\n%s" % (self.failed, traceback.format_exc()))
+            finally:
+                why = why or (self.failed and "failed: " + self.failed) or stop() or "done"
+                if awake:
+                    awake.terminate()
+                if self.agent:
+                    self.agent.unload()
+                self.report(finished=why)
+                self.status("failed" if self.failed else "finished", why)
+                self.log("end (%s): %s" % (why, self.stats))
+        return self.stats
+
+    def _record(self, rec):
+        line = json.dumps(rec, ensure_ascii=False) + "\n"
+        with open(os.path.join(self.out, "sweep.jsonl"), "a", encoding="utf-8") as f:
+            f.write(line)
+        if self.share:
+            d = os.path.join(self.share, rec["host"] or "host")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "sweep.jsonl"), "a", encoding="utf-8") as f:
+                f.write(line)
+
+    def report(self, finished=None):
+        write_sweep_report(self.out, self.stats, finished, self.share, note=None if finished else self._note)
+
+
+ORDER = {"crashed": 0, "changed": 1, "error": 2, "unchanged": 3, "not run": 4}
+
+
+def write_sweep_report(out, stats=None, finished=None, share=None, note=None):
+    recs = {}
+    for r in [out] + ([share] if share else []):
+        for dp, _, fs in os.walk(r):
+            if "sweep.jsonl" in fs:
+                with open(os.path.join(dp, "sweep.jsonl"), encoding="utf-8") as f:
+                    for l in f:
+                        if l.strip():
+                            x = json.loads(l)
+                            recs[x["key"]] = x                    # the latest record of each command
+    md = ["# Dorico commands: what they change in the file", "",
+          "%s · %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), "finished (%s)" % finished if finished else (note or "running")), ""]
+    if stats:
+        md += ["Commands %(commands)d · changed the file %(changed)d · ran without changing it %(unchanged)d · "
+               "did not run in the context %(not_run)d · crashed Dorico %(crashed)d · errors %(errors)d · "
+               "flagged surprising %(surprising)d" % stats, ""]
+    md += ["Descriptions are written by the agent from the changed records: read the records before using a "
+           "description. Commands that did not run need another context (selection, mode, parameters).", ""]
+    by_area = {}
+    for r in recs.values():
+        by_area.setdefault(r.get("area", "?"), []).append(r)
+    for area in sorted(by_area):
+        rows = sorted(by_area[area], key=lambda r: (ORDER.get(r["result"], 9), r["command"]))
+        counts = {}
+        for r in rows:
+            counts[r["result"]] = counts.get(r["result"], 0) + 1
+        md += ["## %s (%s)" % (area, ", ".join("%d %s" % (v, k) for k, v in sorted(counts.items()))), ""]
+        for r in rows:
+            flag = " ⚠ surprising" if r.get("surprising") else ""
+            md.append("- **%s** @%s: %s%s%s" % (r["command"], r.get("context", ""), r["result"], flag,
+                                              (" - " + r["summary"]) if r.get("summary") and r["result"] != "not run" else ""))
+            for m, dd in (r.get("diff") or {}).items():
+                md.append("  - %s: %d changes" % (m, dd["changes"]))
+                md += ["    - `%s`" % l[:220] for l in dd.get("lines", [])[:8]]
+            for dl in r.get("open_dialogs") or []:
+                md.append("  - Dorico asked on opening: %s → %s" % (dl.get("text", "")[:120], dl.get("pressed")))
+        md.append("")
+    text = "\n".join(md) + "\n"
+    html = D.md_to_html(text, "Dorico commands", refresh=None if finished else 15)
+    for name, body in (("report.md", text), ("report.html", html)):
+        with open(os.path.join(out, name), "w", encoding="utf-8") as f:
+            f.write(body)
+    return os.path.join(out, "report.md")

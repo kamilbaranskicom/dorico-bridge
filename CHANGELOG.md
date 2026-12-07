@@ -5,6 +5,14 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `discover sweep`: runs a catalogue of Dorico commands mechanically, one experiment each, and records what each
+  changes in the file (`sweep.jsonl`, grouped report that reloads while running); the agent only describes the
+  changes. Shipped catalogue `data/sweep-edit.json` (244 editing commands on fixture F10, 85 skipped with a
+  reason). Resumes; commands that crashed Dorico are not run again. Menu bar: Sweep Dorico commands with agent.
+- Experiments: a crash of Dorico is detected; its auto-save dialog is answered only when every auto-save is an
+  experiment copy. Dialogs about auto-saves, recovering, discarding, deleting or overwriting are left to the user,
+  and an agent may never choose a destructive button. `command_experiment(..., setup=[...])` runs trusted setup
+  commands (e.g. a mode switch) before the checked ones.
 - discover live: the log says at the start how many questions will be asked and why the others are not
   (settled, or tried twice without result by *this* agent: another agent may still ask them); a run that runs
   out of questions says so ("no questions left: ...") in its log, status and a notification that stays, instead

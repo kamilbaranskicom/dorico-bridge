@@ -36,6 +36,9 @@ from .diff import diff as tree_diff
 NEVER = re.compile(r"^(File\.|Application\.|Window\.|Script\.|Help\.|Play\.|ScrubPlayback\.|Video\.|UI\.|"
                    r"Print\.|OptionsDialog\.|Preferences|Library\.(Import|Export)|Project\.(Close|Save|Export|"
                    r"Import|Open|New))")
+# Dialogs only the user answers (they may delete or lose work), and buttons an agent may never choose.
+USER_ONLY = re.compile(r"(?i)auto-?sav|recover|discard|delete|overwrite|replace|don.t save|lose|lost")
+DESTRUCTIVE = re.compile(r"(?i)discard|delete|don.t save|remove|overwrite|replace|erase")
 DIFF_IGNORE = ("/playModeData", "/printingModeData", "/cycleLocators", "/playModeDataExtra", "/info/",
                "/lastSaved", "/workspace")
 EDIT_WRITE_OK = {"set", "list_of", "A", "E", "Node", "key", "value", "clone"}
@@ -135,7 +138,7 @@ class Lab:
     the copies (visible to Dorico). to_dorico: maps a local path to the path Dorico sees (identity on the Mac
     itself; set it when this runs in a VM that sees the folder elsewhere).
     """
-    def __init__(self, hs, fixtures, work, to_dorico=None, log=print, dialogs_file=None):
+    def __init__(self, hs, fixtures, work, to_dorico=None, log=print, dialogs_file=None, autosave_dir="default"):
         self.hs, self.fixtures, self.work = hs, fixtures, work
         self.to_dorico = to_dorico or (lambda p: p)
         self.log = log
@@ -144,6 +147,9 @@ class Lab:
         self.dialogs_file = dialogs_file or os.path.join(os.path.dirname(D.DISCOVER_DIR), "dialogs.json")
         self.on_dialog = None           # dialog -> (button, who chose it) or None; set by LiveDiscovery
         self.open_dialogs = []          # the dialogs answered while the last copy opened
+        # Dorico's auto-saves (macOS): after a crash, Dorico offers them at the next start (see recovery_rule)
+        self.autosave_dir = (os.path.expanduser("~/Library/Application Support/Steinberg/Dorico 6/AutoSave")
+                             if sys.platform == "darwin" else None) if autosave_dir == "default" else autosave_dir
         self._normalized = {}
         os.makedirs(work, exist_ok=True)
         self._commands = None
@@ -305,6 +311,9 @@ class Lab:
         shutil.copy2(src, work)
         self.open_dialogs = []
         answers, launch = self.dialog_answers(), True
+        rec = self.recovery_rule()
+        if rec:
+            answers.append(rec)
         for _ in range(6):
             ok, text = self.hs.open(self.to_dorico(work), answers, launch=launch)
             text = text or ""
@@ -327,10 +336,33 @@ class Lab:
         except (OSError, ValueError):
             return []
 
+    def recovery_rule(self):
+        """After Dorico crashed during an experiment, it offers its auto-saves when it starts again ("did not
+        close correctly ... Discard All / Recover Selected Projects"). Discard them only when every auto-save is
+        a copy made by experiments (exp-*); otherwise the dialog is left to the user."""
+        d = self.autosave_dir
+        if not d or not os.path.isdir(d):
+            return None
+        files = [f for f in os.listdir(d) if not f.startswith(".")]
+        if files and all(f.startswith("exp-") for f in files):
+            return {"text": "did not close correctly", "button": "Discard All"}
+        return None
+
+    def dorico_running(self):
+        """Is Dorico's process there (after a command: did it crash)?"""
+        try:
+            ok, text = self.hs.run("return tostring(DB.app() ~= nil)", 20, dorico=False)
+            return bool(ok) and "true" in text
+        except Exception:  # noqa: BLE001
+            return False
+
     def answer_dialog(self, dlg):
         """A dialog without an answer: ask on_dialog (the agent), remember the answer in dialogs_file (used by
         later experiments, also on other runs) and return it as a rule. No answer: Unavailable with the text."""
         text, buttons = dlg.get("text", ""), [b for b in dlg.get("buttons", []) if b]
+        if USER_ONLY.search(text):
+            raise Unavailable("Dorico asks something that only you should answer (work could be lost): %r "
+                              "(buttons: %s). Answer it in Dorico, then start again." % (text[:300], " / ".join(buttons)))
         choice = None
         if self.on_dialog:
             try:
@@ -338,6 +370,10 @@ class Lab:
             except Exception as e:  # noqa: BLE001
                 if self.log:
                     self.log("  could not ask about the dialog: %s" % e)
+        if choice and DESTRUCTIVE.search(choice[0]):
+            if self.log:
+                self.log("  the agent chose %r: refused (it may delete something)" % choice[0])
+            choice = None
         if not choice or choice[0] not in buttons:
             raise Unavailable("Dorico shows a dialog the bridge has no answer for: %r (buttons: %s). Answer it in "
                               "Dorico; to answer it automatically from now on, add {\"text\": \"part of the text\", "
@@ -367,13 +403,14 @@ class Lab:
         noise = ("invalid proofers examination", "NudgeController", "Missing content")
         return [e for e in text if not any(x in e for x in noise)][:20]
 
-    def command_experiment(self, fixture, commands, select=("Edit.SelectAll",)):
-        """Run select + commands on a copy of the fixture; returns a result dict (see module doc)."""
-        cmds = list(select or []) + list(commands)
-        for c in cmds:
+    def command_experiment(self, fixture, commands, select=("Edit.SelectAll",), setup=()):
+        """Run select + commands on a copy of the fixture; returns a result dict (see module doc). setup:
+        commands run first without the checks of allowed() (e.g. a mode switch from a trusted catalogue)."""
+        for c in list(select or []) + list(commands):
             why = self.allowed(c)
             if why:
                 return {"ok": False, "error": why}
+        cmds = list(setup or []) + list(select or []) + list(commands)
         src = self.fixture(fixture)
         d = self._new_dir("cmd")
         name = "exp-" + os.path.basename(d)[4:]

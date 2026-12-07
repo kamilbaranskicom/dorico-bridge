@@ -191,8 +191,8 @@ def main(argv=None):
     s = sub.add_parser("discover", description="Let an AI agent propose properties of the file format; dorico-bridge "
                        "checks each one on your projects (read-only, sandboxed where the system allows) and keeps "
                        "a local report. Nothing is shared.")
-    s.add_argument("action", choices=["run", "live", "experiment", "status", "stop", "config", "check", "prompt",
-                                      "report", "promote", "agents", "sandbox"])
+    s.add_argument("action", choices=["run", "live", "sweep", "experiment", "status", "stop", "config", "check",
+                                      "prompt", "report", "promote", "agents", "sandbox"])
     s.add_argument("args", nargs="*", help="check: CHECK.py; report/promote: OUT [N]")
     s.add_argument("--agent"); s.add_argument("--agents", help="agent definitions (default ~/.dorico-bridge/agents.json)")
     s.add_argument("--corpus", nargs="*", default=[], help="folders or .dorico files (the spec's fixtures are added)")
@@ -214,6 +214,9 @@ def main(argv=None):
     s.add_argument("--keep-awake", choices=("on", "off"), default=None,
                    help="live, macOS: no screen saver and no lock while the run goes on (the computer stays "
                         "unlocked); without it a locked screen pauses the run")
+    s.add_argument("--catalogue", help="sweep: catalogue of commands (default: dorico-bridge's data/sweep-edit.json)")
+    s.add_argument("--only", help="sweep: areas or commands, comma-separated (e.g. Edit,NoteEdit)")
+    s.add_argument("--max-commands", type=int, help="sweep: stop after N commands")
     s.add_argument("--hs-base", help="live: Hammerspoon bridge folder (default ~/.dorico-bridge/hs)")
     s.add_argument("--hs-module", help="live: path of hammerspoon/doricobridge.lua")
     s.add_argument("--work", help="live: folder for the experiment copies (Dorico must see it)")
@@ -674,6 +677,28 @@ def _live(a, D, conf):
         sys.exit("FAILED: %s" % run.failed)
 
 
+def _sweep(a, D, conf):
+    from . import sweep as S
+    X, spec, lab = _lab(a, D, conf)
+    agents = D.load_agents(a.agents)
+    name = a.agent or conf.get("agent")
+    if name not in agents:
+        raise SystemExit("--agent: one of %s" % ", ".join(agents))
+    st = D.read_status()
+    if st.get("state") in ("running", "paused"):
+        raise SystemExit("a run is already going on (%s, %s); `discover stop` ends it" % (st["agent"], st["out"]))
+    cat = S.load_catalogue(a.catalogue or S.default_catalogue())
+    out = a.out or os.path.join(D.DISCOVER_DIR, "sweep-" + time.strftime("%Y%m%d-%H%M"))
+    until = a.until or conf.get("until")
+    run = S.Sweep(D.Agent(name, agents[name]), lab, cat, out, share=a.share or conf.get("share"),
+                  log=lambda line: print(line, flush=True), status=D.STATUS_FILE, only=a.only,
+                  keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")))
+    run.run(D.parse_until(None if until == "none" else until), a.max_commands)
+    print("report: %s" % os.path.join(out, "report.md"))
+    if run.failed:
+        sys.exit("FAILED: %s" % run.failed)
+
+
 def _discover(a):
     from . import discover as D
     conf = D.load_config()
@@ -691,11 +716,15 @@ def _discover(a):
               "no run yet" if not st else "%(state)s: %(agent)s, %(out)s" % st + (" (%s)" % st["note"] if st.get("note")
               else "") + "\n" + (("questions %(questions)d, experiments %(experiments)d, confirmed %(confirmed)d, "
                                   "refuted %(refuted)d" if st.get("mode") == "live" else
+                                  "commands %(commands)d, changed the file %(changed)d, did not run %(not_run)d, "
+                                  "crashed Dorico %(crashed)d" if st.get("mode") == "sweep" else
                                   "tries %(tries)d, answers %(calls)d, hold %(holds)d") % collections.defaultdict(int, st.get("stats") or {})))
         return
     if a.action == "stop":
         print("asked the run to stop (it finishes its current step)" if D.stop_current() else "nothing is running")
         return
+    if a.action == "sweep":
+        return _sweep(a, D, conf)
     if a.action in ("live", "experiment"):
         return _live(a, D, conf)
     spec = D.find_spec(a.spec or conf.get("spec"))

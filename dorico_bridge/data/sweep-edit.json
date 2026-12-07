@@ -1,0 +1,1933 @@
+{
+ "version": 1,
+ "about": "Commands of Dorico 6.2 that edit a project, have no required parameters and open no dialog, each run once on a copy of fixture F10 in one context. Written by Claude Code from Dorico's Remote Control command list; extend it with more contexts (selections, modes) and parameter values as results show what is needed.",
+ "dorico": "6.2.40",
+ "fixture": "F10",
+ "contexts": {
+  "all": {
+   "mode": "write",
+   "select": [
+    "Edit.SelectAll"
+   ],
+   "about": "everything selected in Write mode"
+  },
+  "notes": {
+   "mode": "write",
+   "select": [
+    "Edit.SelectAll",
+    "Filter.NotesAndChords"
+   ],
+   "about": "all notes and chords"
+  },
+  "engrave": {
+   "mode": "engrave",
+   "select": [
+    "Edit.SelectAll"
+   ],
+   "about": "everything selected in Engrave mode"
+  },
+  "none": {
+   "mode": "write",
+   "select": [],
+   "about": "nothing selected (project-wide commands)"
+  },
+  "setup": {
+   "mode": "setup",
+   "select": [],
+   "about": "Setup mode, nothing selected"
+  }
+ },
+ "tasks": [
+  {
+   "command": "Edit.AddAngledLineToOttavaLine",
+   "display": "Add Angle to Octave Line",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddBarNumberChange",
+   "display": "Add Bar Number Change",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddBarNumbersToSelection",
+   "display": "Add Bar Numbers to Selection",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddChordSymbolsToSelection",
+   "display": "Add Chord Symbols to Selection",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddCornerToOttavaLine",
+   "display": "Add Corner to Octave Line",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddOssiaAbove",
+   "display": "Create Ossia Above",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddOssiaBelow",
+   "display": "Create Ossia Below",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToHalf",
+   "display": "Add Change to 1/2",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToOne",
+   "display": "Add Change to 1",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToQuarter",
+   "display": "Add Change to 1/4",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddPedalLineChangeToThreeQuarters",
+   "display": "Add Change to 3/4",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddPedalLineRetake",
+   "display": "Add Retake",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddSegmentToRepeatEndingLine",
+   "display": "Add To Repeat Ending",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddStaffAbove",
+   "display": "Add Staff Above",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddStaffBelow",
+   "display": "Add Staff Below",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AddVibratoBarScoop",
+   "display": "Create Vibrato Bar Scoop",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.AlignDynamics",
+   "display": "Align Dynamics",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.BeamTogether",
+   "display": "Beam Together",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.BreakBeam",
+   "display": "Make Unbeamed",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CalculateHarpPedal",
+   "display": "Calculate Harp Pedals",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeStaffTextToSystemText",
+   "display": "Change Text to System Text",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoice",
+   "display": "Change Voice",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceDirection",
+   "display": "Toggle Voice Direction",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem1",
+   "display": "Change Voice to Down-stem Voice 1",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem2",
+   "display": "Change Voice to Down-stem Voice 2",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem3",
+   "display": "Change Voice to Down-stem Voice 3",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstem4",
+   "display": "Change Voice to Down-stem Voice 4",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash1",
+   "display": "Change Voice to Down-stem Slash Voice 1",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToDownstemSlash2",
+   "display": "Change Voice to Down-stem Slash Voice 2",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToNext",
+   "display": "Change Voice to Next Voice on Staff",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToPrevious",
+   "display": "Change Voice to Previous Voice on Staff",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash1",
+   "display": "Change Voice to stemless Slash Voice 1",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToStemlessSlash2",
+   "display": "Change Voice to stemless Slash Voice 2",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem1",
+   "display": "Change Voice to Up-stem Voice 1",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem2",
+   "display": "Change Voice to Up-stem Voice 2",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem3",
+   "display": "Change Voice to Up-stem Voice 3",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstem4",
+   "display": "Change Voice to Up-stem Voice 4",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash1",
+   "display": "Change Voice to Up-stem Slash Voice 1",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ChangeVoiceToUpstemSlash2",
+   "display": "Change Voice to Up-stem Slash Voice 2",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ClearMultiNoteTremolo",
+   "display": "Remove Multi-note Tremolo",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ClearNoteheadSetOverride",
+   "display": "Reset to Default Notehead",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ClearSingleNoteTremolo",
+   "display": "Remove Single-note Tremolo",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ClefAfterBarline",
+   "display": "After Barline",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ClefAfterGraceNotes",
+   "display": "After Grace Notes",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ClefResetPosition",
+   "display": "Reset Clef Position",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateCoordinationLine",
+   "display": "Create Coordination Line",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateEndCutaway",
+   "display": "Create End Cutaway",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelThreeLines",
+   "display": "Accelerando (Three Lines)",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateFannedBeamAccelTwoLines",
+   "display": "Accelerando (Two Lines)",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallThreeLines",
+   "display": "Rallentando (Three Lines)",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateFannedBeamRallTwoLines",
+   "display": "Rallentando (Two Lines)",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateFrameBreak",
+   "display": "Frame Break",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateManualCutaway",
+   "display": "Create Manual Cutaway",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateMarker",
+   "display": "Create Marker",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreatePercussionLegend",
+   "display": "Legend for All Instruments",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSelectedInstruments",
+   "display": "Legend for Selected Instruments",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreatePercussionLegendSoundingInstruments",
+   "display": "Legend for Sounding Instruments",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateStartCutaway",
+   "display": "Create Start Cutaway",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CreateSystemBreak",
+   "display": "System Break",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CrossStaffAbove",
+   "display": "Cross to Staff Above",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CrossStaffBelow",
+   "display": "Cross to Staff Below",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.CrossStaffReset",
+   "display": "Reset to Original Staff",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.Cut",
+   "display": "Cut",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.Delete",
+   "display": "Delete",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.DeleteBars",
+   "display": "Delete Bars",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.DeleteInitialExplicitClefs",
+   "display": "Delete Initial Clefs",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.DeleteTonalitySystem",
+   "display": "Delete Tonality System",
+   "context": "none",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.DuplicateTonalitySystem",
+   "display": "Duplicate Tonality System",
+   "context": "none",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.FilterSelectedInstruments",
+   "display": "Create Preset from Selection",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.FlipItem",
+   "display": "Flip",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ForceStemletBeam",
+   "display": "Force Stemlet Beam",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.GroupDynamicsTogether",
+   "display": "Group Dynamics Together",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.GroupPlayingTechniques",
+   "display": "Group Playing Techniques",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.HideAccidental",
+   "display": "Hide Accidental",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.LinkElements",
+   "display": "Link Elements",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.MakeNewRepeatEndingLine",
+   "display": "Create New Repeat Ending",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.MoveToStringAbove",
+   "display": "Move to String Above",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.MoveToStringBelow",
+   "display": "Move to String Below",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.NewTonalitySystem",
+   "display": "New Tonality System",
+   "context": "none",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.PedalLineMerge",
+   "display": "Merge Pedal Lines",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.PedalLineRemoveNotch",
+   "display": "Remove Retake",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.PedalLineSplit",
+   "display": "Split Pedal Lines",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.PropagateProperties",
+   "display": "Propagate Properties",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.PropertiesSetGlobal",
+   "display": "Set Properties Globally",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.PropertiesSetLocal",
+   "display": "Set Properties Locally",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.PropertiesToggleGlobalLocal",
+   "display": "Toggle Set Properties Scope",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.RemoveCornerOrAngledLineFromOttavaLine",
+   "display": "Remove Corner or Angle from Octave Line",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.RemoveFromDynamicGroup",
+   "display": "Remove Dynamic from Group",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.RemovePlayingTechniqueFromGroup",
+   "display": "Remove Playing Technique from group",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.RemoveRests",
+   "display": "Remove Rests",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.RemoveStaff",
+   "display": "Remove Staff",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ResetAppearance",
+   "display": "Reset Appearance",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ResetBeaming",
+   "display": "Reset Beaming",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ResetFiguredBass",
+   "display": "Reset Figured Bass",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ResetFingering",
+   "display": "Reset Fingering",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ResetInstrumentNames",
+   "display": "Reset Instrument Names",
+   "context": "none",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ResetPercussionDestinationVoice",
+   "display": "Reset Note Destination Voice",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ResetPosition",
+   "display": "Reset Position",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.RestoreUnison",
+   "display": "Restore Unison",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SetChordSymbolLineNumber",
+   "display": "Set Chord Symbol Line Number",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SetLyricLineNumber",
+   "display": "Set Lyric Line Number",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionLeft",
+   "display": "Set Partial Beam Direction Left",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SetPartialBeamDirectionRight",
+   "display": "Set Partial Beam Direction Right",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ShowAccidental",
+   "display": "Show Accidental",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ShowAccidentalInBrackets",
+   "display": "Show Accidental in Square Brackets",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ShowAccidentalInParentheses",
+   "display": "Show Accidental in Round Brackets",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SingleNoteTremoloFourStrokes",
+   "display": "Four-stroke Single-note Tremolo",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SingleNoteTremoloOneStroke",
+   "display": "One-stroke Single-note Tremolo",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SingleNoteTremoloThreeStrokes",
+   "display": "Three-stroke Single-note Tremolo",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SingleNoteTremoloTwoStrokes",
+   "display": "Two-stroke Single-note Tremolo",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SingleNoteTremoloZOnStem",
+   "display": "Z on Stem Single-note Tremolo",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SplitBeam",
+   "display": "Split Beam",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SplitFlowAtSelection",
+   "display": "Split Flow",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SplitSecondaryBeam",
+   "display": "Split Secondary Beam",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.StemForceCentredBeam",
+   "display": "Force Centered Beam",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.StemRemoveCentredBeam",
+   "display": "Reset Centered Beam",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.StemRemoveForceDirection",
+   "display": "Remove Forced Stem",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SuppressStemletBeam",
+   "display": "Suppress Stemlet Beam",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SwapVoiceOrder",
+   "display": "Swap Voice Order",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.SwapVoices",
+   "display": "Swap Voice Contents",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleAccidentalVisibility",
+   "display": "Toggle Accidental Visibility",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleBarConsolidation",
+   "display": "Toggle Bar Consolidation",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleHideEvent",
+   "display": "Hide/Show Item",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleHideNotehead",
+   "display": "Toggle Hide Notehead",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleHideStem",
+   "display": "Toggle Hide Stem",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleLaissezVibrerTie",
+   "display": "Toggle Laissez Vibrer Tie",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleLayoutCondensing",
+   "display": "Condensing",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleLayoutTransposition",
+   "display": "Toggle Layout Transposition",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleRoundBracketsForNotehead",
+   "display": "Toggle Round Brackets",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleSquareBracketsForNotehead",
+   "display": "Toggle Square Brackets",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.ToggleSuppressPlayback",
+   "display": "Toggle Suppress Playback",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.TrimFlow",
+   "display": "Trim Flow",
+   "context": "none",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.UngroupDynamics",
+   "display": "Ungroup Dynamics",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.UngroupPlayingTechniques",
+   "display": "Ungroup Playing Techniques",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.UnlinkElement",
+   "display": "Unlink Element",
+   "context": "notes",
+   "area": "Edit"
+  },
+  {
+   "command": "Edit.kForceCurrentAppearanceOfFiguredBass",
+   "display": "Force Current Appearance",
+   "context": "all",
+   "area": "Edit"
+  },
+  {
+   "command": "Engrave.ClearLayoutHorizontalSpacingAdjustments",
+   "display": "Reset Note Spacing",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "Engrave.ClearLayoutVerticalSpacingAdjustments",
+   "display": "Reset Staff Spacing",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "Engrave.CreateBarlineOverride",
+   "display": "Create Barline Override",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "Engrave.CreateBrace",
+   "display": "Create Brace",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "Engrave.CreateBracket",
+   "display": "Create Bracket",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "Engrave.CreateBracketAndBarlineChange",
+   "display": "Create Bracket and Barline Change",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "Engrave.CreateBracketAndBarlineReset",
+   "display": "Reset Bracketing",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "Engrave.CreateSubBracket",
+   "display": "Create Sub-Bracket",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "Engrave.CreateSubSubBracket",
+   "display": "Create Sub-Sub-Bracket",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "Engrave.LyricLineUserYOffsetsReset",
+   "display": "Reset Lyric Offsets",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "Engrave.SplitMultirest",
+   "display": "Split Multi-bar Rest",
+   "context": "engrave",
+   "area": "Engrave"
+  },
+  {
+   "command": "EventEdit.ClearPlayedPitchesOfChordSymbol",
+   "display": "Clear Chord Symbol Played Pitches",
+   "context": "all",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.CopyShapeToMatchingChordSymbols",
+   "display": "Copy Shape to Matching Chord Symbols",
+   "context": "all",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.CopyToStaveAbove",
+   "display": "Duplicate to Staff Above",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.CopyToStaveBelow",
+   "display": "Duplicate to Staff Below",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.Delete",
+   "display": "",
+   "context": "all",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.DurationDouble",
+   "display": "Double Note Duration",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.DurationHalve",
+   "display": "Halve Note Duration",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.DurationLengthen",
+   "display": "Lengthen Duration",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.DurationLengthenByGrid",
+   "display": "Lengthen Duration by Grid Value",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.DurationShorten",
+   "display": "Shorten Duration",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.DurationShortenByGrid",
+   "display": "Shorten Duration by Grid Value",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.DynamicIntensityDecrease",
+   "display": "Decrease Dynamic Intensity",
+   "context": "all",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.DynamicIntensityIncrease",
+   "display": "Increase Dynamic Intensity",
+   "context": "all",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.ExtendToEndOfSelection",
+   "display": "Extend to End of Selection",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.ExtendToNextEvent",
+   "display": "Extend to Next Note",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.MoveLeft",
+   "display": "Move Left",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.MoveLeftByGrid",
+   "display": "Move Left by Grid Value",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.MoveRight",
+   "display": "Move Right",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.MoveRightByGrid",
+   "display": "Move Right by Grid Value",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.MoveToStaveAbove",
+   "display": "Move to Staff Above",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.MoveToStaveBelow",
+   "display": "Move to Staff Below",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.ResetChordDiagramFingerNumbering",
+   "display": "Reset Chord Diagram Finger Numbering",
+   "context": "all",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.ShortenToNextEvent",
+   "display": "Shorten to Next Note",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.ShowNextChordDiagramVariant",
+   "display": "Cycle Chord Diagram",
+   "context": "all",
+   "area": "EventEdit"
+  },
+  {
+   "command": "EventEdit.SwapStaves",
+   "display": "Swap",
+   "context": "notes",
+   "area": "EventEdit"
+  },
+  {
+   "command": "MusicalManipulation.RetrogradePitches",
+   "display": "Reverse Pitches",
+   "context": "notes",
+   "area": "MusicalManipulation"
+  },
+  {
+   "command": "MusicalManipulation.RetrogradePitchesAndRhythm",
+   "display": "Reverse Pitches and Rhythms",
+   "context": "notes",
+   "area": "MusicalManipulation"
+  },
+  {
+   "command": "MusicalManipulation.RetrogradeRhythm",
+   "display": "Reverse Rhythms",
+   "context": "notes",
+   "area": "MusicalManipulation"
+  },
+  {
+   "command": "NoteEdit.DecreasePlayEndOffset",
+   "display": "Decrease Playback End Offset",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.DecreasePlayStartOffset",
+   "display": "Decrease Playback Start Offset",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.IncreasePlayEndOffset",
+   "display": "Increase Playback End Offset",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.IncreasePlayStartOffset",
+   "display": "Increase Playback Start Offset",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.PitchDown",
+   "display": "Lower Pitch by Step",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.PitchDownChromatic",
+   "display": "Lower Pitch by Chromatic Step",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.PitchDownOctave",
+   "display": "Lower Pitch by Octave",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.PitchUp",
+   "display": "Raise Pitch by Step",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.PitchUpChromatic",
+   "display": "Raise Pitch by Chromatic Step",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.PitchUpOctave",
+   "display": "Raise Pitch by Octave",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.PropagateSpelling",
+   "display": "Propagate Note Spellings",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInAllLayouts",
+   "display": "Reset Note Spellings in All Layouts",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.ResetSpellingInCurrentLayout",
+   "display": "Reset Note Spellings in Current Layout",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.RespellUsingNoteNameAbove",
+   "display": "Respell Using Note Name Above",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "NoteEdit.RespellUsingNoteNameBelow",
+   "display": "Respell Using Note Name Below",
+   "context": "notes",
+   "area": "NoteEdit"
+  },
+  {
+   "command": "Page.ClearAllDefinitionOverrides",
+   "display": "Remove All Page Overrides",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.ClearAllPageNumberChanges",
+   "display": "Remove All Page Number Changes",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.ClearDefinitionOverride",
+   "display": "Remove Page Override(s)",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.ClearPageNumberChange",
+   "display": "Remove Page Number Change(s)",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.CopySelectedFramesToSelectedPages",
+   "display": "Copy Selected Frames to Selected Pages",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.CreateFlowHeadingInSet",
+   "display": "Create Flow Heading",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.CreateMasterPagePairInSet",
+   "display": "Add Page Template",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.DeleteAllFlowHeadingChanges",
+   "display": "Remove All Flow Heading Changes",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.DeleteAllMasterPageChanges",
+   "display": "Remove All Page Template Changes",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.DeleteFlowHeadingChange",
+   "display": "Remove Flow Heading Change(s)",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.DeleteFlowHeadingInSet",
+   "display": "Delete Flow Heading",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.DeleteMasterPageChange",
+   "display": "Remove Page Template Change(s)",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.DeleteMasterPagePairInSet",
+   "display": "Delete Page Template",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.LockFrame",
+   "display": "Lock Frame",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.LockLayout",
+   "display": "Lock Layout",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.LockSystem",
+   "display": "Lock System",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.MakeIntoFrame",
+   "display": "Make Into Frame",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.MakeIntoSystem",
+   "display": "Make Into System",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.MasterPageCopyLeftToRight",
+   "display": "Copy Left Page Template to Right",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.MasterPageCopyRightToLeft",
+   "display": "Copy Right Page Template to Left",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.MoveBarsToNextSystem",
+   "display": "Move Bars to Next System",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.MoveBarsToPreviousSystem",
+   "display": "Move Bars to Previous System",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.MovePagesEarlier",
+   "display": "Swap with Previous Page",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.MovePagesLater",
+   "display": "Swap with Next Page",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Page.UnlockLayout",
+   "display": "Reset Layout",
+   "context": "engrave",
+   "area": "Page"
+  },
+  {
+   "command": "Project.ClearProofingSuppressions",
+   "display": "Clear Ignored Proofreading Issues",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.DontShowChordDiagrams",
+   "display": "No Chord Diagrams",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Flow.New",
+   "display": "New Flow",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Flows.Duplicate",
+   "display": "Duplicate Flow",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Instrument.Delete",
+   "display": "Delete Instrument",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Instruments.Renumber",
+   "display": "Renumber Instruments",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Layout.New",
+   "display": "New Layout",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Layout.NewDefaultParts",
+   "display": "Create Default Part Layouts",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Layouts.Delete",
+   "display": "Delete Layout",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Layouts.Duplicate",
+   "display": "Duplicate Layout",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Layouts.Renumber",
+   "display": "Renumber Layouts",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Layouts.Sort",
+   "display": "Sort Layouts",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Player.Duplicate",
+   "display": "Duplicate Player",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Player.SetCapoChordSymbolVisibility",
+   "display": "Capo Chord Symbol Visibility for Player",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Player.SetChordSymbolVisibility",
+   "display": "Chord Symbol Visibility for Player",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.PlayerGroup.New",
+   "display": "New Player Group",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Players.Delete",
+   "display": "Delete Player",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.Players.Sort",
+   "display": "Sort Players",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Project.SetInstrumentScoreOrder",
+   "display": "Set Instrument Score Order",
+   "context": "none",
+   "area": "Project"
+  },
+  {
+   "command": "Setup.Delete",
+   "display": "Delete Player/Instrument/Flow/Layout",
+   "context": "setup",
+   "area": "Setup"
+  },
+  {
+   "command": "Setup.Insert",
+   "display": "Insert Player/Instrument/Flow/Layout",
+   "context": "setup",
+   "area": "Setup"
+  },
+  {
+   "command": "Setup.MoveDown",
+   "display": "Move Player Down",
+   "context": "setup",
+   "area": "Setup"
+  },
+  {
+   "command": "Setup.MoveLeft",
+   "display": "Move Flow Left",
+   "context": "setup",
+   "area": "Setup"
+  },
+  {
+   "command": "Setup.MoveRight",
+   "display": "Move Flow Right",
+   "context": "setup",
+   "area": "Setup"
+  },
+  {
+   "command": "Setup.MoveToBottom",
+   "display": "Move Player to Bottom",
+   "context": "setup",
+   "area": "Setup"
+  },
+  {
+   "command": "Setup.MoveToEnd",
+   "display": "Move Flow to End",
+   "context": "setup",
+   "area": "Setup"
+  },
+  {
+   "command": "Setup.MoveToStart",
+   "display": "Move Flow to Start",
+   "context": "setup",
+   "area": "Setup"
+  },
+  {
+   "command": "Setup.MoveToTop",
+   "display": "Move Player to Top",
+   "context": "setup",
+   "area": "Setup"
+  },
+  {
+   "command": "Setup.MoveUp",
+   "display": "Move Player Up",
+   "context": "setup",
+   "area": "Setup"
+  }
+ ],
+ "skipped": [
+  {
+   "command": "Edit.Copy",
+   "display": "Copy",
+   "why": "changes only the clipboard"
+  },
+  {
+   "command": "Edit.EditTonalitySystem",
+   "display": "Edit Tonality System",
+   "why": "opens a file dialog or an editor"
+  },
+  {
+   "command": "Edit.ExportTonalitySystem",
+   "display": "Export Tonality System",
+   "why": "opens a file dialog or an editor"
+  },
+  {
+   "command": "Edit.FindNext",
+   "display": "Find Next",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.GoToNextFlow",
+   "display": "Go To Next Flow",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.GoToPreviousFlow",
+   "display": "Go To Previous Flow",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.ImportTonalitySystem",
+   "display": "Import Tonality System",
+   "why": "opens a file dialog or an editor"
+  },
+  {
+   "command": "Edit.InstrumentVisibilityFilterPreset1",
+   "display": "Instrument Filter Preset 1",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.InstrumentVisibilityFilterPreset10",
+   "display": "Instrument Filter Preset 10",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.InstrumentVisibilityFilterPreset2",
+   "display": "Instrument Filter Preset 2",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.InstrumentVisibilityFilterPreset3",
+   "display": "Instrument Filter Preset 3",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.InstrumentVisibilityFilterPreset4",
+   "display": "Instrument Filter Preset 4",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.InstrumentVisibilityFilterPreset5",
+   "display": "Instrument Filter Preset 5",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.InstrumentVisibilityFilterPreset6",
+   "display": "Instrument Filter Preset 6",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.InstrumentVisibilityFilterPreset7",
+   "display": "Instrument Filter Preset 7",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.InstrumentVisibilityFilterPreset8",
+   "display": "Instrument Filter Preset 8",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.InstrumentVisibilityFilterPreset9",
+   "display": "Instrument Filter Preset 9",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.Paste",
+   "display": "Paste",
+   "why": "needs something on the clipboard: a later pass runs it after Edit.Copy"
+  },
+  {
+   "command": "Edit.PasteArticulations",
+   "display": "Paste Articulations",
+   "why": "needs something on the clipboard: a later pass runs it after Edit.Copy"
+  },
+  {
+   "command": "Edit.PasteChordSymbolsAsNotes",
+   "display": "Paste Chord Symbols as Notes",
+   "why": "needs something on the clipboard: a later pass runs it after Edit.Copy"
+  },
+  {
+   "command": "Edit.PasteExplode",
+   "display": "Explode",
+   "why": "needs something on the clipboard: a later pass runs it after Edit.Copy"
+  },
+  {
+   "command": "Edit.PasteIntoVoice",
+   "display": "Paste Into Voice",
+   "why": "needs something on the clipboard: a later pass runs it after Edit.Copy"
+  },
+  {
+   "command": "Edit.PasteReduce",
+   "display": "Reduce",
+   "why": "needs something on the clipboard: a later pass runs it after Edit.Copy"
+  },
+  {
+   "command": "Edit.Redo",
+   "display": "Redo",
+   "why": "acts on the edit history: a later pass runs it after another command"
+  },
+  {
+   "command": "Edit.SelectAll",
+   "display": "Select All",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.SelectAtEndOfFlow",
+   "display": "Select To End Of Flow",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.SelectBarNumbers",
+   "display": "Select Bar Numbers",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.SelectChordSymbols",
+   "display": "Select Chord Symbols",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.SelectMore",
+   "display": "Select More",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.SelectNone",
+   "display": "Select None",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.SelectToEndOfSystem",
+   "display": "Select To End Of System",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.SelectToStartOfFlow",
+   "display": "Select To Start Of Flow",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.SelectToStartOfSystem",
+   "display": "Select To Start Of System",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Edit.SetFramesEditMode",
+   "display": "Edit Frames",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.SetGraphicSlicesEditMode",
+   "display": "Edit Graphic Slices",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.SetGraphicalEditMode",
+   "display": "Edit Graphically",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.SetNoteSpacingEditMode",
+   "display": "Edit Note Spacing",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.SetStaffSpacingEditMode",
+   "display": "Edit Staff Spacing",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Edit.Undo",
+   "display": "Undo",
+   "why": "acts on the edit history: a later pass runs it after another command"
+  },
+  {
+   "command": "Edit.UseInstrumentVisibilityFilter",
+   "display": "Use Instrument Filter",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "Engrave.EnterEdit",
+   "display": "Edit Item",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "EventEdit.EditExistingOrEnterStepTimeInput",
+   "display": "Edit Item or Start Note Input",
+   "why": "changes only the editing mode or the view"
+  },
+  {
+   "command": "EventEdit.NavigateDown",
+   "display": "Navigate Down",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateDownExtend",
+   "display": "Extend Selection Down",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateDownExtendBottom",
+   "display": "Extend Selection Down to Bottom of System",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateDownNextStave",
+   "display": "Navigate Down Next Stave",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateLeft",
+   "display": "Select Left",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateLeftBar",
+   "display": "Select Left by Bar",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateLeftExtend",
+   "display": "Extend Selection Left",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateLeftExtendBar",
+   "display": "Extend Selection Left to Previous Bar",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateNextBarline",
+   "display": "Navigate to the Next Barline",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateNextFragment",
+   "display": "Navigate to the Next Fragment",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateNextItemSamePosition",
+   "display": "Navigate to Next Item at Position",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigatePreviousBarline",
+   "display": "Navigate to the Previous Barline",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigatePreviousFragment",
+   "display": "Navigate to the Previous Fragment",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigatePreviousItemSamePosition",
+   "display": "Navigate to Previous Item at Position",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateRight",
+   "display": "Select Right",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateRightBar",
+   "display": "Select Right by Bar",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateRightExtend",
+   "display": "Extend Selection Right",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateRightExtendBar",
+   "display": "Extend Selection Right to Next Bar",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateUp",
+   "display": "Navigate Up",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateUpExtend",
+   "display": "Extend Selection Up",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateUpExtendTop",
+   "display": "Extend Selection Up to Top of System",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "EventEdit.NavigateUpNextStave",
+   "display": "Navigate Up Next Stave",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Page.ApplyMasterPageEditor",
+   "display": "Apply Page Template Editor",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.CloseMasterPageEditor",
+   "display": "Close Page Template Editor",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.CreateNewTextFlowAndUseInFrame",
+   "display": "Create Text Flow and Use in Frame",
+   "why": "needs parameters (frame and text ids)"
+  },
+  {
+   "command": "Page.EditFlowHeading",
+   "display": "Edit Flow Heading",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.EditFlowHeadingInfo",
+   "display": "Rename Flow Heading",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.EditMasterPagePair",
+   "display": "Edit Page Template",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.EditMasterPagePairInfo",
+   "display": "Edit Page Template Info",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.ExportGraphicSlices",
+   "display": "Export Graphic Slices",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.ImportMasterPagePair",
+   "display": "Import Page Template",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.ImportPagePairDefinitionSet",
+   "display": "Import Page Template Set",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.OpenEditorForTextFrameContents",
+   "display": "Open Text Editor",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.SetTextFlowContents",
+   "display": "Set Text Flow Contents",
+   "why": "needs parameters (frame and text ids)"
+  },
+  {
+   "command": "Page.SetTextFrameChainToDefaultContent",
+   "display": "Set Text Frame Chain to Default Content",
+   "why": "needs parameters (frame and text ids)"
+  },
+  {
+   "command": "Page.ShowFrameChainSelector",
+   "display": "Show Frame Chain Selector",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.ShowFrameFlowSelector",
+   "display": "Show Frame Flow Filter Selector",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.ShowFrameIndexSelector",
+   "display": "Show Frame Index Selector",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.ShowFramePlayerSelector",
+   "display": "Show Frame Player Filter Selector",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Page.ShowOpenDialogForGraphicFrame",
+   "display": "Show Open Dialog for Graphic Frame",
+   "why": "opens the page template editor, a dialog or a file dialog"
+  },
+  {
+   "command": "Project.SelectNextProofingResult",
+   "display": "Select Next Proofreading Issue",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Project.SelectPreviousProofingResult",
+   "display": "Select Previous Proofreading Issue",
+   "why": "changes only the selection or what is shown"
+  },
+  {
+   "command": "Project.ToggleSuppressForSelectedProofingResult",
+   "display": "Toggle Ignore Selected Proofreading Issue",
+   "why": "changes only the selection or what is shown"
+  }
+ ]
+}

@@ -123,7 +123,13 @@ local function lastLine(path)
   return last
 end
 
-local function dStart(agent, live)
+-- what each kind of run is called, and its log
+local MODES = { run = "file-format discover", live = "experiments in Dorico", sweep = "command sweep in Dorico" }
+local function dLogOf(st) return st and st.out and (st.out .. "/" .. (st.mode == "live" and "live" or st.mode == "sweep" and "sweep" or "discover") .. ".log") end
+
+local function dStart(agent, mode)
+  mode = (mode == true and "live") or mode or "run"
+  local live = mode ~= "run"
   local c = dConf()
   if not c.python then
     dNotify("set it up once in Terminal: dorico-bridge discover config --corpus FOLDER")
@@ -131,7 +137,7 @@ local function dStart(agent, live)
   end
   hs.fs.mkdir(dDir .. "/discover")
   local f = io.open(dMenuLog, "a")
-  if f then f:write("\n==== " .. os.date("%Y-%m-%d %H:%M:%S") .. " " .. (live and "live" or "run") .. " --agent " .. agent .. "\n"); f:close() end
+  if f then f:write("\n==== " .. os.date("%Y-%m-%d %H:%M:%S") .. " " .. mode .. " --agent " .. agent .. "\n"); f:close() end
   local env = {}
   for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
   env.PYTHONPATH = c.pythonpath
@@ -139,31 +145,37 @@ local function dStart(agent, live)
   env.PYTHONUNBUFFERED = "1"
   -- everything the run prints goes to menu-run.log (the run's own log is in its folder)
   local args = { "-c", 'exec "$0" -m dorico_bridge.cli discover "$1" --agent "$2" >> "$3" 2>&1',
-                 c.python, live and "live" or "run", agent, dMenuLog }
+                 c.python, mode, agent, dMenuLog }
   dTask = hs.task.new("/bin/sh", function(code)
     discoverOn = false; show(lastState, lastWithout)
     local st = dStatus()
     if st and st.state == "failed" then
-      dNotify("failed: " .. (st.note or "?"):gsub("^failed: ", ""), st.out and (st.out .. (st.mode == "live" and "/live.log" or "/discover.log")))
+      dNotify("failed: " .. (st.note or "?"):gsub("^failed: ", ""), dLogOf(st))
     elseif code ~= 0 then
       dNotify("stopped with an error: " .. (lastLine(dMenuLog) or "see the log"))
     else      -- a notification that stays: the run may have ended while nobody watched (e.g. out of questions)
-      dNotify((live and "experiments in Dorico" or "discover") .. " finished: " .. ((st and st.note) or "done"),
-        st and st.out and (st.out .. (st.mode == "live" and "/live.log" or "/discover.log")))
+      dNotify(MODES[mode] .. " finished: " .. ((st and st.note) or "done"), dLogOf(st))
     end
   end, args)
   dTask:setEnvironment(env)
   if dTask:start() then
     discoverOn = true; show(lastState, lastWithout)
-    hs.alert.show("dorico-bridge: " .. (live and "experiments in Dorico" or "discover") .. " started (" .. agent .. "); it checks the agent"
-      .. (live and " and Dorico" or "") .. " first", 3)
+    hs.alert.show("dorico-bridge: " .. MODES[mode] .. " started (" .. agent .. "); it checks "
+      .. (live and "Dorico" or "the agent") .. " first", 3)
   else
     dNotify("could not start " .. c.python)
   end
 end
 
 local function dMode(st)
-  return (st and st.mode == "live") and "experiments in Dorico" or "file-format discover"
+  return MODES[st and st.mode or "run"] or MODES.run
+end
+-- the two counts the menu shows for a run, with their names
+local function dCounts(st)
+  local s = st.stats or {}
+  if st.mode == "sweep" then return s.commands or 0, "commands", s.changed or 0, "changed the file" end
+  if st.mode == "live" then return s.tries or 0, "questions", s.holds or 0, "confirmed" end
+  return s.tries or 0, "tries", s.holds or 0, "hold"
 end
 
 -- Stop a run: after its current step (a STOP file), or now (end the process, unload local models, release
@@ -195,10 +207,9 @@ local function dMenu()
   local running = st and (st.state == "running" or st.state == "paused")
   local items = {}
   if running then
-    local s = st.stats or {}
+    local n1, l1, n2, l2 = dCounts(st)
     items[#items + 1] = { title = string.format("%s (%s): %s, %d %s, %d %s%s", st.state == "paused" and "Paused" or "Running",
-      dMode(st), st.agent or "?", s.tries or 0, st.mode == "live" and "questions" or "tries", s.holds or 0,
-      st.mode == "live" and "confirmed" or "hold", (st["until"] or "") ~= "" and (", until " .. st["until"]) or ""), disabled = true }
+      dMode(st), st.agent or "?", n1, l1, n2, l2, (st["until"] or "") ~= "" and (", until " .. st["until"]) or ""), disabled = true }
     if st.note and st.note ~= "" then items[#items + 1] = { title = "   " .. st.note, disabled = true } end
     for _, it in ipairs(dStopItems(st)) do items[#items + 1] = it end
   else
@@ -206,21 +217,24 @@ local function dMenu()
       if st.state == "failed" then
         items[#items + 1] = { title = "Last run FAILED (" .. (st.updated or "?") .. "): " .. (st.note or "?"):gsub("^failed: ", ""):sub(1, 110), disabled = true }
       else
+        local _, _, n2, l2 = dCounts(st)
         items[#items + 1] = { title = string.format("Last run (%s): %s, %d %s (%s)", dMode(st), st.agent or "?",
-          (st.stats or {}).holds or 0, st.mode == "live" and "confirmed" or "hold", st.updated or "?"), disabled = true }
+          n2, l2, st.updated or "?"), disabled = true }
       end
     end
-    local start, live = {}, {}
+    local start, live, sweep = {}, {}, {}
     for _, n in ipairs(dAgents()) do
-      start[#start + 1] = { title = n, fn = function() dStart(n) end }
-      live[#live + 1] = { title = n, fn = function() dStart(n, true) end }
+      start[#start + 1] = { title = n, fn = function() dStart(n, "run") end }
+      live[#live + 1] = { title = n, fn = function() dStart(n, "live") end }
+      sweep[#sweep + 1] = { title = n, fn = function() dStart(n, "sweep") end }
     end
     if #start == 0 then
       start = { { title = "No agents: copy examples/agents.json to ~/.dorico-bridge/", disabled = true } }
-      live = start
+      live, sweep = start, start
     end
     items[#items + 1] = { title = "Start with agent (file format)", menu = start }
     items[#items + 1] = { title = "Experiments in Dorico with agent", menu = live }
+    items[#items + 1] = { title = "Sweep Dorico commands with agent", menu = sweep }
   end
   if st and st.out then
     items[#items + 1] = { title = "Open the report", fn = function()      -- HTML: .md may belong to any app
@@ -228,7 +242,7 @@ local function dMenu()
       hs.execute("open " .. sq(hs.fs.attributes(html) and html or (st.out .. "/report.md"))) end }
     items[#items + 1] = { title = "Open the results folder", fn = function() hs.execute("open " .. sq(st.out)) end }
     items[#items + 1] = { title = "Open the log", fn = function()
-      hs.execute("open -a TextEdit " .. sq(st.out .. (st.mode == "live" and "/live.log" or "/discover.log"))) end }
+      hs.execute("open -a TextEdit " .. sq(dLogOf(st))) end }
   end
   items[#items + 1] = { title = "-" }
   local corpus = c.corpus or {}

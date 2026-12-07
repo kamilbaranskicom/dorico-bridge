@@ -147,8 +147,9 @@ local function dStart(agent, live)
       dNotify("failed: " .. (st.note or "?"):gsub("^failed: ", ""), st.out and (st.out .. (st.mode == "live" and "/live.log" or "/discover.log")))
     elseif code ~= 0 then
       dNotify("stopped with an error: " .. (lastLine(dMenuLog) or "see the log"))
-    else
-      hs.alert.show("dorico-bridge: " .. (live and "experiments in Dorico" or "discover") .. " finished (" .. ((st and st.note) or "done") .. ")", 4)
+    else      -- a notification that stays: the run may have ended while nobody watched (e.g. out of questions)
+      dNotify((live and "experiments in Dorico" or "discover") .. " finished: " .. ((st and st.note) or "done"),
+        st and st.out and (st.out .. (st.mode == "live" and "/live.log" or "/discover.log")))
     end
   end, args)
   dTask:setEnvironment(env)

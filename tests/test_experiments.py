@@ -237,6 +237,51 @@ class Failures(unittest.TestCase):
         self.assertEqual(st["state"], "failed")
 
 
+class Questions(unittest.TestCase):
+    """Which questions a run asks, what it says when none are left, and the report while it runs."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _record(self, out, question, result, agent):
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, "experiments.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"question": question, "result": result, "agent": agent, "steps": []}) + "\n")
+
+    def test_tried_twice_counts_per_agent_and_the_end_says_why(self):
+        share = os.path.join(self.tmp, "share")
+        for _ in range(2):
+            self._record(os.path.join(share, "h"), "Q1?", "inconclusive", "weak")
+        self._record(os.path.join(share, "h"), "Q2?", "confirmed", "other")
+        script = os.path.join(self.tmp, "a.py")
+        with open(script, "w") as f:
+            f.write("import sys\nsys.stdin.read()\nprint('OK')\n")
+        qs = [{"id": "a", "question": "Q1?"}, {"id": "b", "question": "Q2?"}]
+        weak = Agent("weak", {"kind": "command", "command": [sys.executable, script], "made_with": "weak"})
+        strong = Agent("strong", {"kind": "command", "command": [sys.executable, script], "made_with": "strong"})
+        lab = X.Lab(FakeDorico(), FX, os.path.join(self.tmp, "work"), log=None)
+        run = X.LiveDiscovery(weak, lab, qs, os.path.join(self.tmp, "o1"), share=share)
+        self.assertEqual(run.skipped(), {"Q1?": "tried twice", "Q2?": "settled"})
+        run.run()
+        log = open(os.path.join(self.tmp, "o1", "live.log"), encoding="utf-8").read()
+        self.assertIn("0 to ask, 2 not asked again (1 settled, 1 tried twice", log)
+        self.assertIn("no questions left", log)
+        other = X.LiveDiscovery(strong, lab, qs, os.path.join(self.tmp, "o2"), share=share)
+        self.assertEqual(other.skipped(), {"Q2?": "settled"})       # a stronger agent may still answer Q1
+
+    def test_report_reloads_while_running_and_shows_the_current_question(self):
+        out = os.path.join(self.tmp, "o")
+        os.makedirs(out)
+        X.write_live_report(out, current={"question": "Q now?", "steps": [], "since": "12:00"}, note="running")
+        html = open(os.path.join(out, "report.html"), encoding="utf-8").read()
+        self.assertIn('http-equiv="refresh"', html)
+        self.assertIn("now: Q now?", html)
+        X.write_live_report(out, finished="done")
+        self.assertNotIn('http-equiv="refresh"', open(os.path.join(out, "report.html"), encoding="utf-8").read())
+
+
 class Dialogs(unittest.TestCase):
     """A dialog Dorico shows while opening a copy: the agent chooses a button once, the answer is kept."""
     DLG = {"text": "This project uses the factory playback template 'X'. Would you like to use the 'Auto' "

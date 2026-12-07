@@ -328,7 +328,8 @@ Ctrl+C, `kill` or a crash end at once. Nothing finished is lost:
 - each try of `discover run` is written when it ends (only the try in progress is lost);
 - each experiment of `discover live` is written as soon as it is done (`steps.jsonl`). An interrupted question
   is recorded with its experiments, and the next run resumes it first and gives the agent those experiments;
-  questions settled (or tried twice) in any earlier run are not asked again;
+  questions settled in any earlier run, or tried twice without result by the same agent, are not asked again
+  (the log says how many at the start; a run out of questions says so);
 - a bridge job that was running when Hammerspoon stopped is not run again after a reload: its caller gets
   `ERROR (interrupted)`, because part of it may have happened;
 - experiments only use copies of fixtures, and edits never overwrite their input, so an interruption cannot

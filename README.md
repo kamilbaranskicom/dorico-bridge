@@ -374,7 +374,9 @@ dorico-bridge discover sweep --agent local-qwen --only NoteEdit,EventEdit --max-
 A sweep resumes where the last one stopped (commands done in any earlier sweep are not run again), waits like
 `discover live` (your own project open, locked screen, memory), and writes `sweep.jsonl`, `report.md` and
 `report.html` (grouped by area; the same change on many objects is one line). Menu bar: 🎼 > Discover > Sweep
-Dorico commands with agent. About one minute per command.
+Dorico commands with agent. About one minute per command. The first full sweep (Dorico 6.2.40) is in
+[`docs/commands-6.2.md`](docs/commands-6.2.md): what each of the 244 commands wrote, generated from the results
+with `dorico_bridge.sweep.commands_doc(["…/sweep.jsonl", …])`.
 
 **Several computers**: give each the same `--share DIR` (e.g. a folder in iCloud Drive or Dropbox, or set it once
 with `discover config --share DIR`). Each writes its experiments to its own subfolder there; a question that one

@@ -75,6 +75,9 @@ class Sweeps(unittest.TestCase):
         self.assertIn("Window.SwitchMode?WindowMode=kWriteMode", dorico.log[0])   # the context's mode first
         report = open(os.path.join(self.tmp, "o1", "report.md"), encoding="utf-8").read()
         self.assertIn("**Edit.Crashes** @all: crashed", report)
+        doc = S.commands_doc([os.path.join(self.tmp, "o1", "sweep.jsonl")])
+        self.assertIn("| `Edit.Crashes` | all | crashed | Dorico quit |", doc)
+        self.assertIn("logicalStaveIDOverride", doc)
         # a second sweep runs nothing again (done, or crashed before)
         again = self._sweep(os.path.join(self.tmp, "o2"), SweepDorico(), share)
         todo, skipped = again.todo()
@@ -94,6 +97,18 @@ class Sweeps(unittest.TestCase):
         self.assertTrue(all(t["context"] in cat["contexts"] for t in cat["tasks"]))
         self.assertTrue(all(s["why"] for s in cat["skipped"]))
         self.assertFalse(set(names) & {s["command"] for s in cat["skipped"]})
+
+
+class Timings(unittest.TestCase):
+    def test_timings_from_the_log(self):
+        class Log(FakeDorico):
+            def call(self, expr, timeout=None):
+                return ("12:00 [info] notifyPostCommandExecute: Edit.SelectAll (3 ms)\n"
+                        "12:00 [info] notifyPostCommandExecute: EventEdit.DurationHalve (99 ms)\n")
+        lab = X.Lab(Log(), FX if os.path.isdir(FX) else ".", tempfile.mkdtemp(), log=None)
+        self.assertEqual(lab._timings(0), {"Edit.SelectAll": 3, "EventEdit.DurationHalve": 99})
+        self.assertEqual(S._weight("~ a: 1 -> 2"), 0)
+        self.assertEqual(S._weight("+ x/context/blockInstanceID = -1"), 3)
 
 
 class DialogSafety(unittest.TestCase):

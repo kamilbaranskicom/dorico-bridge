@@ -714,6 +714,28 @@ def stop_current(path=None):
 
 # ------------------------------------------------------------------ the loop
 
+def stop_on_sigterm():
+    """`kill` (SIGTERM, e.g. "Stop now" in the menu bar) ends a run like Ctrl+C, so records and the status
+    file are written first."""
+    import contextlib
+    import signal
+
+    @contextlib.contextmanager
+    def cm():
+        def handler(*_):
+            raise SystemExit(143)
+        try:
+            old = signal.signal(signal.SIGTERM, handler)
+        except (ValueError, AttributeError):      # not the main thread, or no SIGTERM
+            yield
+            return
+        try:
+            yield
+        finally:
+            signal.signal(signal.SIGTERM, old)
+    return cm()
+
+
 class Discovery:
     """
     One session: ask the agent, check its candidate on a quick sample, feed back (up to `rounds` answers per
@@ -772,16 +794,23 @@ class Discovery:
             self.agent.made_with, len(self.files), len(self.full), len(self.quick), sandbox()[0]))
         stop = lambda: self._stop(until, max_tries, max_calls)  # noqa: E731
         inner = lambda: self._stop(until, None, max_calls)       # noqa: E731  (a started try may finish)
-        while not stop():
-            if not guard.wait(stop):
-                break
-            self.one(focus, inner, guard)
-            self.report()
-            self.status("running")
-        self.agent.unload()
-        self.report(finished=stop() or "done")
-        self.log("end (%s): %s" % (stop() or "done", self.stats))
-        self.status("finished", stop() or "done")
+        why = None
+        with stop_on_sigterm():
+            try:
+                while not stop():
+                    if not guard.wait(stop):
+                        break
+                    self.one(focus, inner, guard)       # each try is written to candidates.jsonl when it ends
+                    self.report()
+                    self.status("running")
+            except (KeyboardInterrupt, SystemExit):
+                why = "stopped (interrupted; the try in progress is lost)"
+            finally:
+                why = why or stop() or "done"
+                self.agent.unload()
+                self.report(finished=why)
+                self.log("end (%s): %s" % (why, self.stats))
+                self.status("finished", why)
         return self.stats
 
     def one(self, focus, stop, guard):

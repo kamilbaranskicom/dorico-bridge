@@ -323,6 +323,17 @@ commands bring Dorico to the front). Questions come from `--question`, `~/.doric
 open questions of SPEC.md. MCP: `experiment_command`, `experiment_edit`, `experiment_commands`. Menu bar:
 🎼 > Discover > Experiments in Dorico with agent.
 
+**Stopping and interruptions**: 🎼 > Stop … (after the current step) finishes the step in progress; Stop … now,
+Ctrl+C, `kill` or a crash end at once. Nothing finished is lost:
+- each try of `discover run` is written when it ends (only the try in progress is lost);
+- each experiment of `discover live` is written as soon as it is done (`steps.jsonl`). An interrupted question
+  is recorded with its experiments, and the next run resumes it first and gives the agent those experiments;
+  questions settled (or tried twice) in any earlier run are not asked again;
+- a bridge job that was running when Hammerspoon stopped is not run again after a reload: its caller gets
+  `ERROR (interrupted)`, because part of it may have happened;
+- experiments only use copies of fixtures, and edits never overwrite their input, so an interruption cannot
+  damage a project. Copies older than 7 days are removed when a run starts.
+
 **Several computers**: give each the same `--share DIR` (e.g. a folder in iCloud Drive or Dropbox, or set it once
 with `discover config --share DIR`). Each writes its experiments to its own subfolder there; a question that one
 computer has confirmed or refuted is not asked again by another, and `discover report OUT --share DIR` shows

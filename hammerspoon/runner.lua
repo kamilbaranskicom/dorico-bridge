@@ -280,8 +280,10 @@ local function run1(n)
     show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
     return
   end
+  write("_running", n .. "\n")                     -- if Hammerspoon stops now, the job is not run twice
   local ok, res = xpcall(function() return dofile(path) end, debug.traceback)
   os.rename(path, jobs .. "/done/" .. n)
+  os.remove(out .. "/_running.txt")
   write(name, (ok and "OK" or "ERROR") .. string.format(" (%.1f s)\n", hs.timer.secondsSinceEpoch() - t0) .. tostring(res) .. "\n")
   busy = false
   show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
@@ -311,6 +313,22 @@ local function tick()
   local _, withoutDorico = header(jobs .. "/" .. n)
   show("busy", withoutDorico)
   hs.timer.doAfter(0.3, function() run(n) end)   -- let the menu bar redraw before the job blocks Hammerspoon
+end
+
+-- A job that was running when Hammerspoon stopped (quit, crash, reload during a job) is not run again: it may
+-- have done part of its work (opened or saved a project, sent commands). Its caller gets an answer instead.
+do
+  local f = io.open(out .. "/_running.txt")
+  if f then
+    local n = (f:read("l") or ""):gsub("%s+$", "")
+    f:close()
+    os.remove(out .. "/_running.txt")
+    if n ~= "" and hs.fs.attributes(jobs .. "/" .. n) then
+      os.rename(jobs .. "/" .. n, jobs .. "/done/" .. n)
+      write(n:gsub("%.lua$", ""), "ERROR (interrupted)\nHammerspoon stopped while this job was running; it was not "
+        .. "run again. Part of it may have happened (check Dorico and the files before repeating it).\n")
+    end
+  end
 end
 
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end

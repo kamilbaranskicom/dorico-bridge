@@ -19,8 +19,9 @@ class FakeDorico:
     """Opens a file, 'runs' commands by changing the file the way Dorico would, saves on request."""
     owner = "test"
 
-    def __init__(self, user_projects=()):
+    def __init__(self, user_projects=(), interrupt_at=0):
         self.opened, self.log, self.user_projects = None, [], list(user_projects)
+        self.interrupt_at = interrupt_at
 
     @contextlib.contextmanager
     def session(self, task):
@@ -55,6 +56,8 @@ class FakeDorico:
 
     def command(self, *cmds, wait=30):
         self.log.append(cmds)
+        if self.interrupt_at and len(self.log) >= self.interrupt_at:
+            raise KeyboardInterrupt()
         if "Edit.CrossStaffBelow" in cmds:          # what Dorico does (SPEC.md NOTE-6): override the stave
             d = Doc(self.opened)
             n = next(x for x in d.walk() if x[0] == "n" and d.get(x, "logicalStaveIDOverride") is not None)
@@ -156,6 +159,43 @@ class Experiments(unittest.TestCase):
         again = X.LiveDiscovery(agent, self.lab, [{"id": "NOTE-6", "question": "What does Cross to Staff Below change?"}],
                                 os.path.join(self.tmp, "out2"), share=share)
         self.assertEqual(again.run()["questions"], 0)              # concluded elsewhere: not asked again
+
+
+class Interruption(unittest.TestCase):
+    @unittest.skipUnless(os.path.isdir(FX), "needs dorico-file-format next to this checkout")
+    def test_interrupted_question_keeps_its_experiments_and_resumes(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            exp = ("ACTION: command\nFIXTURE: F09\nSELECT: Edit.SelectAll\nCOMMAND: Edit.CrossStaffBelow\n"
+                   "PREDICTION: x")
+            answers = [exp, exp, "ACTION: conclude\nRESULT: confirmed\nSTATEMENT: s\nEVIDENCE: e"]
+            with open(os.path.join(tmp, "answers.json"), "w") as f:
+                json.dump(answers, f)
+            script = os.path.join(tmp, "agent.py")
+            with open(script, "w") as f:
+                f.write("import json, os, sys\ninp = sys.stdin.read()\nd = os.path.dirname(os.path.abspath(__file__))\n"
+                        "open(os.path.join(d, 'last_prompt.txt'), 'w').write(inp)\n"
+                        "c = os.path.join(d, 'n.txt')\nn = int(open(c).read()) if os.path.exists(c) else 0\n"
+                        "open(c, 'w').write(str(n + 1))\nprint(json.load(open(os.path.join(d, 'answers.json')))[n])\n")
+            agent = Agent("s", {"kind": "command", "command": [sys.executable, script], "made_with": "s"})
+            out = os.path.join(tmp, "out")
+            q = [{"id": "NOTE-6", "question": "What does Cross to Staff Below change?"}]
+            lab = X.Lab(FakeDorico(interrupt_at=2), FX, os.path.join(tmp, "work"), log=None)
+            run = X.LiveDiscovery(agent, lab, q, out)
+            stats = run.run()                                   # the 2nd experiment is interrupted
+            self.assertEqual(stats["experiments"], 2)
+            recs = [json.loads(l) for l in open(os.path.join(out, "experiments.jsonl"), encoding="utf-8")]
+            self.assertEqual(recs[-1]["result"], "interrupted")
+            self.assertEqual(len(recs[-1]["steps"]), 1)           # the finished experiment is kept
+            self.assertTrue(os.path.exists(os.path.join(out, "steps.jsonl")))
+            with open(os.path.join(tmp, "n.txt"), "w") as f:
+                f.write("2")                                    # next answer: conclude
+            lab2 = X.Lab(FakeDorico(), FX, os.path.join(tmp, "work"), log=None)
+            stats = X.LiveDiscovery(agent, lab2, q, out).run()
+            self.assertEqual(stats["confirmed"], 1)             # resumed and concluded with the kept experiment
+            self.assertIn("interrupted after these experiments", open(os.path.join(tmp, "last_prompt.txt")).read())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -369,7 +369,18 @@ parameter values).
 ```sh
 dorico-bridge discover sweep --agent local-qwen                    # the whole catalogue (resumes)
 dorico-bridge discover sweep --agent local-qwen --only NoteEdit,EventEdit --max-commands 20
+dorico-bridge discover describe --agent local-qwen                 # describe the changes afterwards (no Dorico)
 ```
+
+**Fast by default.** One copy of the fixture stays open: each command runs after its context is prepared and
+saved, Dorico saves again, and Edit.Undo puts the copy back (checked; if it is not back, the next command gets
+a fresh copy). On the Mac that runs Dorico the bridge talks to the Remote Control API directly and reads
+Dorico's log from the file, so one command takes about 12-20 s instead of about a minute (`--fresh-copies`: a
+new copy for every command). The agent no longer describes each change during the run; `discover describe`
+(menu: Describe sweep results with agent) does it later, without Dorico, so a local model and Dorico are not in
+memory at the same time. The catalogue's second pass tries every command that changed nothing or did not run
+in pass 1 in other contexts: top notes of chords, chord symbols, a dynamic created first, nothing selected,
+Engrave mode.
 
 A sweep resumes where the last one stopped (commands done in any earlier sweep are not run again), waits like
 `discover live` (your own project open, locked screen, memory), and writes `sweep.jsonl`, `report.md` and

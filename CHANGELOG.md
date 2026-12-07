@@ -5,6 +5,10 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- discover live: the screen saver or the lock screen pauses a run (Dorico does not open projects then) instead of
+  failing it; an experiment the lock interrupted runs again after the unlock. New setting `keep_awake` (menu
+  "Keep the screen awake during experiments", `--keep-awake on|off`): on macOS the run holds `caffeinate -d`, so
+  no screen saver or lock starts while it goes on (the computer stays unlocked).
 - discover runs check before they start: the agent must answer a connection test, and for experiments Dorico is
   started if needed and its Remote Control API must answer (the list of commands is saved for later runs). A run
   that cannot work stops at once with the reason (state `failed` in `discover status` and the menu, `FAILED: ...`

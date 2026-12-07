@@ -19,9 +19,11 @@ class FakeDorico:
     """Opens a file, 'runs' commands by changing the file the way Dorico would, saves on request."""
     owner = "test"
 
-    def __init__(self, user_projects=(), interrupt_at=0):
+    def __init__(self, user_projects=(), interrupt_at=0, locks=(), open_fails=0):
         self.opened, self.log, self.user_projects = None, [], list(user_projects)
         self.interrupt_at = interrupt_at
+        self.locks = locks if locks is True else list(locks)   # answers to "is the screen locked?", then False (True: always locked)
+        self.open_fails = open_fails        # how many opens fail (as with a locked screen)
 
     @contextlib.contextmanager
     def session(self, task):
@@ -37,6 +39,9 @@ class FakeDorico:
         return self.user_projects + ([os.path.splitext(os.path.basename(self.opened))[0]] if self.opened else [])
 
     def open(self, path):
+        if self.open_fails:
+            self.open_fails -= 1
+            return False, "ERROR could not open " + path
         self.opened = path
         return True, "opened"
 
@@ -50,6 +55,8 @@ class FakeDorico:
         return {"hasScore": False}
 
     def call(self, expr, timeout=None):
+        if "ScreenIsLocked" in expr:
+            return self.locks is True or (self.locks.pop(0) if self.locks else False)
         return [] if "logErrors" in expr else 0
 
     def remote_commands(self):
@@ -218,6 +225,72 @@ class Failures(unittest.TestCase):
             X.Lab.ensure_dorico = lab_wait
         self.assertIn("Remote Control", run.failed)
         self.assertEqual(st["state"], "failed")
+
+
+class ScreenLock(unittest.TestCase):
+    """The screen saver or the lock screen pauses the run (Dorico does not open projects then); it is no failure."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.sleep = X.time.sleep
+
+    def tearDown(self):
+        X.time.sleep = self.sleep
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _agent(self, answers):
+        with open(os.path.join(self.tmp, "answers.json"), "w") as f:
+            json.dump(answers, f)
+        script = os.path.join(self.tmp, "agent.py")
+        with open(script, "w") as f:
+            f.write("import json, os, sys\ninp = sys.stdin.read()\nd = os.path.dirname(os.path.abspath(__file__))\n"
+                    "if 'connection test' in inp:\n    print('OK'); sys.exit()\nc = os.path.join(d, 'n.txt')\n"
+                    "n = int(open(c).read()) if os.path.exists(c) else 0\nopen(c, 'w').write(str(n + 1))\n"
+                    "print(json.load(open(os.path.join(d, 'answers.json')))[n])\n")
+        return Agent("s", {"kind": "command", "command": [sys.executable, script], "made_with": "s"})
+
+    EXP = "ACTION: command\nFIXTURE: F09\nSELECT: Edit.SelectAll\nCOMMAND: Edit.CrossStaffBelow\nPREDICTION: x"
+    Q = [{"id": "NOTE-6", "question": "What does Cross to Staff Below change?"}]
+
+    @unittest.skipUnless(os.path.isdir(FX), "needs dorico-file-format next to this checkout")
+    def test_lock_during_an_experiment_waits_and_repeats_it(self):
+        X.time.sleep = lambda s: None
+        agent = self._agent([self.EXP, "ACTION: conclude\nRESULT: confirmed\nSTATEMENT: s\nEVIDENCE: e"])
+        # checks: before the question, before the 1st answer, after the failed open, while waiting (locked), unlocked
+        dorico = FakeDorico(locks=[False, False, True, True], open_fails=1)
+        out, status = os.path.join(self.tmp, "out"), os.path.join(self.tmp, "current.json")
+        run = X.LiveDiscovery(agent, X.Lab(dorico, FX, os.path.join(self.tmp, "work"), log=None), self.Q, out,
+                              status=status)
+        stats = run.run()
+        self.assertIsNone(run.failed)
+        self.assertEqual((stats["experiments"], stats["confirmed"]), (1, 1))
+        with open(os.path.join(out, "live.log"), encoding="utf-8") as f:
+            log = f.read()
+        self.assertIn("the screen got locked during the experiment", log)
+        self.assertIn("waiting: the screen is locked", log)
+
+    @unittest.skipUnless(os.path.isdir(FX), "needs dorico-file-format next to this checkout")
+    def test_locked_until_the_end_is_a_stop_not_a_failure(self):
+        out = os.path.join(self.tmp, "out")
+        X.time.sleep = lambda s: open(os.path.join(out, "STOP"), "w").close()     # the end comes while locked
+        agent = self._agent([self.EXP])
+        dorico = FakeDorico(locks=[False, False, True], open_fails=1)
+        dorico_locked = dorico.call
+
+        def call(expr, timeout=None):                                            # stays locked after the failure
+            if "ScreenIsLocked" in expr and not dorico.locks and dorico.open_fails == 0:
+                return True
+            return dorico_locked(expr, timeout)
+        dorico.call = call
+        run = X.LiveDiscovery(agent, X.Lab(dorico, FX, os.path.join(self.tmp, "work"), log=None), self.Q, out)
+        run.run()
+        self.assertIsNone(run.failed)
+        recs = [json.loads(l) for l in open(os.path.join(out, "experiments.jsonl"), encoding="utf-8")]
+        self.assertEqual(recs[-1]["result"], "interrupted")                     # asked again next time
+
+    def test_screen_locked_reads_hammerspoon(self):
+        lab = X.Lab(FakeDorico(locks=True), FX, os.path.join(self.tmp, "w"), log=None)
+        self.assertTrue(lab.screen_locked())
+        self.assertIn("screen is locked", lab.user_busy())
 
 
 class Interruption(unittest.TestCase):

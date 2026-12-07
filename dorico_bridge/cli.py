@@ -211,6 +211,9 @@ def main(argv=None):
     s.add_argument("--max-questions", type=int); s.add_argument("--budget", type=int, default=4,
                                                                 help="live: experiments per question")
     s.add_argument("--share", help="live: folder shared by several computers (each writes its own subfolder)")
+    s.add_argument("--keep-awake", choices=("on", "off"), default=None,
+                   help="live, macOS: no screen saver and no lock while the run goes on (the computer stays "
+                        "unlocked); without it a locked screen pauses the run")
     s.add_argument("--hs-base", help="live: Hammerspoon bridge folder (default ~/.dorico-bridge/hs)")
     s.add_argument("--hs-module", help="live: path of hammerspoon/doricobridge.lua")
     s.add_argument("--work", help="live: folder for the experiment copies (Dorico must see it)")
@@ -663,7 +666,8 @@ def _live(a, D, conf):
     until = a.until or conf.get("until")
     run = X.LiveDiscovery(D.Agent(name, agents[name]), lab, qs, out, budget=a.budget,
                           share=a.share or conf.get("share"), seed=a.seed,
-                          log=lambda line: print(line, flush=True), status=D.STATUS_FILE)
+                          log=lambda line: print(line, flush=True), status=D.STATUS_FILE,
+                          keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")))
     run.run(D.parse_until(None if until == "none" else until), a.max_questions)
     print("report: %s" % os.path.join(out, "report.md"))
     if run.failed:
@@ -676,6 +680,7 @@ def _discover(a):
     if a.action == "config":
         changes = {"agent": a.agent, "until": a.until, "spec": a.spec, "sample": a.sample, "share": a.share,
                    "hs_base": a.hs_base, "hs_module": a.hs_module, "work": a.work,
+                   "keep_awake": None if a.keep_awake is None else a.keep_awake == "on",
                    "corpus": [os.path.abspath(p) for p in a.corpus] if a.corpus else None}
         print(json.dumps(D.save_config(changes), indent=1, ensure_ascii=False))
         print("saved in %s (used by `discover run` without options and by the menu bar on macOS)" % D.CONFIG_FILE)

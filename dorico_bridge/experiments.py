@@ -121,6 +121,10 @@ def two_member_diff(a, b, filtered=True, keep=()):
     return out
 
 
+class Unavailable(D.AgentUnavailable):
+    """Dorico, the bridge or the agent cannot be used: the run stops (questions are not marked as tried)."""
+
+
 class Lab:
     """
     Runs experiments. hs: a dorico_bridge.live.Hammerspoon. fixtures: folder with F*.dorico. work: folder for
@@ -148,8 +152,41 @@ class Lab:
 
     def commands(self):
         if self._commands is None:
-            self._commands = [c for c in self.hs.remote_commands() if not NEVER.match(c["name"])]
+            try:
+                cmds = self.hs.remote_commands()
+                with open(os.path.join(self.work, "commands.json"), "w", encoding="utf-8") as f:
+                    json.dump(cmds, f)
+            except Exception as e:  # noqa: BLE001 - fall back to the list saved by an earlier run
+                p = os.path.join(self.work, "commands.json")
+                if not os.path.exists(p):
+                    raise Unavailable("Dorico's list of commands is not available (%s)" % e)
+                with open(p, encoding="utf-8") as f:
+                    cmds = json.load(f)
+            self._commands = [c for c in cmds if not NEVER.match(c["name"])]
         return self._commands
+
+    def ensure_dorico(self, wait=180):
+        """Start Dorico if it is not running and wait until its Remote Control API answers. Raises Unavailable
+        with what to do."""
+        try:
+            self.hs.remote_status()
+            return "running"
+        except Exception:  # noqa: BLE001 - not running, or not answering yet
+            pass
+        ok, text = self.hs.run('return tostring(hs.application.launchOrFocusByBundleID(DB.bundle))', 30, dorico=False)
+        if not ok or "true" not in text:
+            raise Unavailable("could not start Dorico (%s)" % text.strip()[:200])
+        t_end, last = time.time() + wait, ""
+        while time.time() < t_end:
+            time.sleep(5)
+            try:
+                self.hs.remote_status()
+                return "started"
+            except Exception as e:  # noqa: BLE001
+                last = str(e)
+        raise Unavailable("Dorico 6 is running but its Remote Control API does not answer after %d s (%s). In "
+                          "Dorico: Preferences > General > Remote Control on; allow dorico-bridge when asked."
+                          % (wait, last[:200]))
 
     def find_commands(self, words, limit=25):
         ws = [w.lower() for w in words.split()]
@@ -481,6 +518,7 @@ class LiveDiscovery:
         self.status_path = status
         self.stats = dict(questions=0, experiments=0, confirmed=0, refuted=0, inconclusive=0, unfinished=0)
         self._result = None
+        self.failed = None
         os.makedirs(out, exist_ok=True)
 
     def log(self, *a):
@@ -526,7 +564,7 @@ class LiveDiscovery:
         done = set()
         for q, recs in self.history().items():
             if any(r.get("result") in ("confirmed", "refuted") for r in recs) or \
-                    sum(r.get("result") in ("inconclusive", "unfinished") for r in recs) >= 2:
+                    sum(r.get("result") == "inconclusive" for r in recs) >= 2:
                 done.add(q)
         return done
 
@@ -567,6 +605,20 @@ class LiveDiscovery:
             time.sleep(60)
         return False
 
+    def preflight(self):
+        """Before the first question: the agent answers, Dorico runs and answers, the commands are known.
+        Raises Unavailable with the reason."""
+        self.log("checking the agent ...")
+        try:
+            reply = self.agent.ask([{"role": "user", "content": "This is a connection test. Reply with the word OK."}])
+        except Exception as e:  # noqa: BLE001
+            raise Unavailable("the agent %s does not answer: %s" % (self.agent.name, e))
+        if not (reply or "").strip():
+            raise Unavailable("the agent %s answered with nothing" % self.agent.name)
+        self.log("checking Dorico ...")
+        self.log("Dorico: %s" % self.lab.ensure_dorico())
+        self.log("Dorico commands: %d" % len(self.lab.commands()))
+
     def run(self, until=None, max_questions=None, guard=None):
         stop = lambda: self._stop(until, max_questions)  # noqa: E731
         self.guard = guard or D.MemoryGuard(self.agent, log=self.log,
@@ -585,6 +637,12 @@ class LiveDiscovery:
         why = None
         with D.stop_on_sigterm():
             try:
+                if todo:
+                    self.preflight()
+                    self.guard.loaded = self.guard.enabled and self.agent.is_loaded()   # the test loaded it
+                else:
+                    self.log("nothing to ask: every question was settled or tried twice before (see the earlier "
+                             "reports); add questions with --question or ~/.dorico-bridge/questions.txt")
                 for q in todo:
                     if stop() or not self.wait_for_dorico(stop):
                         break
@@ -593,11 +651,18 @@ class LiveDiscovery:
                     self.status("running")
             except (KeyboardInterrupt, SystemExit):
                 why = "stopped (interrupted)"
+            except Unavailable as e:
+                self.failed = str(e)
+                self.log("FAILED: %s" % e)
+            except Exception as e:  # noqa: BLE001 - a bug: say so, with the traceback in the log
+                import traceback
+                self.failed = "%s: %s" % (type(e).__name__, e)
+                self.log("FAILED (bug in dorico-bridge, please report): %s\n%s" % (self.failed, traceback.format_exc()))
             finally:
-                why = why or stop() or "done"
+                why = why or (self.failed and "failed: " + self.failed) or stop() or "done"
                 self.agent.unload()
                 self.report(finished=why)
-                self.status("finished", why)
+                self.status("failed" if self.failed else "finished", why)
                 self.log("end (%s): %s" % (why, self.stats))
         return self.stats
 
@@ -622,7 +687,7 @@ class LiveDiscovery:
         experiments = len(earlier)
         try:
             self._ask_loop(q, stop, msgs, steps, experiments)
-        except (KeyboardInterrupt, SystemExit):
+        except (KeyboardInterrupt, SystemExit, Unavailable):
             self._record(q, "interrupted", None, steps)
             self.log("  -> interrupted (%d experiments kept)" % len(steps))
             raise
@@ -636,9 +701,13 @@ class LiveDiscovery:
                 break
             try:
                 text = self.agent.ask(msgs)
-            except Exception as e:  # noqa: BLE001
-                self.log("  agent error: %s" % e)
-                break
+            except Exception as e:  # noqa: BLE001 - one retry, then the run stops: no point asking more questions
+                self.log("  agent error: %s (retrying once)" % e)
+                time.sleep(20)
+                try:
+                    text = self.agent.ask(msgs)
+                except Exception as e2:  # noqa: BLE001
+                    raise Unavailable("the agent %s stopped answering: %s" % (self.agent.name, e2))
             msgs.append({"role": "assistant", "content": text})
             act = parse_action(text)
             if act is None:
@@ -663,6 +732,12 @@ class LiveDiscovery:
                         res = self.lab.command_experiment(act["fixture"] or "F02", act["command"], act["select"])
                     else:
                         res = self.lab.edit_experiment(act["fixture"] or "F02", act["code"])
+                except Unavailable:
+                    raise
+                except (TimeoutError, RuntimeError) as e:                # Dorico or the bridge, not the agent
+                    if re.search(r"TIMEOUT|could not open|PAUSED|Remote Control|not running", str(e)):
+                        raise Unavailable("Dorico or the bridge stopped working during an experiment: %s" % e)
+                    res = {"ok": False, "kind": act["action"], "error": "%s: %s" % (type(e).__name__, e)}
                 except Exception as e:  # noqa: BLE001 - a failed experiment is a result for the agent
                     res = {"ok": False, "kind": act["action"], "error": "%s: %s" % (type(e).__name__, e)}
                 self.log("  %s experiment on %s: %s" % (act["action"], act["fixture"] or "F02",

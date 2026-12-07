@@ -682,15 +682,15 @@ def _alive(pid):
 
 
 def read_status(path=None):
-    """The current or last run: {"state": running | paused | finished, "pid", "out", "agent", "stats", "until",
-    "note", "updated"}; a run whose process is gone counts as finished."""
+    """The current or last run: {"state": running | paused | finished | failed, "pid", "out", "agent", "stats",
+    "until", "note", "updated"}; a run whose process is gone without finishing counts as failed."""
     try:
         with open(path or STATUS_FILE, encoding="utf-8") as f:
             st = json.load(f)
     except (OSError, ValueError):
         return {}
     if st.get("state") in ("running", "paused") and not _alive(st.get("pid")):
-        st["state"], st["note"] = "finished", "the process ended"
+        st["state"], st["note"] = "failed", "the process ended without finishing (killed or crashed)"
     return st
 
 
@@ -713,6 +713,10 @@ def stop_current(path=None):
 
 
 # ------------------------------------------------------------------ the loop
+
+class AgentUnavailable(RuntimeError):
+    """The agent cannot be reached or keeps failing: the run stops with this reason."""
+
 
 def stop_on_sigterm():
     """`kill` (SIGTERM, e.g. "Stop now" in the menu bar) ends a run like Ctrl+C, so records and the status
@@ -758,6 +762,7 @@ class Discovery:
         self._print = log
         self.stats = dict(tries=0, calls=0, abandoned=0, broken=0, full_fail=0, holds=0)
         self.known = []
+        self.failed = None
         self.until = None
 
     def log(self, *a):
@@ -797,6 +802,9 @@ class Discovery:
         why = None
         with stop_on_sigterm():
             try:
+                if guard.wait(stop):
+                    self.preflight()
+                    guard.loaded = guard.enabled and self.agent.is_loaded()          # the test loaded it
                 while not stop():
                     if not guard.wait(stop):
                         break
@@ -805,13 +813,29 @@ class Discovery:
                     self.status("running")
             except (KeyboardInterrupt, SystemExit):
                 why = "stopped (interrupted; the try in progress is lost)"
+            except AgentUnavailable as e:
+                self.failed = str(e)
+                self.log("FAILED: %s" % e)
+            except Exception as e:  # noqa: BLE001 - a bug: say so, with the traceback in the log
+                import traceback
+                self.failed = "%s: %s" % (type(e).__name__, e)
+                self.log("FAILED (bug in dorico-bridge, please report): %s\n%s" % (self.failed, traceback.format_exc()))
             finally:
-                why = why or stop() or "done"
+                why = why or (self.failed and "failed: " + self.failed) or stop() or "done"
                 self.agent.unload()
                 self.report(finished=why)
                 self.log("end (%s): %s" % (why, self.stats))
-                self.status("finished", why)
+                self.status("failed" if self.failed else "finished", why)
         return self.stats
+
+    def preflight(self):
+        self.log("checking the agent ...")
+        try:
+            reply = self.agent.ask([{"role": "user", "content": "This is a connection test. Reply with the word OK."}])
+        except Exception as e:  # noqa: BLE001
+            raise AgentUnavailable("the agent %s does not answer: %s" % (self.agent.name, e))
+        if not (reply or "").strip():
+            raise AgentUnavailable("the agent %s answered with nothing" % self.agent.name)
 
     def one(self, focus, stop, guard):
         try:
@@ -831,10 +855,13 @@ class Discovery:
                 t = time.time()
                 text = self.agent.ask(msgs)
                 self.log("  answer in %d s" % (time.time() - t))
-            except Exception as e:  # noqa: BLE001 - an unreachable or failing agent ends this try
-                self.log("  agent error: %s" % e)
-                time.sleep(30)
-                break
+            except Exception as e:  # noqa: BLE001 - one retry, then the run stops
+                self.log("  agent error: %s (retrying once)" % e)
+                time.sleep(20)
+                try:
+                    text = self.agent.ask(msgs)
+                except Exception as e2:  # noqa: BLE001
+                    raise AgentUnavailable("the agent %s stopped answering: %s" % (self.agent.name, e2))
             self.stats["calls"] += 1
             msgs.append({"role": "assistant", "content": text})
             a = parse_answer(text)

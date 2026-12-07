@@ -196,9 +196,22 @@ class Lab:
         return "%s: %d player(s) (%s), %d notes%s" % (name, len(players), ", ".join(players[:6]), notes,
                                                       ", %d chord symbols" % chords if chords else "")
 
+    def prune(self, days=7):
+        """Remove experiment copies older than `days` (the results are kept in the runs' records)."""
+        limit = time.time() - days * 86400
+        for n in os.listdir(self.work):
+            p = os.path.join(self.work, n)
+            if n.startswith("exp-") and os.path.isdir(p) and os.path.getmtime(p) < limit:
+                shutil.rmtree(p, ignore_errors=True)
+
     # -- the free-time rule
     def user_busy(self):
         """Why Dorico is not free (another agent's reservation, or a project of the user's open), or None."""
+        try:
+            if self.hs.state() == "paused":
+                return "the bridge is paused in the menu bar"
+        except Exception:  # noqa: BLE001
+            pass
         l = self.hs.lease()
         if l and l.get("owner") != self.hs.owner:
             return "reserved by %s (%s)" % (l["owner"], l.get("task", "?"))
@@ -467,6 +480,7 @@ class LiveDiscovery:
         self._print = log
         self.status_path = status
         self.stats = dict(questions=0, experiments=0, confirmed=0, refuted=0, inconclusive=0, unfinished=0)
+        self._result = None
         os.makedirs(out, exist_ok=True)
 
     def log(self, *a):
@@ -483,22 +497,47 @@ class LiveDiscovery:
                                                                          holds=self.stats["confirmed"]),
                             "note": note, "until": ""}, self.status_path)
 
-    def done_elsewhere(self):
-        """Questions already concluded here or in the shared folder."""
-        done = set()
-        roots = [self.out] + ([self.share] if self.share else [])
+    def history(self):
+        """What earlier runs did, from every live run in DISCOVER_DIR (so a new run resumes where the last one
+        stopped), this run's folder and the shared folder: {question: [records]}."""
+        seen, hist = set(), {}
+        roots = [self.out, D.DISCOVER_DIR] + ([self.share] if self.share else [])
         for r in roots:
+            if not r or not os.path.isdir(r):
+                continue
             for dp, _, fs in os.walk(r):
-                if "experiments.jsonl" in fs:
-                    with open(os.path.join(dp, "experiments.jsonl"), encoding="utf-8") as f:
-                        for l in f:
-                            try:
-                                x = json.loads(l)
-                            except ValueError:
-                                continue
-                            if x.get("result") in ("confirmed", "refuted"):
-                                done.add(x["question"])
+                if "experiments.jsonl" not in fs or "experiments-work" in dp:
+                    continue
+                p = os.path.realpath(os.path.join(dp, "experiments.jsonl"))
+                if p in seen:
+                    continue
+                seen.add(p)
+                with open(p, encoding="utf-8") as f:
+                    for l in f:
+                        try:
+                            x = json.loads(l)
+                        except ValueError:
+                            continue
+                        hist.setdefault(x.get("question"), []).append(x)
+        return hist
+
+    def done_elsewhere(self):
+        """Questions not to ask again: settled (confirmed or refuted) anywhere, or tried twice without result."""
+        done = set()
+        for q, recs in self.history().items():
+            if any(r.get("result") in ("confirmed", "refuted") for r in recs) or \
+                    sum(r.get("result") in ("inconclusive", "unfinished") for r in recs) >= 2:
+                done.add(q)
         return done
+
+    def interrupted_steps(self, question):
+        """Experiments of the latest interrupted attempt at a question (to give the agent, not to redo)."""
+        for r in reversed(self.history().get(question, [])):
+            if r.get("result") == "interrupted":
+                return r.get("steps", [])
+            if r.get("result") in ("confirmed", "refuted", "inconclusive", "unfinished"):
+                return []
+        return []
 
     def _stop(self, until, max_questions):
         if os.path.exists(os.path.join(self.out, "STOP")):
@@ -534,21 +573,32 @@ class LiveDiscovery:
                                             on_change=lambda p, why: self.status("paused" if p else "running", why))
         self.status("running")
         self.log("start: agent %s, %d questions" % (self.agent.made_with, len(self.questions)))
+        self.lab.prune()
         done = self.done_elsewhere()
-        first = [q for q in self.questions if q.get("priority") and q["question"] not in done]
-        rest = [q for q in self.questions if not q.get("priority") and q["question"] not in done]
+        resumed = [q for q in self.questions if q["question"] not in done and self.interrupted_steps(q["question"])]
+        first = [q for q in self.questions if q.get("priority") and q["question"] not in done and q not in resumed]
+        rest = [q for q in self.questions if not q.get("priority") and q["question"] not in done and q not in resumed]
         self.rnd.shuffle(rest)
-        todo = first + rest
-        for q in todo:
-            if stop() or not self.wait_for_dorico(stop):
-                break
-            self.one(q, lambda: self._stop(until, None))      # a started question may finish
-            self.report()
-            self.status("running")
-        self.agent.unload()
-        self.report(finished=stop() or "done")
-        self.status("finished", stop() or "done")
-        self.log("end (%s): %s" % (stop() or "done", self.stats))
+        todo = resumed + first + rest
+        if resumed:
+            self.log("resuming %d interrupted question(s)" % len(resumed))
+        why = None
+        with D.stop_on_sigterm():
+            try:
+                for q in todo:
+                    if stop() or not self.wait_for_dorico(stop):
+                        break
+                    self.one(q, lambda: self._stop(until, None))      # a started question may finish
+                    self.report()
+                    self.status("running")
+            except (KeyboardInterrupt, SystemExit):
+                why = "stopped (interrupted)"
+            finally:
+                why = why or stop() or "done"
+                self.agent.unload()
+                self.report(finished=why)
+                self.status("finished", why)
+                self.log("end (%s): %s" % (why, self.stats))
         return self.stats
 
     def one(self, q, stop):
@@ -562,9 +612,25 @@ class LiveDiscovery:
                 info.append("  " + f)
         system = SYSTEM % {"imports": ", ".join(sorted(D.ALLOWED_IMPORTS)), "budget": self.budget,
                            "fixtures": "\n".join(info)}
-        msgs = [{"role": "system", "content": system}, {"role": "user", "content": QUESTION % q["question"]}]
-        steps, result = [], None
-        experiments = 0
+        earlier = self.interrupted_steps(q["question"])
+        ask = QUESTION % q["question"]
+        if earlier:
+            ask += ("\n\nAn earlier attempt was interrupted after these experiments (they count, do not repeat "
+                    "them):\n" + "\n\n".join(describe(s["result"]) for s in earlier)[:8000])
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": ask}]
+        steps, result = list(earlier), None
+        experiments = len(earlier)
+        try:
+            self._ask_loop(q, stop, msgs, steps, experiments)
+        except (KeyboardInterrupt, SystemExit):
+            self._record(q, "interrupted", None, steps)
+            self.log("  -> interrupted (%d experiments kept)" % len(steps))
+            raise
+        result = self._result
+        self._finish(q, result, steps)
+
+    def _ask_loop(self, q, stop, msgs, steps, experiments):
+        self._result = None
         for _ in range(self.budget * 3):
             if stop() or not self.wait_for_dorico(stop):
                 break
@@ -579,7 +645,7 @@ class LiveDiscovery:
                 msgs.append({"role": "user", "content": "Answer with one ACTION as described."})
                 continue
             if act["action"] == "conclude":
-                result = act
+                self._result = act
                 break
             if act["action"] == "commands":
                 found = self.lab.find_commands(act["arg"])
@@ -602,10 +668,20 @@ class LiveDiscovery:
                 self.log("  %s experiment on %s: %s" % (act["action"], act["fixture"] or "F02",
                          "ok" if res.get("ok") else res.get("error")))
                 steps.append({"action": act, "result": res})
+                self._journal(q, act, res)
                 reply = describe(res, self.hints(q["question"]))
             else:
                 reply = "Unknown action %r." % act["action"]
             msgs.append({"role": "user", "content": reply[:12000]})
+
+    def _journal(self, q, act, res):
+        """Every experiment as soon as it is done (nothing is lost if the run stops)."""
+        with open(os.path.join(self.out, "steps.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "question": q["question"],
+                                "action": {k: v for k, v in act.items() if v},
+                                "result": {k: v for k, v in res.items() if k != "dir"}}, ensure_ascii=False) + "\n")
+
+    def _finish(self, q, result, steps):
         verdict = (result or {}).get("result", "").lower().split()[0] if result and result.get("result") else ""
         verdict = verdict if verdict in ("confirmed", "refuted", "inconclusive") else "unfinished"
         ran = [st for st in steps if st["result"].get("ok") and (
@@ -615,6 +691,9 @@ class LiveDiscovery:
             result = dict(result, statement="(downgraded: no experiment ran) " + result.get("statement", ""))
         self.stats[verdict] += 1
         self.log("  -> %s" % verdict)
+        self._record(q, verdict, result, steps)
+
+    def _record(self, q, verdict, result, steps):
         rec = {"time": time.strftime("%Y-%m-%d %H:%M"), "host": os.uname().nodename if hasattr(os, "uname") else "",
                "agent": self.agent.made_with, "question": q["question"], "id": q.get("id"), "result": verdict,
                "statement": (result or {}).get("statement", ""), "evidence": (result or {}).get("evidence", ""),
@@ -661,7 +740,7 @@ def write_live_report(out, stats=None, finished=None, share=None):
     md += ["An agent's conclusion is a claim: read the evidence (the changed records) before moving a property "
            "to `Confirmed` in SPEC.md.", ""]
     for i, r in enumerate(rows, 1):
-        if r["result"] == "unfinished" and not r["steps"]:
+        if r["result"] in ("unfinished", "interrupted") and not r["steps"]:
             continue
         md += ["## %d. %s: %s" % (i, r["result"], r["question"][:160]), "",
                r["statement"] or "(no conclusion)", "", "- Evidence: %s" % (r["evidence"] or "-"),

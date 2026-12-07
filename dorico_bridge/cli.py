@@ -87,6 +87,7 @@ dorico-bridge command line.
                            names, titles and lyric phrases contribute must never send (kept on this computer)
 """
 import argparse
+import collections
 import json
 import os
 import time
@@ -681,7 +682,9 @@ def _discover(a):
         st = D.read_status()
         print(json.dumps(st, indent=1, ensure_ascii=False) if a.json else
               "no run yet" if not st else "%(state)s: %(agent)s, %(out)s" % st + (" (%s)" % st["note"] if st.get("note")
-              else "") + "\n" + "tries %(tries)d, answers %(calls)d, hold %(holds)d" % st["stats"])
+              else "") + "\n" + (("questions %(questions)d, experiments %(experiments)d, confirmed %(confirmed)d, "
+                                  "refuted %(refuted)d" if st.get("mode") == "live" else
+                                  "tries %(tries)d, answers %(calls)d, hold %(holds)d") % collections.defaultdict(int, st.get("stats") or {})))
         return
     if a.action == "stop":
         print("asked the run to stop (it finishes its current step)" if D.stop_current() else "nothing is running")

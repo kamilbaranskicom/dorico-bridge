@@ -127,18 +127,45 @@ local function dStart(agent, live)
   end
 end
 
+local function dMode(st)
+  return (st and st.mode == "live") and "experiments in Dorico" or "file-format discover"
+end
+
+-- Stop a run: after its current step (a STOP file), or now (end the process, unload local models, release
+-- Dorico if the run held it).
+local function dStop(st, now)
+  if not st or not st.out then return end
+  local f = io.open(st.out .. "/STOP", "w"); if f then f:close() end
+  if not now then
+    hs.alert.show("dorico-bridge: " .. dMode(st) .. " stops after the current step", 2)
+    return
+  end
+  if st.pid then os.execute("kill -TERM " .. math.floor(tonumber(st.pid) or 0) .. " 2>/dev/null") end
+  -- not hs.execute(cmd, true): that wraps cmd in double quotes, which breaks $(...) and quoting
+  hs.execute("export PATH=/usr/local/bin:/opt/homebrew/bin:$PATH; for m in $(ollama ps 2>/dev/null | awk 'NR>1 {print $1}'); do ollama stop \"$m\"; done")
+  local l = lease()
+  if l and tostring(l.owner):find("discover") then os.remove(leasePath) end
+  hs.alert.show("dorico-bridge: " .. dMode(st) .. " stopped", 2)
+end
+
+local function dStopItems(st)
+  return {
+    { title = "⏹ Stop " .. dMode(st) .. " (after the current step)", fn = function() dStop(st, false) end },
+    { title = "⏹ Stop " .. dMode(st) .. " now", fn = function() dStop(st, true) end },
+  }
+end
+
 local function dMenu()
   local st, c = dStatus(), dConf()
   local running = st and (st.state == "running" or st.state == "paused")
   local items = {}
   if running then
     local s = st.stats or {}
-    items[#items + 1] = { title = string.format("%s: %s, %d tries, %d hold%s", st.state == "paused" and "Paused" or "Running",
-      st.agent or "?", s.tries or 0, s.holds or 0, (st["until"] or "") ~= "" and (", until " .. st["until"]) or ""), disabled = true }
+    items[#items + 1] = { title = string.format("%s (%s): %s, %d %s, %d %s%s", st.state == "paused" and "Paused" or "Running",
+      dMode(st), st.agent or "?", s.tries or 0, st.mode == "live" and "questions" or "tries", s.holds or 0,
+      st.mode == "live" and "confirmed" or "hold", (st["until"] or "") ~= "" and (", until " .. st["until"]) or ""), disabled = true }
     if st.note and st.note ~= "" then items[#items + 1] = { title = "   " .. st.note, disabled = true } end
-    items[#items + 1] = { title = "Stop (after the current step)", fn = function()
-      local f = io.open(st.out .. "/STOP", "w"); if f then f:close() end
-      hs.alert.show("dorico-bridge: discover stops after the current step", 2) end }
+    for _, it in ipairs(dStopItems(st)) do items[#items + 1] = it end
   else
     if st and st.out then
       items[#items + 1] = { title = string.format("Last run: %s, %d hold (%s)", st.agent or "?",
@@ -212,11 +239,23 @@ if DORICO_BRIDGE_MENU then
           hs.alert.show(DORICO_BRIDGE_PAUSED and "dorico-bridge: paused" or "dorico-bridge: resumed", 1.5)
         end },
       { title = "-" },
-      { title = "Discover (an AI agent maps the file format)", menu = dMenu() },
+      { title = (function()
+          local st = dStatus()
+          if st and (st.state == "running" or st.state == "paused") then
+            return "Discover: " .. st.state .. " (" .. dMode(st) .. ")"
+          end
+          return "Discover (an AI agent maps the file format)"
+        end)(), menu = dMenu() },
+    }
+    local st = dStatus()
+    if st and (st.state == "running" or st.state == "paused") then     -- stopping a run should not be hidden
+      for _, it in ipairs(dStopItems(st)) do items[#items + 1] = it end
+    end
+    for _, it in ipairs({
       { title = "-" },
       { title = "Dorico windows opened by the bridge:", disabled = true },
       { title = "   leave where they are", checked = not c.screen_uuid, fn = function() setCfg({}) end },
-    }
+    }) do items[#items + 1] = it end
     for _, scr in ipairs(hs.screen.allScreens()) do
       local u, n = scr:getUUID(), scr:name()
       items[#items + 1] = { title = "   " .. n, checked = c.screen_uuid == u,
@@ -241,8 +280,10 @@ local function run1(n)
     show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
     return
   end
+  write("_running", n .. "\n")                     -- if Hammerspoon stops now, the job is not run twice
   local ok, res = xpcall(function() return dofile(path) end, debug.traceback)
   os.rename(path, jobs .. "/done/" .. n)
+  os.remove(out .. "/_running.txt")
   write(name, (ok and "OK" or "ERROR") .. string.format(" (%.1f s)\n", hs.timer.secondsSinceEpoch() - t0) .. tostring(res) .. "\n")
   busy = false
   show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
@@ -272,6 +313,22 @@ local function tick()
   local _, withoutDorico = header(jobs .. "/" .. n)
   show("busy", withoutDorico)
   hs.timer.doAfter(0.3, function() run(n) end)   -- let the menu bar redraw before the job blocks Hammerspoon
+end
+
+-- A job that was running when Hammerspoon stopped (quit, crash, reload during a job) is not run again: it may
+-- have done part of its work (opened or saved a project, sent commands). Its caller gets an answer instead.
+do
+  local f = io.open(out .. "/_running.txt")
+  if f then
+    local n = (f:read("l") or ""):gsub("%s+$", "")
+    f:close()
+    os.remove(out .. "/_running.txt")
+    if n ~= "" and hs.fs.attributes(jobs .. "/" .. n) then
+      os.rename(jobs .. "/" .. n, jobs .. "/done/" .. n)
+      write(n:gsub("%.lua$", ""), "ERROR (interrupted)\nHammerspoon stopped while this job was running; it was not "
+        .. "run again. Part of it may have happened (check Dorico and the files before repeating it).\n")
+    end
+  end
 end
 
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end

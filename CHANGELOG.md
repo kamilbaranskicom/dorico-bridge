@@ -5,6 +5,17 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Interruptions: a bridge job that was running when Hammerspoon stopped is not run again after a reload (its
+  caller gets `ERROR (interrupted)`); `discover live` writes every experiment as soon as it is done, records an
+  interrupted question with its experiments and resumes it in the next run (questions settled or tried twice in
+  any earlier run are skipped); `kill`/"Stop now" end runs like Ctrl+C, with records and status written;
+  experiment copies older than 7 days are pruned; `discover status` works for live runs.
+
+- Menu bar: while a discover run (file format or experiments in Dorico) is going on, the 🎼 menu itself shows
+  "Stop … (after the current step)" and "Stop … now" (ends the process, unloads local models, releases Dorico
+  if the run held it), and the Discover item says which run and its state. Experiments wait while the bridge is
+  paused. **Reload Hammerspoon** after updating.
+
 - **discover live**: an AI agent runs experiments in a running Dorico on copies of the fixtures: commands
   (selection + action, then a diff of what Dorico changed) and file edits (does Dorico keep them?). Questions from
   `--question`, a questions file and SPEC.md's open questions; results with evidence in a report; `--share DIR`

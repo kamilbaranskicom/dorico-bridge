@@ -199,6 +199,11 @@ class Lab:
     # -- the free-time rule
     def user_busy(self):
         """Why Dorico is not free (another agent's reservation, or a project of the user's open), or None."""
+        try:
+            if self.hs.state() == "paused":
+                return "the bridge is paused in the menu bar"
+        except Exception:  # noqa: BLE001
+            pass
         l = self.hs.lease()
         if l and l.get("owner") != self.hs.owner:
             return "reserved by %s (%s)" % (l["owner"], l.get("task", "?"))

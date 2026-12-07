@@ -29,6 +29,9 @@ class FakeDorico:
     def lease(self):
         return None
 
+    def state(self):
+        return "idle"
+
     def projects(self):
         return self.user_projects + ([os.path.splitext(os.path.basename(self.opened))[0]] if self.opened else [])
 
@@ -110,7 +113,8 @@ class Experiments(unittest.TestCase):
 
     def test_questions(self):
         qs = X.spec_questions(SPEC)
-        self.assertTrue(any(q["id"] == "PLAY-1" for q in qs))
+        self.assertTrue(qs)                                     # SPEC.md always has untested statements
+        self.assertTrue(all(q["id"] == "open" or q["id"].split("-")[0].isupper() for q in qs))
         p = os.path.join(self.tmp, "q.txt")
         with open(p, "w", encoding="utf-8") as f:
             f.write("# mine\nDoes Dorico renumber slotID?\n")

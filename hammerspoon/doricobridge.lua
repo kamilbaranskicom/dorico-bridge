@@ -18,6 +18,7 @@ local M = {}
 local ax = require("hs.axuielement")
 
 M.bundle = "com.steinberg.dorico6"
+M.audioBundle = "com.steinberg.app.vstaudioengine"
 M.base = nil
 M.script = nil        -- Lua file executed by Dorico via Script > Run Last Script
 M.logfile = os.getenv("HOME") .. "/Library/Application Support/Steinberg/Dorico 6/application.log"
@@ -223,6 +224,9 @@ M.openAnswers = {
   { text = "automatically updated", button = "OK" },    -- Dorico 5.x -> 6.x automatic project update notice
   { text = "missing fonts", button = "OK" },            -- missing fonts on this host (keep project references)
   { text = "playback template", button = "Continue" },  -- missing third-party playback template (keep project as is)
+  { text = "future application", button = "OK" },       -- VST plugin (e.g. Kontakt) needs a newer version
+  { text = "newer version", button = "OK" },            -- VST plugin patch created by a newer version
+  { text = "kontakt", button = "OK" },                  -- Kontakt warning dialog during startup or project load
 }
 
 local function isGlyph(t) return t == "" or t:find("^[\238\239]") ~= nil end      -- icon-font buttons
@@ -233,6 +237,10 @@ function M.dialogInfo(x)
     local v = A(e, "AXValue") or A(e, "AXTitle") or ""
     if v ~= "" then text[#text + 1] = v end
   end
+  if #text == 0 then
+    local wt = A(x, "AXTitle") or ""
+    if wt ~= "" then text[1] = wt end
+  end
   for _, e in ipairs(M.findAll(x, "AXButton", nil, 8, 400)) do
     local t = A(e, "AXTitle") or A(e, "AXDescription") or ""
     if not isGlyph(t) then buttons[#buttons + 1] = t end
@@ -240,14 +248,41 @@ function M.dialogInfo(x)
   return { text = table.concat(text, " "), buttons = buttons, el = x }
 end
 
--- the dialogs on screen (not project windows, the Hub or "Flow" windows): dialog windows and sheets
+local DIALOG_BUTTONS = { OK = true, Continue = true, Ignore = true, Skip = true, Close = true, Cancel = true }
+local function hasDialogButton(info)
+  if #info.buttons == 0 or #info.buttons > 6 then return false end
+  for _, b in ipairs(info.buttons) do if DIALOG_BUTTONS[b] then return true end end
+  return false
+end
+
+-- the dialogs on screen (not project windows, the Hub or "Flow" windows): Dorico and VSTAudioEngine dialogs/sheets
 function M.dialogs()
   local out = {}
-  for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
-    local sub, title = A(x, "AXSubrole"), A(x, "AXTitle") or ""
-    if sub ~= "AXStandardWindow" and not title:find("^Flow ") then out[#out + 1] = M.dialogInfo(x) end
-    for _, k in ipairs(A(x, "AXChildren") or {}) do
-      if A(k, "AXRole") == "AXSheet" then out[#out + 1] = M.dialogInfo(k) end
+  local dapp = M.app()
+  if dapp then
+    for _, x in ipairs(A(ax.applicationElement(dapp), "AXWindows") or {}) do
+      local sub, title = A(x, "AXSubrole"), A(x, "AXTitle") or ""
+      if sub ~= "AXStandardWindow" and not title:find("^Flow ") then out[#out + 1] = M.dialogInfo(x) end
+      for _, k in ipairs(A(x, "AXChildren") or {}) do
+        if A(k, "AXRole") == "AXSheet" then out[#out + 1] = M.dialogInfo(k) end
+      end
+    end
+  end
+  local aapp = hs.application.get(M.audioBundle)
+  if aapp then
+    for _, x in ipairs(A(ax.applicationElement(aapp), "AXWindows") or {}) do
+      local sub = A(x, "AXSubrole")
+      if sub ~= "AXStandardWindow" then
+        local info = M.dialogInfo(x); info.app = M.audioBundle; out[#out + 1] = info
+      else
+        local info = M.dialogInfo(x)
+        if hasDialogButton(info) then info.app = M.audioBundle; out[#out + 1] = info end
+      end
+      for _, k in ipairs(A(x, "AXChildren") or {}) do
+        if A(k, "AXRole") == "AXSheet" then
+          local info = M.dialogInfo(k); info.app = M.audioBundle; out[#out + 1] = info
+        end
+      end
     end
   end
   return out
@@ -260,6 +295,31 @@ local function answerFor(d, answers)
       for _, b in ipairs(d.buttons) do if b == r.button then return r end end
     end
   end
+end
+
+-- Dismiss any dialogs matching M.openAnswers + `answers` (on Dorico or VSTAudioEngine), polling up to `seconds`.
+function M.dismissDialogs(answers, seconds)
+  local rules = {}
+  for _, r in ipairs(M.openAnswers) do rules[#rules + 1] = r end
+  for _, r in ipairs(answers or {}) do rules[#rules + 1] = r end
+  local dismissed, deadline = {}, hs.timer.secondsSinceEpoch() + (seconds or 0)
+  repeat
+    local did = false
+    for _, d in ipairs(M.dialogs()) do
+      local onlyCancel = #d.buttons == 0 or (#d.buttons == 1 and d.buttons[1] == "Cancel")
+      if not onlyCancel then
+        local r = answerFor(d, rules)
+        if r then
+          M.press(M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
+          dismissed[#dismissed + 1] = { text = d.text, buttons = d.buttons, pressed = r.button, app = d.app }
+          did = true
+        end
+      end
+    end
+    if not did and hs.timer.secondsSinceEpoch() >= deadline then break end
+    M.sleep(did and 0.4 or 0.5)
+  until not did and hs.timer.secondsSinceEpoch() >= deadline
+  return dismissed
 end
 
 -- Open a .dorico file and answer the dialogs Dorico shows on the way: M.openAnswers, then `answers` (the
@@ -284,21 +344,22 @@ function M.open(path, answers, launch)
   for i = 1, 180 do
     M.sleep(1)
     if M.app() then
-      local seen
+      local seen, pressed = nil, false
       for _, d in ipairs(M.dialogs()) do
         local onlyCancel = #d.buttons == 0 or (#d.buttons == 1 and d.buttons[1] == "Cancel")
         if not onlyCancel then
           local r = answerFor(d, rules)
           if r then
             M.press(M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
-            M.lastOpenDialogs[#M.lastOpenDialogs + 1] = { text = d.text, buttons = d.buttons, pressed = r.button }
+            M.lastOpenDialogs[#M.lastOpenDialogs + 1] = { text = d.text, buttons = d.buttons, pressed = r.button, app = d.app }
+            pressed = true
           else
             seen = d
           end
         end
       end
       local w = win()
-      if w then
+      if w and not seen and not pressed then
         M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
         M.placeWindows()
         return w, nil, M.lastOpenDialogs

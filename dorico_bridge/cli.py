@@ -709,13 +709,22 @@ def _live(a, D, conf):
     out = a.out or os.path.join(D.DISCOVER_DIR, "live-" + time.strftime("%Y%m%d-%H%M"))
     until = a.until or conf.get("until")
     run = X.LiveDiscovery(D.Agent(name, agents[name]), lab, qs, out, budget=a.budget,
-                          share=a.share or conf.get("share"), seed=a.seed,
+                          share=_share(a, conf), seed=a.seed,
                           log=lambda line: print(line, flush=True), status=D.STATUS_FILE,
                           keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")))
     run.run(D.parse_until(None if until == "none" else until), a.max_questions)
     print("report: %s" % os.path.join(out, "report.md"))
     if run.failed:
         sys.exit("FAILED: %s" % run.failed)
+
+
+def _share(a, conf):
+    """The shared folder, which must exist: a network volume that is not mounted would otherwise be
+    created as an empty local folder (under /Volumes on macOS) and the computers would not see each other."""
+    share = a.share or conf.get("share")
+    if share and not os.path.isdir(share):
+        raise SystemExit("the shared folder %s is not there (is the network volume mounted?)" % share)
+    return share
 
 
 def _sweep(a, D, conf):
@@ -732,7 +741,7 @@ def _sweep(a, D, conf):
     out = a.out or os.path.join(D.DISCOVER_DIR, ("describe-" if a.action == "describe" else "sweep-")
                                 + time.strftime("%Y%m%d-%H%M"))
     until = a.until or conf.get("until")
-    run = S.Sweep(D.Agent(name, agents[name]), lab, cat, out, share=a.share or conf.get("share"),
+    run = S.Sweep(D.Agent(name, agents[name]), lab, cat, out, share=_share(a, conf),
                   log=lambda line: print(line, flush=True), status=D.STATUS_FILE, only=a.only,
                   keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")),
                   fast=not a.fresh_copies, describe=a.describe)

@@ -5,6 +5,10 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `--share`: every computer writes to its own subfolder, also when it describes results measured on another
+  (`discover describe` on a second Mac appended to the first Mac's file before). A shared folder that is not
+  there (a network volume not mounted) stops the run before it starts, instead of being created as an empty
+  local folder.
 - New `dorico-bridge markings PROJECT` (and the MCP tool `list_markings`): key signatures, tempos, dynamics, slurs
   and clefs of a flow; `notes --details` adds articulations and voice direction; `--flow N` for `info`, `notes`,
   `markings` and `ranges`. Dynamics read as Dorico writes them (family 0 = forte, 1 = piano; mezzo or a count).

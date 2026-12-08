@@ -97,6 +97,22 @@ class Sweeps(unittest.TestCase):
         last = [json.loads(l) for l in open(os.path.join(self.tmp, "d", "sweep.jsonl"))][-1]
         self.assertIn("logicalStaveIDOverride", last["summary"])
 
+    def test_shared_folder_gets_records_in_this_computers_subfolder(self):
+        share = os.path.join(self.tmp, "share")
+        sw = self._sweep(os.path.join(self.tmp, "o"), SweepDorico(), share)
+        sw._record({"key": "Edit.X@all", "command": "Edit.X", "host": "the-other-mac", "result": "changed"})
+        self.assertTrue(os.path.exists(os.path.join(share, S.this_host() or "host", "sweep.jsonl")))
+        self.assertFalse(os.path.exists(os.path.join(share, "the-other-mac")))
+
+    def test_missing_shared_folder_stops_before_the_run(self):
+        from dorico_bridge.cli import _share
+        a = type("A", (), {"share": os.path.join(self.tmp, "not-mounted")})()
+        with self.assertRaises(SystemExit):
+            _share(a, {})
+        self.assertFalse(os.path.exists(a.share))
+        a.share = self.tmp
+        self.assertEqual(_share(a, {}), self.tmp)
+
     def test_progress_for_the_menu_and_the_report(self):
         sw = self._sweep(os.path.join(self.tmp, "o"), SweepDorico(crash_on="Edit.Crashes"), None, describe=False)
         sw.status_path = os.path.join(self.tmp, "current.json")

@@ -10,6 +10,7 @@ dorico-bridge command line.
     dorico-bridge notes    PROJECT [--flow N] [--instrument NAME] [--bars A-B] [--details]
     dorico-bridge markings PROJECT [--flow N] [--instrument NAME] [--bars A-B] [--kind K] [--json]
     dorico-bridge ranges   PROJECT [--flow N] [--transpose N] [--errors-only] [--json]
+    dorico-bridge audit    PROJECT [--flow N] [--no-ranges] [--no-lyrics] [--json]
     dorico-bridge compare  PROJECT N [N ...]            compare global transpositions (semitones)
     dorico-bridge check    PROJECT                      parse + byte-identical round trip
     dorico-bridge dump     PROJECT [PATH-PREFIX] [DEPTH]
@@ -97,7 +98,7 @@ from fractions import Fraction
 
 from .dtn import Doc
 from .model import Project, pitch_name
-from . import ranges, edit
+from . import ranges, edit, audit
 
 
 def _instrument(p, name):
@@ -118,9 +119,13 @@ def main(argv=None):
     s = sub.add_parser("info"); s.add_argument("project"); s.add_argument("--flow", type=int, default=1); s.add_argument("--json", action="store_true")
     s = sub.add_parser("notes"); s.add_argument("project"); s.add_argument("--flow", type=int, default=1); s.add_argument("--instrument"); s.add_argument("--bars"); s.add_argument("--details", action="store_true")
     s = sub.add_parser("markings"); s.add_argument("project"); s.add_argument("--flow", type=int, default=1); s.add_argument("--instrument"); s.add_argument("--bars")
-    s.add_argument("--kind", default="all", choices=["all", "dynamics", "slurs", "tempos", "keys", "clefs"]); s.add_argument("--json", action="store_true")
+    s.add_argument("--kind", default="all", choices=["all", "dynamics", "slurs", "tempos", "keys", "clefs",
+                                                       "repeats", "pauses", "ottavas", "techniques", "pedals", "tuplets"])
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("ranges"); s.add_argument("project"); s.add_argument("--flow", type=int, default=1); s.add_argument("--transpose", type=int, default=0)
     s.add_argument("--errors-only", action="store_true"); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("audit"); s.add_argument("project"); s.add_argument("--flow", type=int, default=1)
+    s.add_argument("--no-ranges", action="store_true"); s.add_argument("--no-lyrics", action="store_true"); s.add_argument("--json", action="store_true")
     s = sub.add_parser("compare"); s.add_argument("project"); s.add_argument("semitones", type=int, nargs="+")
     s = sub.add_parser("check"); s.add_argument("project")
     s = sub.add_parser("dump"); s.add_argument("project"); s.add_argument("prefix", nargs="?", default="kScore")
@@ -321,6 +326,10 @@ def main(argv=None):
         p = Project(a.project, flow_index=a.flow - 1)
         r = ranges.check_ranges(p, transpose=a.transpose, include_warnings=not a.errors_only)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else ranges.format_report(r))
+    elif a.cmd == "audit":
+        p = Project(a.project, flow_index=a.flow - 1)
+        r = audit.audit_score(p, include_ranges=not a.no_ranges, include_lyrics=not a.no_lyrics)
+        print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else audit.format_audit(r))
     elif a.cmd == "compare":
         p = Project(a.project)
         for row in ranges.compare_transpositions(p, a.semitones):

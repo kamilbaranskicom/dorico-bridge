@@ -5,6 +5,14 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Extended `dorico-bridge markings` (and `list_markings`): now reads `CombinedDynamicDefinition` (`fp`, `ffp`),
+  `ForceDynamicDefinition` (`sfz`, `sffz`, `rfz`, `fz`), linked dynamic flags (`DYN-3`), repeat markers,
+  repeat endings and barlines (`REP-1`), fermatas/breath marks/caesuras (`PAUSE-1`), octave lines (`OTT-1`),
+  playing techniques (`PT-1`), pedal lines (`PED-1`), and tuplets (`NOTE-4`).
+- New `dorico-bridge audit PROJECT` (and MCP tool `audit_score`): read-only score consistency audit checking
+  repeat jumps/markers, missing or unlinked dynamics, instrument ranges (annotated with active ottava lines),
+  lyric issues, and dangling user library references.
+
 - Sweep report: lines of a `sweep.jsonl` that are not a whole record (a torn line or NUL bytes in a file another
   computer is appending to on a network volume) are skipped instead of stopping the sweep with a JSON error.
 - `--share`: every computer writes to its own subfolder, also when it describes results measured on another

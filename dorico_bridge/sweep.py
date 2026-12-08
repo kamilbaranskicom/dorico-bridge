@@ -222,7 +222,7 @@ class Sweep:
         rec = {"key": self.key(task), "command": cmd, "context": task.get("context", "all"),
                "fixture": task["fixture"], "area": task.get("area") or cmd.split(".", 1)[0],
                "display": task.get("display", ""), "time": time.strftime("%Y-%m-%d %H:%M"),
-               "host": os.uname().nodename if hasattr(os, "uname") else "",
+               "host": this_host(),
                "agent": self.agent.made_with if self.agent else ""}
         if self.fast:
             bench = self.benches.get(task["fixture"])
@@ -460,8 +460,8 @@ class Sweep:
         line = json.dumps(rec, ensure_ascii=False) + "\n"
         with open(os.path.join(self.out, "sweep.jsonl"), "a", encoding="utf-8") as f:
             f.write(line)
-        if self.share:
-            d = os.path.join(self.share, rec["host"] or "host")
+        if self.share:                    # this computer's own subfolder, also for results measured on another
+            d = os.path.join(self.share, this_host() or "host")
             os.makedirs(d, exist_ok=True)
             with open(os.path.join(d, "sweep.jsonl"), "a", encoding="utf-8") as f:
                 f.write(line)
@@ -472,6 +472,10 @@ class Sweep:
 
 
 ORDER = {"crashed": 0, "changed": 1, "dialog": 2, "error": 3, "unchanged": 4, "not run": 5}
+
+
+def this_host():
+    return os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", "")
 
 
 def live_block(live):

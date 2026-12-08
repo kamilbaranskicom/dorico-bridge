@@ -41,6 +41,9 @@ BUILTIN = [
       ["NOTE-1", "NOTE-2", "NOTE-5", "TIME-4"], "model.Project.notes"),
     C("file.bars", "Displayed bar labels incl. bar-number changes and subordinate numbers (0a)", "file", "verified", "6.2.31-6.2.40",
       ["BAR-2"], "model.Project.bars"),
+    C("file.markings", "Key signatures, tempos, dynamics, slurs, clefs, voices and note articulations across flows",
+      "file", "implemented", "6.1.10-6.2.40", ["DYN-1", "DYN-2", "SLUR-1", "KEY-1", "TEMPO-1", "CLEF-1", "ART-1"],
+      "model.Project.markings"),
     C("file.ranges.check", "Notes outside standard/advanced instrument ranges, with ranked fixes "
       "(octave, swap within section, reassign, octave for single notes)", "file", "verified", "6.2.40",
       ["NOTE-1", "PLY-4"], "ranges.check_ranges"),

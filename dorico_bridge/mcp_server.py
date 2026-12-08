@@ -27,12 +27,12 @@ mcp = _Server("dorico-bridge")
 _cache = {}
 
 
-def _project(path):
+def _project(path, flow_index=0):
     st = os.stat(path)
-    key = (path, st.st_mtime, st.st_size)
+    key = (path, st.st_mtime, st.st_size, flow_index)
     if key not in _cache:
         _cache.clear()
-        _cache[key] = Project(path)
+        _cache[key] = Project(path, flow_index=flow_index)
     return _cache[key]
 
 
@@ -51,36 +51,55 @@ def _guard(out_path, path):
 # ------------------------------------------------------------------ read
 
 @mcp.tool()
-def project_summary(path: str) -> str:
-    """Players, instruments (concert-pitch standard/advanced ranges, transposition), bars, time signatures, rehearsal marks."""
-    return json.dumps(_project(path).summary(), ensure_ascii=False)
+def project_summary(path: str, flow: int = 1) -> str:
+    """Players, instruments (concert-pitch standard/advanced ranges, transposition), flows, bars, time signatures, key signatures, tempos, rehearsal marks."""
+    return json.dumps(_project(path, flow_index=flow - 1).summary(), ensure_ascii=False)
 
 
 @mcp.tool()
-def list_notes(path: str, instrument: str, first_bar: str = "", last_bar: str = "") -> str:
-    """Notes of one player/instrument as 'bar:beat pitch duration' lines (concert pitch, C4 = middle C)."""
-    p = _project(path)
+def list_notes(path: str, instrument: str, first_bar: str = "", last_bar: str = "", flow: int = 1) -> str:
+    """Notes of one player/instrument as 'bar:beat pitch duration' lines (concert pitch, C4 = middle C), including velocity, voice direction, and articulations."""
+    p = _project(path, flow_index=flow - 1)
     iid = _inst(p, instrument).id
     lo = _edit.bar_position(p, first_bar) if first_bar else None
     hi = None
     if last_bar:
         b = next(x for x in p.bars if x.label == str(last_bar))
         hi = b.start + b.length
-    rows = ["%s %s %s%s" % (p.where(n.position), pitch_name(n.pitch, n.spelling), n.duration,
-                            " vel=%d" % n.velocity if n.velocity is not None else "")
-            for n in p.notes(iid) if (lo is None or n.position >= lo) and (hi is None or n.position < hi)]
+    rows = [
+        "%s %s %s%s%s" % (
+            p.where(n.position), pitch_name(n.pitch, n.spelling), n.duration,
+            " vel=%d" % n.velocity if n.velocity is not None else "",
+            " [%s]" % ",".join(n.articulations) if n.articulations else "",
+        )
+        for n in p.notes(iid) if (lo is None or n.position >= lo) and (hi is None or n.position < hi)
+    ]
     return "\n".join(rows[:2000]) or "(no notes)"
 
 
 @mcp.tool()
-def check_ranges(path: str, transpose_semitones: int = 0, errors_only: bool = False) -> str:
+def list_markings(path: str, kind: str = "all", instrument: str = "", first_bar: str = "", last_bar: str = "",
+                  flow: int = 1) -> str:
+    """Musical markings (key_signatures, tempos, dynamics, slurs, clefs) in one flow; kind: all|dynamics|slurs|tempos|keys|clefs."""
+    p = _project(path, flow_index=flow - 1)
+    iid = _inst(p, instrument).id if instrument else None
+    lo = _edit.bar_position(p, first_bar) if first_bar else None
+    hi = None
+    if last_bar:
+        b = next(x for x in p.bars if x.label == str(last_bar))
+        hi = b.start + b.length
+    return json.dumps(p.markings(kind=kind, instrument_id=iid, first_pos=lo, last_pos=hi), ensure_ascii=False)
+
+
+@mcp.tool()
+def check_ranges(path: str, transpose_semitones: int = 0, errors_only: bool = False, flow: int = 1) -> str:
     """
     Find notes outside each instrument's range, optionally as if the piece were transposed first
     (e.g. -3 = minor third down; the file is not changed). Returns JSON issues, each with ranked proposals:
     octave (move the phrase), swap (re-voice with another instrument of the section), reassign (give the
     phrase to a resting instrument), octave_notes (last resort).
     """
-    r = _ranges.check_ranges(_project(path), transpose=transpose_semitones, include_warnings=not errors_only)
+    r = _ranges.check_ranges(_project(path, flow_index=flow - 1), transpose=transpose_semitones, include_warnings=not errors_only)
     return json.dumps(r, ensure_ascii=False)
 
 

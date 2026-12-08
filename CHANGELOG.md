@@ -5,6 +5,12 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- New `dorico-bridge markings PROJECT` (and the MCP tool `list_markings`): key signatures, tempos, dynamics, slurs
+  and clefs of a flow; `notes --details` adds articulations and voice direction; `--flow N` for `info`, `notes`,
+  `markings` and `ranges`. Dynamics read as Dorico writes them (family 0 = forte, 1 = piano; mezzo or a count).
+- `discover check`: a corpus can be a list of files (`.txt`, paths relative to the list) or a manifest
+  (`.jsonl` with `file`); folders and files starting with "." are skipped (macOS `._*` files on network
+  volumes); `--jobs N` checks in N parallel processes (default 1).
 - Sweep progress: the menu bar shows "🎼🔎 123/652" while a sweep runs; the Discover menu (and the icon's
   tooltip) shows the command being checked now, the progress with an estimate of the time left and the last
   results; the report shows the same at its top. `discover/current.json` gets the fields `now`, `progress`

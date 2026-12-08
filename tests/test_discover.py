@@ -140,6 +140,18 @@ class OnFixtures(unittest.TestCase):
             stats = D.Discovery(self._agent(tmp, ANSWER), self.files, out, SPEC, seed=2).run(max_tries=5)
             self.assertEqual(stats["tries"], 0)
 
+    def test_parallel_run_check_matches_serial(self):
+        files = self.files * 3  # 12 paths to trigger sharding (>= 8)
+        r1 = D.run_check(GOOD, files, jobs=1)
+        r2 = D.run_check(GOOD, files, jobs=2)
+        for k in ("pass", "fail", "skip", "error", "examined", "files", "versions"):
+            self.assertEqual(r1[k], r2[k])
+
+    def test_file_version_on_fixtures(self):
+        for f in self.files:
+            v = D.file_version(f)
+            self.assertNotEqual(v, "?", f)
+
     def test_cli_check(self):
         from dorico_bridge.cli import main
         with tempfile.TemporaryDirectory() as tmp:
@@ -198,6 +210,29 @@ class Corpus(unittest.TestCase):
         if os.path.isdir(os.path.join(SPEC, "docs")):
             self.assertIn("Do NOT propose", D.catalogue_note(SPEC))
         self.assertEqual(D.catalogue_note(None), "")
+
+    def test_corpus_files_skips_dotdirs_and_reads_manifests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".tmp"))
+            os.makedirs(os.path.join(tmp, "files"))
+            a = os.path.join(tmp, "files", "a.dorico")
+            b = os.path.join(tmp, "b.dorico")
+            hidden = os.path.join(tmp, ".tmp", "bad.dorico")
+            for p in (a, b, hidden):
+                open(p, "wb").close()
+            got_dir = D.corpus_files([tmp], fixtures=False)
+            self.assertEqual(got_dir, sorted([os.path.abspath(a), os.path.abspath(b)]))
+
+            txt = os.path.join(tmp, "list.txt")
+            with open(txt, "w", encoding="utf-8") as fh:
+                fh.write("# comment\nfiles/a.dorico\n" + os.path.abspath(b) + "\n")
+            self.assertEqual(D.corpus_files([txt], fixtures=False), sorted([os.path.abspath(a), os.path.abspath(b)]))
+
+            jl = os.path.join(tmp, "manifest.jsonl")
+            with open(jl, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"file": "a.dorico"}) + "\n")
+                fh.write(json.dumps({"file": "b.dorico"}) + "\n")
+            self.assertEqual(D.corpus_files([jl], fixtures=False), sorted([os.path.abspath(a), os.path.abspath(b)]))
 
 
 class Html(unittest.TestCase):

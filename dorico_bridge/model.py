@@ -162,7 +162,9 @@ _ARTICULATION_PROPS = (
     "kNoteOutwardJazzArticulationType",
     "kNoteInwardJazzArticulationType",
 )
-_BEAT_UNITS = {6: "1/16", 7: "1/8", 8: "1/4", 9: "1/2", 10: "1"}
+# beatUnits: only 8 (a quarter note) has been seen in real files so far; other values are shown as "unit=N"
+# until a file with a known tempo in another beat unit confirms them.
+_BEAT_UNITS = {8: "1/4"}
 
 
 def _unquote_prop(raw):
@@ -176,14 +178,19 @@ def _unquote_prop(raw):
 
 
 def _parse_intensity(intensity_str, custom_after=""):
-    """Parse ImmediateChangeDynamicDefinition/intensity into a readable dynamic marking."""
+    """
+    Parse ImmediateChangeDynamicDefinition/intensity into a readable dynamic marking. The first value is the
+    family: 0 = forte, 1 = piano; then mezzo (mf, mp) or a count (f, ff, fff / p, pp, ppp). Observed in Dorico
+    6.2.40: NoteInput.CreateDynamic?Definition=mf writes {int: 0}, {}, {bool: true}, {} and
+    EventEdit.DynamicIntensityIncrease turns it into {int: 0}, {}, {bool: false}, {int: 1} (f).
+    """
     parts = re.findall(r"\{([^}]*)\}", intensity_str or "")
     base = ""
     if len(parts) >= 4:
         p0 = parts[0].strip()
         p2 = parts[2].strip()
         p3 = parts[3].strip()
-        ch = "p" if p0 == "int: 0" else ("f" if p0 == "int: 1" else "")
+        ch = "f" if p0 == "int: 0" else ("p" if p0 == "int: 1" else "")
         if ch:
             if p2 == "bool: true":
                 base = "m" + ch

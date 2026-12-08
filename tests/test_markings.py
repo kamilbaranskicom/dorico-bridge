@@ -71,7 +71,7 @@ def _add_markings_to_copy(dst):
                 d.Node("propertyTable", [d.Node("entries", [
                     d.Node("entry", [d.A("propertyType", "kDynamicCustomTextAfter"), d.A("value", 'string: "dolce"')])
                 ], as_list=True)]),
-                d.A("intensity", "steamVariantList:list: {int: 1}, {}, {bool: true}, {}"),
+                d.A("intensity", "steamVariantList:list: {int: 0}, {}, {bool: true}, {}"),
                 d.Node("commonDef", [d.A("subito", "true")]),
             ]),
             d.Node("GradualChangeDynamicDefinition", [
@@ -139,6 +139,17 @@ def _add_markings_to_copy(dst):
 
 
 @unittest.skipUnless(os.path.isfile(F10), "needs dorico-file-format fixtures")
+class Intensity(unittest.TestCase):
+    def test_values_written_by_dorico(self):
+        from dorico_bridge.model import _parse_intensity
+        # written by Dorico 6.2.40: CreateDynamic mf, then DynamicIntensityIncrease (f)
+        self.assertEqual(_parse_intensity("steamVariantList:list: {int: 0}, {}, {bool: true}, {}"), "mf")
+        self.assertEqual(_parse_intensity("steamVariantList:list: {int: 0}, {}, {bool: false}, {int: 1}"), "f")
+        self.assertEqual(_parse_intensity("steamVariantList:list: {int: 0}, {}, {bool: false}, {int: 2}"), "ff")
+        self.assertEqual(_parse_intensity("steamVariantList:list: {int: 1}, {}, {bool: true}, {}"), "mp")
+        self.assertEqual(_parse_intensity("steamVariantList:list: {int: 1}, {}, {bool: false}, {int: 2}"), "pp")
+
+
 class MarkingsAndFlows(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="dorico-markings-")

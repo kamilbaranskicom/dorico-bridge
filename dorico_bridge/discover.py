@@ -171,9 +171,7 @@ def run_check(code, files, per_file=20, budget=600, jobs=None):
     files = list(files)
     name, prefix = sandbox()
     worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discover_worker.py")
-    if jobs is None:
-        jobs = min(4, os.cpu_count() or 1) if len(files) >= 16 else 1
-    jobs = max(1, int(jobs))
+    jobs = max(1, int(jobs or 1))      # parallel only when asked (--jobs): several workers can push a 16 GB Mac into swap
     if jobs == 1 or len(files) < 8:
         return _run_worker_shard(code, files, per_file, budget, name, prefix, worker)
     n_shards = min(jobs, len(files) // 2)

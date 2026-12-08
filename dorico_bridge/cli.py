@@ -206,7 +206,7 @@ def main(argv=None):
     s.add_argument("--quick", type=int, default=12, help="files in the sample checked first")
     s.add_argument("--sample", type=int, help="check survivors on N files spread over Dorico versions and "
                    "folders instead of every file (large collections)")
-    s.add_argument("--jobs", type=int, help="check: parallel worker processes")
+    s.add_argument("--jobs", type=int, help="check: parallel worker processes (default 1)")
     s.add_argument("--seed", type=int); s.add_argument("--json", action="store_true")
     s.add_argument("--question", action="append", default=[], help="live: a question to settle (repeatable)")
     s.add_argument("--questions", help="live: file with one question per line (default "

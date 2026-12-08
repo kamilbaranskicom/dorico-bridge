@@ -228,6 +228,20 @@ def main(argv=None):
     s.add_argument("--hs-base", help="live: Hammerspoon bridge folder (default ~/.dorico-bridge/hs)")
     s.add_argument("--hs-module", help="live: path of hammerspoon/doricobridge.lua")
     s.add_argument("--work", help="live: folder for the experiment copies (Dorico must see it)")
+    s = sub.add_parser("atlas", description="Options atlas: every engraving, layout and notation option set to a few "
+                       "values through the Remote Control API, with a PDF of each result. Several computers share "
+                       "one queue (stop and start any time).")
+    s.add_argument("action", choices=["queue", "run", "status", "stop"])
+    s.add_argument("--atlas", help="atlas folder (default: 'atlas' next to the shared folder of discover.json)")
+    s.add_argument("--api", help="queue: folder with engraving.json, layout.json, notation.json (getoptions dumps; "
+                   "default ATLAS/api)")
+    s.add_argument("--fixture", action="append", help="queue: fixture (repeatable): a name in "
+                   "dorico-file-format's fixtures or in ATLAS/fixtures (default F08-chords.dorico)")
+    s.add_argument("--phases", help="run: phases, comma-separated (default all)")
+    s.add_argument("--from-end", action="store_true", help="run: walk the queue from the end (the second computer)")
+    s.add_argument("--until", help="run: HH:MM or ISO time"); s.add_argument("--max-trials", type=int)
+    s.add_argument("--only", help="run: only options whose path contains one of these, comma-separated")
+    s.add_argument("--spec", help="dorico-file-format checkout (fixtures)")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn", "export-pdfs"):
         s = sub.add_parser(name)
@@ -624,6 +638,8 @@ def main(argv=None):
         _entities(a)
     elif a.cmd == "discover":
         _discover(a)
+    elif a.cmd == "atlas":
+        _atlas(a)
     elif a.cmd == "caps":
         from .catalog import catalog
         from .knowledge import Knowledge
@@ -717,6 +733,45 @@ def _live(a, D, conf):
     if run.failed:
         sys.exit("FAILED: %s" % run.failed)
 
+
+
+def _atlas(a):
+    from . import atlas as A
+    from . import discover as D
+    conf = D.load_config()
+    root = A.atlas_dir(conf, a.atlas)
+    if not root or not os.path.isdir(os.path.dirname(root.rstrip("/"))):
+        raise SystemExit("no atlas folder: give --atlas or set share in discover.json (is the volume mounted?)")
+    if a.action == "queue":
+        for phase, (n, skipped) in A.make_queue(a.api or os.path.join(root, "api"), a.fixture or ["F08-chords.dorico"],
+                                                 os.path.join(root, "queue")).items():
+            print("%s: %d trials (%d options not tried: entity ids and the like)" % (phase, n, skipped))
+    elif a.action == "status":
+        print(A.status(root))
+    elif a.action == "stop":
+        os.makedirs(os.path.join(root, "stop"), exist_ok=True)
+        open(os.path.join(root, "stop", A.host()), "w").close()
+        print("this computer stops after its current trial")
+    else:
+        from .live import DORICO_LOG, Hammerspoon
+        from .setup import HS_DIR, REPO_DIR
+        spec = D.find_spec(a.spec or conf.get("spec"))
+        if not spec:
+            raise SystemExit("needs a dorico-file-format checkout (--spec) for its fixtures")
+        try:
+            os.remove(os.path.join(root, "stop", A.host()))
+        except OSError:
+            pass
+        hs = Hammerspoon(conf.get("hs_base") or HS_DIR, module=conf.get("hs_module") or
+                         os.path.join(REPO_DIR, "hammerspoon", "doricobridge.lua"),
+                         owner=os.environ.get("DORICO_BRIDGE_AGENT") or "dorico-bridge atlas")
+        run = A.Runner(hs, root, os.path.join(spec, "fixtures"), os.path.join(D.DISCOVER_DIR, "atlas-work"),
+                       log=lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True), log_file=DORICO_LOG,
+                       version=hs.dorico_version() or "")
+        n, why = run.run(a.phases.split(",") if a.phases else None, a.from_end,
+                         D.parse_until(a.until) if a.until else None, a.max_trials,
+                         a.only.split(",") if a.only else None)
+        print("%d trials here; %s" % (n, why))
 
 def _share(a, conf):
     """The shared folder, which must exist: a network volume that is not mounted would otherwise be

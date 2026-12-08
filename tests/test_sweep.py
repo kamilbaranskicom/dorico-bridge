@@ -236,3 +236,16 @@ class RemoteReplies(unittest.TestCase):
         rc._recv = lambda: incoming.pop(0)
         self.assertEqual(rc.request("command", command="Edit.SelectAll"), {"message": "response", "code": "kOK"})
         self.assertEqual(len(rc.pushed), 2)
+
+    def test_report_skips_torn_lines_in_shared_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, other = os.path.join(tmp, "out"), os.path.join(tmp, "share", "other-mac")
+            os.makedirs(out); os.makedirs(other)
+            rec = {"key": "A.B@none@F01", "command": "A.B", "area": "A", "result": "unchanged"}
+            with open(os.path.join(out, "sweep.jsonl"), "w") as f:
+                f.write(json.dumps(rec) + "\n")
+            with open(os.path.join(other, "sweep.jsonl"), "wb") as f:
+                f.write(b'{"key": "A.C@none@F01", "comm' + b"\n" + b"\x00" * 500)
+            S.write_sweep_report(out, share=os.path.join(tmp, "share"), finished="done")
+            self.assertEqual([r["key"] for r in S.read_records(os.path.join(out, "sweep.jsonl"))], ["A.B@none@F01"])
+            self.assertEqual(list(S.read_records(os.path.join(other, "sweep.jsonl"))), [])

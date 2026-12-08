@@ -505,16 +505,29 @@ def fmt_minutes(m):
     return "%d min" % m if m < 60 else "%d h %02d min" % (m // 60, m % 60)
 
 
+def read_records(path):
+    """The records of a sweep.jsonl, skipping lines that are not a whole record: a file on a network volume that
+    another computer is appending to can show a torn line or a run of NUL bytes until the write arrives."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for l in f:
+            l = l.strip().strip("\x00")
+            if not l:
+                continue
+            try:
+                x = json.loads(l)
+            except ValueError:
+                continue
+            if isinstance(x, dict) and "key" in x:
+                yield x
+
+
 def write_sweep_report(out, stats=None, finished=None, share=None, note=None, live=None):
     recs = {}
     for r in [out] + ([share] if share else []):
         for dp, _, fs in os.walk(r):
             if "sweep.jsonl" in fs:
-                with open(os.path.join(dp, "sweep.jsonl"), encoding="utf-8") as f:
-                    for l in f:
-                        if l.strip():
-                            x = json.loads(l)
-                            recs[x["key"]] = x                    # the latest record of each command
+                for x in read_records(os.path.join(dp, "sweep.jsonl")):
+                    recs[x["key"]] = x                            # the latest record of each command
     md = ["# Dorico commands: what they change in the file", "",
           "%s · %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), "finished (%s)" % finished if finished else (note or "running")), ""]
     md += live_block(live)
@@ -568,11 +581,8 @@ def commands_doc(paths, title="Dorico commands: what they write"):
     that changed the file the kinds of records changed (ids replaced by *, the same change counted once)."""
     recs = {}
     for p in paths:
-        with open(p, encoding="utf-8") as f:
-            for l in f:
-                if l.strip():
-                    x = json.loads(l)
-                    recs[x["key"]] = x
+        for x in read_records(p):
+            recs[x["key"]] = x
     if not recs:
         return "# %s\n\nNo results.\n" % title
     counts = {}

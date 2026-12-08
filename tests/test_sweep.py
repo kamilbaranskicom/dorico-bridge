@@ -19,14 +19,28 @@ class SweepDorico(FakeDorico):
         super().__init__()
         self.crash_on, self.crashed = crash_on, False
 
-    def command(self, *cmds, wait=30):
+    def command(self, *cmds, wait=30, via="auto"):
+        if any(c.startswith("Edit.Refused") for c in cmds):
+            return False, "Remote Control unavailable: refused by the Remote Control API even with Dorico active: %s" % list(cmds)
+        if any(c.startswith("Edit.OpensDialog") for c in cmds):
+            self.dialog_open = True
+            return True, "NOT CONFIRMED (remote) | log errors: 0"
         if any(c.startswith("Edit.NeedsContext") for c in cmds):
             self.log.append(cmds)
             return True, "NOT CONFIRMED | log errors: 0"
         if self.crash_on and self.crash_on in cmds:
             self.crashed = True
             return True, "...doricobridge.lua:77: attempt to index a nil value"
-        return super().command(*cmds, wait=wait)
+        return super().command(*cmds, wait=wait, via=via)
+
+    def call(self, expr, timeout=None):
+        if "alive = " in expr:                                  # AFTER_COMMAND
+            if self.crashed:
+                self.crashed = False
+                return {"alive": False, "n": 0}
+            n, self.dialog_open = (1 if getattr(self, "dialog_open", False) else 0), False
+            return {"alive": True, "n": n, "names": ["Type: Insert Bar Number Change"] if n else []}
+        return super().call(expr, timeout)
 
     def run(self, lua, timeout=None, dorico=True):
         if "DB.app() ~= nil" in lua:
@@ -42,7 +56,10 @@ class Sweeps(unittest.TestCase):
            "tasks": [{"command": "Edit.CrossStaffBelow", "context": "all"},
                      {"command": "Edit.FlipItem", "context": "all"},
                      {"command": "Edit.NeedsContext", "context": "all"},
-                     {"command": "Edit.Crashes", "context": "all"}],
+                     {"command": "Edit.Crashes", "context": "all"},
+                     {"command": "Edit.Refused", "context": "all"},
+                     {"command": "Edit.OpensDialog", "context": "all"},
+                     {"command": "Edit.OpensDialog", "context": "notes"}],
            "skipped": [{"command": "Edit.SelectNone", "why": "selection only"}]}
 
     def setUp(self):
@@ -57,31 +74,50 @@ class Sweeps(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _sweep(self, out, dorico, share):
+    def _sweep(self, out, dorico, share, fast=True, describe=True):
         lab = X.Lab(dorico, FX, os.path.join(self.tmp, "work"), log=None)
         lab._commands = [{"name": t["command"]} for t in self.CAT["tasks"]] + [{"name": "Edit.SelectAll"}]
-        return S.Sweep(self.agent, lab, self.CAT, out, share=share)
+        return S.Sweep(self.agent, lab, self.CAT, out, share=share, fast=fast, describe=describe)
+
+    def test_fresh_copies(self):
+        self._check(fast=False)
 
     def test_records_changes_context_and_crashes_and_resumes(self):
+        self._check(fast=True)
+
+    def test_describe_later(self):
+        sw = self._sweep(os.path.join(self.tmp, "o"), SweepDorico(), None, describe=False)
+        self.assertEqual(sw.run()["changed"], 1)
+        rec = [json.loads(l) for l in open(os.path.join(self.tmp, "o", "sweep.jsonl"))]
+        self.assertFalse([r for r in rec if r.get("summary") and r["result"] == "changed"])
+        later = self._sweep(os.path.join(self.tmp, "d"), SweepDorico(), None)
+        later.history = sw.history                          # the earlier run's results
+        self.assertEqual(later.describe_pending(), 1)
+        last = [json.loads(l) for l in open(os.path.join(self.tmp, "d", "sweep.jsonl"))][-1]
+        self.assertIn("logicalStaveIDOverride", last["summary"])
+
+    def _check(self, fast):
         share = os.path.join(self.tmp, "share")
         dorico = SweepDorico(crash_on="Edit.Crashes")
-        sw = self._sweep(os.path.join(self.tmp, "o1"), dorico, share)
+        sw = self._sweep(os.path.join(self.tmp, "o1"), dorico, share, fast=fast)
         stats = sw.run()
         self.assertIsNone(sw.failed)
-        self.assertEqual((stats["changed"], stats["unchanged"], stats["not_run"], stats["crashed"]), (1, 1, 1, 1))
+        self.assertEqual((stats["changed"], stats["unchanged"], stats["not_run"], stats["crashed"]), (1, 1, 2, 1))
         recs = {r["command"]: r for r in map(json.loads, open(os.path.join(self.tmp, "o1", "sweep.jsonl")))}
         self.assertIn("logicalStaveIDOverride", recs["Edit.CrossStaffBelow"]["summary"])
         self.assertFalse(recs["Edit.CrossStaffBelow"]["surprising"])
-        self.assertIn("Window.SwitchMode?WindowMode=kWriteMode", dorico.log[0])   # the context's mode first
+        self.assertTrue(any("Window.SwitchMode?WindowMode=kWriteMode" in e for e in dorico.log))  # the context's mode
         report = open(os.path.join(self.tmp, "o1", "report.md"), encoding="utf-8").read()
         self.assertIn("**Edit.Crashes** @all: crashed", report)
         doc = S.commands_doc([os.path.join(self.tmp, "o1", "sweep.jsonl")])
         self.assertIn("| `Edit.Crashes` | all | crashed | Dorico quit |", doc)
         self.assertIn("logicalStaveIDOverride", doc)
         # a second sweep runs nothing again (done, or crashed before)
-        again = self._sweep(os.path.join(self.tmp, "o2"), SweepDorico(), share)
+        again = self._sweep(os.path.join(self.tmp, "o2"), SweepDorico(), share, fast=fast)
         todo, skipped = again.todo()
-        self.assertEqual((todo, skipped["done"], skipped["crashed before"]), ([], 3, 1))
+        self.assertEqual((todo, skipped["done"], skipped["crashed before"], skipped["opened a dialog before"]),
+                         ([], 4, 1, 2))
+        self.assertIn("Insert Bar Number Change", report)
         self.assertEqual(again.run()["commands"], 0)
 
     def test_only(self):
@@ -92,11 +128,12 @@ class Sweeps(unittest.TestCase):
 
     def test_shipped_catalogue(self):
         cat = S.load_catalogue(S.default_catalogue())
-        names = [t["command"] for t in cat["tasks"]]
+        names = [(t["command"], t["context"]) for t in cat["tasks"]]
         self.assertEqual(len(names), len(set(names)))
         self.assertTrue(all(t["context"] in cat["contexts"] for t in cat["tasks"]))
         self.assertTrue(all(s["why"] for s in cat["skipped"]))
-        self.assertFalse(set(names) & {s["command"] for s in cat["skipped"]})
+        self.assertFalse({n for n, _ in names} & {s["command"] for s in cat["skipped"]})
+        self.assertTrue(all(c.get("creates", 0) >= 0 for c in cat["contexts"].values()))
 
 
 class Timings(unittest.TestCase):

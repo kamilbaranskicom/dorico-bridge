@@ -191,8 +191,8 @@ def main(argv=None):
     s = sub.add_parser("discover", description="Let an AI agent propose properties of the file format; dorico-bridge "
                        "checks each one on your projects (read-only, sandboxed where the system allows) and keeps "
                        "a local report. Nothing is shared.")
-    s.add_argument("action", choices=["run", "live", "sweep", "experiment", "status", "stop", "config", "check",
-                                      "prompt", "report", "promote", "agents", "sandbox"])
+    s.add_argument("action", choices=["run", "live", "sweep", "describe", "experiment", "status", "stop", "config",
+                                      "check", "prompt", "report", "promote", "agents", "sandbox"])
     s.add_argument("args", nargs="*", help="check: CHECK.py; report/promote: OUT [N]")
     s.add_argument("--agent"); s.add_argument("--agents", help="agent definitions (default ~/.dorico-bridge/agents.json)")
     s.add_argument("--corpus", nargs="*", default=[], help="folders or .dorico files (the spec's fixtures are added)")
@@ -216,7 +216,11 @@ def main(argv=None):
                         "unlocked); without it a locked screen pauses the run")
     s.add_argument("--catalogue", help="sweep: catalogue of commands (default: dorico-bridge's data/sweep-edit.json)")
     s.add_argument("--only", help="sweep: areas or commands, comma-separated (e.g. Edit,NoteEdit)")
-    s.add_argument("--max-commands", type=int, help="sweep: stop after N commands")
+    s.add_argument("--max-commands", type=int, help="sweep, describe: stop after N commands")
+    s.add_argument("--fresh-copies", action="store_true", help="sweep: a fresh copy for every command (slower; "
+                   "by default one copy stays open and each command is undone)")
+    s.add_argument("--describe", action="store_true", help="sweep: let the agent describe each change at once "
+                   "(by default later, with `discover describe`)")
     s.add_argument("--hs-base", help="live: Hammerspoon bridge folder (default ~/.dorico-bridge/hs)")
     s.add_argument("--hs-module", help="live: path of hammerspoon/doricobridge.lua")
     s.add_argument("--work", help="live: folder for the experiment copies (Dorico must see it)")
@@ -688,12 +692,18 @@ def _sweep(a, D, conf):
     if st.get("state") in ("running", "paused"):
         raise SystemExit("a run is already going on (%s, %s); `discover stop` ends it" % (st["agent"], st["out"]))
     cat = S.load_catalogue(a.catalogue or S.default_catalogue())
-    out = a.out or os.path.join(D.DISCOVER_DIR, "sweep-" + time.strftime("%Y%m%d-%H%M"))
+    out = a.out or os.path.join(D.DISCOVER_DIR, ("describe-" if a.action == "describe" else "sweep-")
+                                + time.strftime("%Y%m%d-%H%M"))
     until = a.until or conf.get("until")
     run = S.Sweep(D.Agent(name, agents[name]), lab, cat, out, share=a.share or conf.get("share"),
                   log=lambda line: print(line, flush=True), status=D.STATUS_FILE, only=a.only,
-                  keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")))
-    run.run(D.parse_until(None if until == "none" else until), a.max_commands)
+                  keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")),
+                  fast=not a.fresh_copies, describe=a.describe)
+    until = D.parse_until(None if until == "none" else until)
+    if a.action == "describe":
+        run.describe_pending(until, a.max_commands)
+    else:
+        run.run(until, a.max_commands)
     print("report: %s" % os.path.join(out, "report.md"))
     if run.failed:
         sys.exit("FAILED: %s" % run.failed)
@@ -723,7 +733,7 @@ def _discover(a):
     if a.action == "stop":
         print("asked the run to stop (it finishes its current step)" if D.stop_current() else "nothing is running")
         return
-    if a.action == "sweep":
+    if a.action in ("sweep", "describe"):
         return _sweep(a, D, conf)
     if a.action in ("live", "experiment"):
         return _live(a, D, conf)

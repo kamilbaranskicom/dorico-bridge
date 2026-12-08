@@ -65,6 +65,10 @@ class FakeDorico:
         return {"hasScore": False}
 
     def call(self, expr, timeout=None):
+        if "projects = t" in expr:                           # the combined probe: not answered (old path)
+            return None
+        if "alive = " in expr:                               # after a command: running, no dialog
+            return {"alive": True, "n": 0}
         if "ScreenIsLocked" in expr:
             return self.locks is True or (self.locks.pop(0) if self.locks else False)
         return [] if "logErrors" in expr else 0
@@ -74,11 +78,28 @@ class FakeDorico:
                 {"name": "Project.Instrument.Change", "displayName": "Change Instrument",
                  "requiredParameters": ["InstrumentID"]}, {"name": "File.Close"}]
 
-    def command(self, *cmds, wait=30):
+    def close_all(self, discard=False):
+        self.opened = None
+        return True, "closed"
+
+    def remote(self, requests, timeout=60):
+        out = []
+        for r in requests:
+            if "command" in r:
+                self.command(r["command"])
+            out.append({"code": "kOK"})
+        return out
+
+    def command(self, *cmds, wait=30, via="auto"):
         self.log.append(cmds)
         if self.interrupt_at and len(self.log) >= self.interrupt_at:
             raise KeyboardInterrupt()
+        if "Edit.Undo" in cmds and getattr(self, "_undo", None):
+            shutil.copy2(self._undo, self.opened)
+            self._undo = None
         if "Edit.CrossStaffBelow" in cmds:          # what Dorico does (SPEC.md NOTE-6): override the stave
+            self._undo = self.opened + ".undo"
+            shutil.copy2(self.opened, self._undo)
             d = Doc(self.opened)
             n = next(x for x in d.walk() if x[0] == "n" and d.get(x, "logicalStaveIDOverride") is not None)
             d.set(n, "logicalStaveIDOverride", "99")

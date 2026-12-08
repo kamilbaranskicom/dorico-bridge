@@ -20,6 +20,7 @@ import base64
 import json
 import os
 import socket
+import sys
 import struct
 import time
 import uuid
@@ -166,6 +167,7 @@ def _lua(s):
     return json.dumps(s, ensure_ascii=False)
 
 
+DORICO_LOG = os.path.expanduser("~/Library/Application Support/Steinberg/Dorico 6/application.log")
 LEASE_TTL = 120     # seconds a reservation lasts after the owner's last job
 
 
@@ -378,13 +380,20 @@ class Hammerspoon:
                 if refused:
                     raise RuntimeError("refused by the Remote Control API even with Dorico active: %s" % refused)
                 self._remote_ok = True
+                if self.direct():
+                    ok, log = self._wait_commands_direct(cmds, mark, wait)
+                    e = self.log_errors_in(log)
+                    return True, "%s (remote) | log errors: %d\n%s" % ("done" if ok else "NOT CONFIRMED", len(e), "\n".join(e))
                 return self.run("local ok, log = DB.waitCommands(%s, %d, %d); local e = DB.logErrors(log)\n"
                                 "return (ok and 'done' or 'NOT CONFIRMED') .. ' (remote) | log errors: ' .. #e .. '\\n' .. table.concat(e, '\\n')"
                                 % (lst, int(mark), wait), wait + 30)
             except Exception as e:  # noqa: BLE001
                 if via == "remote":
                     return False, "Remote Control unavailable: %s" % e
-                if "refused by the Remote Control API" not in str(e):
+                # only an API that does not answer at all sends later commands through the script; one
+                # command that fails must not switch the whole session over silently
+                if isinstance(e, (OSError, ConnectionError, TimeoutError)) and \
+                        "refused by the Remote Control API" not in str(e):
                     self._remote_ok = False
         return self.run("local ok, log = DB.cmd(%s, %d); local e = DB.logErrors(log)\n"
                         "return (ok and 'done' or 'NOT CONFIRMED') .. ' | log errors: ' .. #e .. '\\n' .. table.concat(e, '\\n')" % (lst, wait),
@@ -431,7 +440,18 @@ class Hammerspoon:
 
     def log_mark(self):
         """Current size of application.log; pass to commands_since() later."""
+        if self.direct():
+            try:
+                return os.path.getsize(DORICO_LOG)
+            except OSError:
+                pass
         return self.call("DB.logsize()", 20)
+
+    def log_since(self, mark):
+        """Dorico's log after `mark` (log_mark())."""
+        if self.direct():
+            return self._log_since_direct(mark)
+        return self.call("DB.logSince(%d)" % int(mark), 30) or ""
 
     def commands_since(self, mark):
         """Commands Dorico executed since `mark` (what the user did by hand, with logged parameters)."""
@@ -476,12 +496,79 @@ class Hammerspoon:
         return self.call("DB.app() and hs.application.infoForBundleID(DB.bundle).CFBundleShortVersionString", 20)
 
     # Remote Control API through the Mac ------------------------------------------
+    # -- direct path: this process runs on the Mac with Dorico ----------------------------------------
+    # Every job through Hammerspoon costs about a second (the runner polls its folder), and every
+    # remote() through Hammerspoon starts a new Python. On the Mac that runs Dorico, the Remote Control API
+    # and Dorico's log are reachable directly: one connection kept open, the log read from the file.
+    # Off with DORICO_BRIDGE_DIRECT=0; anywhere else (a VM, another computer) nothing changes.
+    def direct(self):
+        if getattr(self, "_direct", None) is None:
+            self._direct = (sys.platform == "darwin" and os.environ.get("DORICO_BRIDGE_DIRECT", "1") != "0"
+                            and os.path.exists(DORICO_LOG))
+        return self._direct
+
+    def _rc_direct(self, requests, timeout=30):
+        for attempt in (1, 2):
+            try:
+                if getattr(self, "_rc", None) is None:
+                    self._rc = RemoteControl(timeout=timeout)
+                    self._rc.connect()
+                out = []
+                for r in requests:
+                    if "command" in r:
+                        out.append(self._rc.request("command", command=r["command"]))
+                    else:
+                        r = dict(r)
+                        out.append(self._rc.request(r.pop("message"), **r))
+                return out
+            except (OSError, ConnectionError, TimeoutError, ValueError):
+                try:
+                    if getattr(self, "_rc", None):
+                        self._rc.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._rc = None
+                if attempt == 2:
+                    raise
+
+    @staticmethod
+    def _log_since_direct(mark):
+        try:
+            with open(DORICO_LOG, "rb") as f:
+                size = f.seek(0, 2)
+                f.seek(int(mark) if 0 <= int(mark) <= size else 0)
+                return f.read().decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+    @staticmethod
+    def log_errors_in(text):
+        return [l for l in text.splitlines() if any(x in l.lower() for x in ("error", "corrupt", "assert"))]
+
+    def _wait_commands_direct(self, cmds, mark, wait):
+        """Like DB.waitCommands: every command logged as executed after `mark`, within `wait` s."""
+        names = [c.split("?", 1)[0] for c in cmds]
+        t_end = time.time() + wait
+        while True:
+            text = self._log_since_direct(mark)
+            if all("notifyPostCommandExecute: " + n in text for n in names):
+                return True, text
+            if time.time() > t_end:
+                return False, text
+            time.sleep(0.2)
+
     def remote(self, requests, timeout=60):
         """
         Send Remote Control API requests from anywhere: Hammerspoon starts dorico_bridge.rc_runner on the Mac
         (the API listens on 127.0.0.1 there). requests: [{"message": "getstatus"}, {"command": "File.Save"}, ...].
-        Returns the list of responses. First use: Dorico shows "Allow" once.
+        Returns the list of responses. First use: Dorico shows "Allow" once. On the Mac with Dorico the
+        connection is direct (see direct()).
         """
+        if self.direct():
+            try:
+                return self._rc_direct(requests, timeout=min(timeout, 60))
+            except Exception:  # noqa: BLE001 - fall back to the Hammerspoon path
+                self._direct = False
         name = "rc_" + time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6]
         os.makedirs(os.path.join(self.base, "rc"), exist_ok=True)
         req_l = os.path.join(self.base, "rc", name + "_req.json")

@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from dorico_bridge import experiments as X  # noqa: E402
+from dorico_bridge import discover as D
 from dorico_bridge import sweep as S  # noqa: E402
 from dorico_bridge.discover import Agent  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -95,6 +96,30 @@ class Sweeps(unittest.TestCase):
         self.assertEqual(later.describe_pending(), 1)
         last = [json.loads(l) for l in open(os.path.join(self.tmp, "d", "sweep.jsonl"))][-1]
         self.assertIn("logicalStaveIDOverride", last["summary"])
+
+    def test_progress_for_the_menu_and_the_report(self):
+        sw = self._sweep(os.path.join(self.tmp, "o"), SweepDorico(crash_on="Edit.Crashes"), None, describe=False)
+        sw.status_path = os.path.join(self.tmp, "current.json")
+        seen = []
+        write = D.write_status
+        try:
+            D.write_status = lambda st, path: seen.append(json.loads(json.dumps(st)))
+            sw.run()
+        finally:
+            D.write_status = write
+        running = [st for st in seen if st["state"] == "running" and st.get("now")]
+        self.assertEqual(running[0]["now"], "Edit.CrossStaffBelow @all")      # shown before the command runs
+        self.assertEqual(running[0]["progress"]["done"], 0)
+        self.assertEqual(running[0]["progress"]["total"], 7)
+        self.assertEqual(running[1]["progress"]["done"], 1)
+        self.assertIsNotNone(running[1]["progress"]["left_min"])
+        last = running[-1]["recent"]
+        self.assertTrue(last[0]["what"].startswith("Edit.OpensDialog"))             # newest first
+        self.assertTrue(any(r["result"] == "changed" and "changes" not in r["detail"] and r["detail"] for r in last))
+        md = "\n".join(S.live_block(running[-1]))
+        self.assertIn("**Now:** Edit.OpensDialog @notes", md)
+        self.assertIn("6 of 7 done", md)
+        self.assertIn("`Edit.CrossStaffBelow @all`: **changed**", md)
 
     def _check(self, fast):
         share = os.path.join(self.tmp, "share")

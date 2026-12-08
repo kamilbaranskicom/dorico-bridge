@@ -108,6 +108,9 @@ class Sweep:
         self.stats = dict(commands=0, changed=0, unchanged=0, not_run=0, crashed=0, errors=0, surprising=0, dialogs=0)
         self.failed = None
         self._note = ""
+        self.now = None               # what is being checked: shown in the menu bar and the report
+        self.recent = []              # the last results, newest first
+        self.progress = None          # {"done", "total", "started"}
         os.makedirs(out, exist_ok=True)
         if getattr(lab, "on_dialog", "x") is None:
             lab.on_dialog = self._dialog_answer
@@ -126,9 +129,29 @@ class Sweep:
             st = dict(self.stats, questions=self.stats["commands"], experiments=self.stats["commands"],
                       confirmed=self.stats["changed"], refuted=0, inconclusive=self.stats["not_run"],
                       unfinished=0, tries=self.stats["commands"], holds=self.stats["changed"])
-            D.write_status({"state": state, "pid": os.getpid(), "out": os.path.abspath(self.out), "mode": "sweep",
-                            "agent": self.agent.made_with if self.agent else "", "stats": st, "note": note,
-                            "until": ""}, self.status_path)
+            D.write_status(dict({"state": state, "pid": os.getpid(), "out": os.path.abspath(self.out), "mode": "sweep",
+                                 "agent": self.agent.made_with if self.agent else "", "stats": st, "note": note,
+                                 "until": ""}, **self.live_info()), self.status_path)
+
+    def live_info(self):
+        """What the menu bar and the report show while the run goes on: now, progress (with an estimate of
+        the time left from this run's pace) and the last results."""
+        info = {"now": self.now or "", "recent": self.recent[:10]}
+        p = self.progress
+        if p and p["total"]:
+            left = None
+            if p["done"]:
+                left = round((time.time() - p["started"]) / p["done"] * (p["total"] - p["done"]) / 60)
+            info["progress"] = {"done": p["done"], "total": p["total"], "left_min": left}
+        return info
+
+    def _remember(self, rec):
+        what = rec.get("summary") or ""
+        if rec["result"] == "changed":
+            what = ", ".join("%s %d" % (m, dd["changes"]) for m, dd in (rec.get("diff") or {}).items())
+        self.recent.insert(0, {"t": time.strftime("%H:%M:%S"), "what": "%s @%s" % (rec["command"], rec.get("context")),
+                               "result": rec["result"], "ms": rec.get("ms"), "detail": what[:90]})
+        del self.recent[10:]
 
     def _dialog_answer(self, dlg):
         live = X.LiveDiscovery.__new__(X.LiveDiscovery)          # reuse its prompt and parsing
@@ -367,9 +390,12 @@ class Sweep:
                         except Exception as e:  # noqa: BLE001 - BusyError: wait like for any other reservation
                             session = None
                             self.log("not reserved yet (%s); each experiment waits for Dorico" % e)
+                self.progress = {"done": 0, "total": len(todo), "started": time.time()}
                 for i, t in enumerate(todo):
                     if stop() or not live.wait_for_dorico(stop):
                         break
+                    self.now = "%s @%s" % (t["command"], t.get("context", "all"))
+                    self.status("running", "%d of %d commands" % (i, len(todo)))
                     self.stats["commands"] += 1
                     try:
                         rec = self.one(t)
@@ -381,6 +407,9 @@ class Sweep:
                         time.sleep(30)
                         rec = self.one(t)
                     self._record(rec)
+                    self._remember(rec)
+                    self.now = None
+                    self.progress["done"] = i + 1
                     self.log("%s @%s: %s%s" % (t["command"], rec["context"], rec["result"],
                                                (" - " + rec["summary"][:160]) if rec.get("summary") else ""))
                     self.report()
@@ -438,13 +467,41 @@ class Sweep:
                 f.write(line)
 
     def report(self, finished=None):
-        write_sweep_report(self.out, self.stats, finished, self.share, note=None if finished else self._note)
+        write_sweep_report(self.out, self.stats, finished, self.share, note=None if finished else self._note,
+                           live=None if finished else self.live_info())
 
 
 ORDER = {"crashed": 0, "changed": 1, "dialog": 2, "error": 3, "unchanged": 4, "not run": 5}
 
 
-def write_sweep_report(out, stats=None, finished=None, share=None, note=None):
+def live_block(live):
+    """The top of a report while the run goes on: now, progress, the last results (newest first)."""
+    if not live:
+        return []
+    md = []
+    p = live.get("progress")
+    if live.get("now") or p:
+        line = "**Now:** %s" % (live.get("now") or "between commands")
+        if p:
+            line += " · %d of %d done (%d %%)" % (p["done"], p["total"], 100 * p["done"] // max(p["total"], 1))
+            if p.get("left_min") is not None:
+                line += ", about %s left" % fmt_minutes(p["left_min"])
+        md += [line, ""]
+    if live.get("recent"):
+        md += ["**Last results** (newest first):", ""]
+        for r in live["recent"]:
+            md.append("- %s `%s`: **%s**%s%s" % (r["t"], r["what"], r["result"],
+                                                 " (%d ms)" % r["ms"] if r.get("ms") is not None else "",
+                                                 " - " + r["detail"] if r.get("detail") else ""))
+        md.append("")
+    return md
+
+
+def fmt_minutes(m):
+    return "%d min" % m if m < 60 else "%d h %02d min" % (m // 60, m % 60)
+
+
+def write_sweep_report(out, stats=None, finished=None, share=None, note=None, live=None):
     recs = {}
     for r in [out] + ([share] if share else []):
         for dp, _, fs in os.walk(r):
@@ -456,6 +513,7 @@ def write_sweep_report(out, stats=None, finished=None, share=None, note=None):
                             recs[x["key"]] = x                    # the latest record of each command
     md = ["# Dorico commands: what they change in the file", "",
           "%s · %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), "finished (%s)" % finished if finished else (note or "running")), ""]
+    md += live_block(live)
     if stats:
         md += ["Commands %(commands)d · changed the file %(changed)d · ran without changing it %(unchanged)d · "
                "did not run in the context %(not_run)d · opened a dialog %(dialogs)d · crashed Dorico %(crashed)d · "

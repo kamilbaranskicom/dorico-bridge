@@ -5,6 +5,10 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Sweep progress: the menu bar shows "🎼🔎 123/652" while a sweep runs; the Discover menu (and the icon's
+  tooltip) shows the command being checked now, the progress with an estimate of the time left and the last
+  results; the report shows the same at its top. `discover/current.json` gets the fields `now`, `progress`
+  (`done`, `total`, `left_min`) and `recent`.
 - Fix (sweep pass 2 results not reliable): commands sent back to back through the Remote Control API could
   be dropped (a filter after Edit.SelectAll) or, through a reply taken for the wrong request, sent twice
   (KNOWLEDGE LIVE-33). `RemoteControl.request` takes only a message "response" as a command's reply and

@@ -25,14 +25,15 @@ end
 
 DORICO_BRIDGE_PAUSED = DORICO_BRIDGE_PAUSED or false
 local busy = false
-local discoverOn = false                 -- a discover run is going on (checked every 20 s)
+local discoverOn = false                 -- a discover run is going on (checked every 10 s)
+local discoverText, discoverNow = "", "" -- its progress for the menu bar title ("123/652") and what it checks now
 local lastState, lastWithout = "idle", false
 
 local function show(state, withoutDorico)
   lastState, lastWithout = state, withoutDorico
   write("_state", state .. "\n")
   if not DORICO_BRIDGE_MENU then return end
-  local mark = discoverOn and "🔎" or ""
+  local mark = discoverOn and ("🔎" .. discoverText) or ""
   if state == "busy" and withoutDorico then
     DORICO_BRIDGE_MENU:setTitle("🎼○" .. mark)
     DORICO_BRIDGE_MENU:setTooltip("dorico-bridge: running a job that does not use Dorico")
@@ -42,7 +43,7 @@ local function show(state, withoutDorico)
   DORICO_BRIDGE_MENU:setTooltip(({
     idle = "dorico-bridge: waiting (click to pause)",
     busy = "dorico-bridge: WORKING in Dorico - do not touch keyboard or mouse",
-    paused = "dorico-bridge: PAUSED (click to resume)" })[state])
+    paused = "dorico-bridge: PAUSED (click to resume)" })[state] .. (discoverOn and discoverNow ~= "" and ("\nNow: " .. discoverNow) or ""))
 end
 
 local function header(path)
@@ -148,7 +149,7 @@ local function dStart(agent, mode)
   local args = { "-c", 'exec "$0" -m dorico_bridge.cli discover "$1" --agent "$2" >> "$3" 2>&1',
                  c.python, mode, agent, dMenuLog }
   dTask = hs.task.new("/bin/sh", function(code)
-    discoverOn = false; show(lastState, lastWithout)
+    discoverOn, discoverText, discoverNow = false, "", ""; show(lastState, lastWithout)
     local st = dStatus()
     if st and st.state == "failed" then
       dNotify("failed: " .. (st.note or "?"):gsub("^failed: ", ""), dLogOf(st))
@@ -203,6 +204,36 @@ local function dStopItems(st)
   }
 end
 
+local function dProgress(st)
+  local p = st and st.progress
+  if type(p) ~= "table" or not p.total or p.total == 0 then return "" end
+  return string.format(" %d/%d", p.done or 0, p.total)
+end
+
+-- What a running sweep checks now, how far it is and its last results (sweep.py writes them to current.json).
+local function dLiveLines(st)
+  local lines = {}
+  if st.now and st.now ~= "" then lines[#lines + 1] = "   Now: " .. st.now end
+  local p = st.progress
+  if type(p) == "table" and p.total and p.total > 0 then
+    local left = ""
+    if type(p.left_min) == "number" then
+      left = p.left_min < 60 and string.format(", about %d min left", p.left_min)
+        or string.format(", about %d h %02d min left", p.left_min // 60, p.left_min % 60)
+    end
+    lines[#lines + 1] = string.format("   Progress: %d of %d (%d%%)%s", p.done or 0, p.total, math.floor(100 * (p.done or 0) / p.total), left)
+  end
+  if type(st.recent) == "table" and #st.recent > 0 then
+    lines[#lines + 1] = "   Last results (newest first):"
+    for i, r in ipairs(st.recent) do
+      if i > 6 then break end
+      lines[#lines + 1] = string.format("     %s %s: %s%s", r.t or "", r.what or "?", r.result or "?",
+        (r.detail and r.detail ~= "") and (" - " .. r.detail) or "")
+    end
+  end
+  return lines
+end
+
 local function dMenu()
   local st, c = dStatus(), dConf()
   local running = st and (st.state == "running" or st.state == "paused")
@@ -212,6 +243,7 @@ local function dMenu()
     items[#items + 1] = { title = string.format("%s (%s): %s, %d %s, %d %s%s", st.state == "paused" and "Paused" or "Running",
       dMode(st), st.agent or "?", n1, l1, n2, l2, (st["until"] or "") ~= "" and (", until " .. st["until"]) or ""), disabled = true }
     if st.note and st.note ~= "" then items[#items + 1] = { title = "   " .. st.note, disabled = true } end
+    for _, l in ipairs(dLiveLines(st)) do items[#items + 1] = { title = l:sub(1, 130), disabled = true } end
     for _, it in ipairs(dStopItems(st)) do items[#items + 1] = it end
   else
     if st and st.out then
@@ -276,10 +308,14 @@ local function dMenu()
 end
 
 if DORICO_BRIDGE_DISCOVER_TIMER then DORICO_BRIDGE_DISCOVER_TIMER:stop() end
-DORICO_BRIDGE_DISCOVER_TIMER = hs.timer.doEvery(20, function()
+DORICO_BRIDGE_DISCOVER_TIMER = hs.timer.doEvery(10, function()
   local st = dStatus()
   local on = st ~= nil and (st.state == "running" or st.state == "paused")
-  if on ~= discoverOn then discoverOn = on; show(lastState, lastWithout) end
+  local text, now = on and dProgress(st) or "", on and (st.now or "") or ""
+  if on ~= discoverOn or text ~= discoverText or now ~= discoverNow then
+    discoverOn, discoverText, discoverNow = on, text, now
+    show(lastState, lastWithout)
+  end
 end)
 
 if DORICO_BRIDGE_MENU then DORICO_BRIDGE_MENU:delete() end

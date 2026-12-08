@@ -754,7 +754,13 @@ def _live(a, D, conf):
     st = D.read_status()
     if st.get("state") in ("running", "paused"):
         raise SystemExit("a run is already going on (%s, %s); `discover stop` ends it" % (st["agent"], st["out"]))
-    qs = X.user_questions([a.questions or os.path.join(os.path.dirname(D.DISCOVER_DIR), "questions.txt")], a.question)
+    share = _share(a, conf)
+    q_paths = [a.questions] if a.questions else [
+        conf.get("questions"),
+        os.path.join(os.path.dirname(D.DISCOVER_DIR), "questions.txt"),
+        os.path.join(share, "questions.txt") if share else None,
+    ]
+    qs = X.user_questions([p for p in q_paths if p], a.question)
     if not a.no_spec_questions:
         qs += X.spec_questions(spec)
     if not qs:
@@ -762,7 +768,7 @@ def _live(a, D, conf):
     out = a.out or os.path.join(D.DISCOVER_DIR, "live-" + time.strftime("%Y%m%d-%H%M"))
     until = a.until or conf.get("until")
     run = X.LiveDiscovery(D.Agent(name, agents[name]), lab, qs, out, budget=a.budget,
-                          share=_share(a, conf), seed=a.seed,
+                          share=share, seed=a.seed,
                           log=lambda line: print(line, flush=True), status=D.STATUS_FILE,
                           keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")))
     run.run(D.parse_until(None if until == "none" else until), a.max_questions)
@@ -837,7 +843,7 @@ def _discover(a):
     conf = D.load_config()
     if a.action == "config":
         changes = {"agent": a.agent, "until": a.until, "spec": a.spec, "sample": a.sample, "share": a.share,
-                   "hs_base": a.hs_base, "hs_module": a.hs_module, "work": a.work,
+                   "questions": a.questions, "hs_base": a.hs_base, "hs_module": a.hs_module, "work": a.work,
                    "keep_awake": None if a.keep_awake is None else a.keep_awake == "on",
                    "corpus": [os.path.abspath(p) for p in a.corpus] if a.corpus else None}
         print(json.dumps(D.save_config(changes), indent=1, ensure_ascii=False))
@@ -851,6 +857,8 @@ def _discover(a):
                                   "refuted %(refuted)d" if st.get("mode") == "live" else
                                   "commands %(commands)d, changed the file %(changed)d, did not run %(not_run)d, "
                                   "crashed Dorico %(crashed)d" if st.get("mode") == "sweep" else
+                                  "dialogs %(dialogs)d, inspected %(inspected)d, probed %(probed)d, "
+                                  "changed the file %(changed)d" if st.get("mode") == "dialogs" else
                                   "tries %(tries)d, answers %(calls)d, hold %(holds)d") % collections.defaultdict(int, st.get("stats") or {})))
         return
     if a.action == "stop":

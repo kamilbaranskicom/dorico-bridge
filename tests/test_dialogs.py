@@ -89,8 +89,9 @@ class DialogSweeps(unittest.TestCase):
             f.write('{"id": "Edit.Partial"\x00\x00\n')
 
         kdir = os.path.join(self.tmp, "knowledge")
+        status_file = os.path.join(self.tmp, "current.json")
         sw = DLG.DialogSweep(FakeDialogAgent(), lab, self.CAT, os.path.join(self.tmp, "out"),
-                             share=share, knowledge_dir=kdir)
+                             share=share, status=status_file, knowledge_dir=kdir)
         st = sw.run()
         self.assertEqual(st["dialogs"], 1)   # skipped Library.LayoutOptions from other.local
         self.assertEqual(st["probed"], 1)
@@ -102,6 +103,19 @@ class DialogSweeps(unittest.TestCase):
             report = f.read()
         self.assertIn("Add Bar Number Change", report)
         self.assertIn("set bar 10", report)
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "out", "report.html")))
+        with open(status_file, encoding="utf-8") as f:
+            cur = json.load(f)
+        self.assertEqual(cur["mode"], "dialogs")
+        self.assertEqual(cur["recent"][0]["what"], "Edit.AddBarNumberChange")
+
+        # Shared questions.txt pickup check
+        qfile = os.path.join(share, "questions.txt")
+        with open(qfile, "w", encoding="utf-8") as f:
+            f.write("# comment\nEdit.AddBarNumberChange: test question?\n")
+        qs = X.user_questions([qfile], ())
+        self.assertEqual(len(qs), 1)
+        self.assertIn("AddBarNumberChange", qs[0]["question"])
 
     def test_inspect_only_skips_probes(self):
         fx = os.path.join(os.path.dirname(__file__), "..", "..", "dorico-file-format", "fixtures")

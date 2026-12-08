@@ -95,6 +95,8 @@ class DialogSweep:
         self.stats = dict(dialogs=0, inspected=0, probed=0, changed=0, not_run=0, errors=0)
         self.failed = None
         self.now = None
+        self.recent = []
+        self.progress = None
         self._note = ""
         os.makedirs(out, exist_ok=True)
 
@@ -105,15 +107,34 @@ class DialogSweep:
         if self._print:
             self._print(line)
 
+    def live_info(self):
+        """Progress, current dialog, and recent results for the macOS menu bar and live report."""
+        info = {"now": self.now or "", "recent": self.recent[:10]}
+        p = self.progress
+        if p and p["total"]:
+            left = None
+            if p["done"]:
+                left = round((time.time() - p["started"]) / p["done"] * (p["total"] - p["done"]) / 60)
+            info["progress"] = {"done": p["done"], "total": p["total"], "left_min": left}
+        return info
+
+    def _remember(self, rec):
+        detail = "%d controls" % len(rec.get("controls") or [])
+        if rec.get("probes"):
+            detail += ", %d probe(s)" % len(rec["probes"])
+        self.recent.insert(0, {"t": time.strftime("%H:%M:%S"), "what": rec["id"],
+                               "result": rec["result"], "detail": detail[:90]})
+        del self.recent[10:]
+
     def status(self, state, note=""):
         self._note = "%s%s" % (state, ": " + note if note else "")
         if self.status_path:
             st = dict(self.stats, questions=self.stats["dialogs"], experiments=self.stats["probed"],
                       confirmed=self.stats["changed"], refuted=0, inconclusive=self.stats["not_run"],
                       unfinished=0, tries=self.stats["dialogs"], holds=self.stats["inspected"])
-            D.write_status({"state": state, "pid": os.getpid(), "out": os.path.abspath(self.out),
-                            "mode": "dialogs", "agent": self.agent.made_with if self.agent else "",
-                            "stats": st, "note": note, "now": self.now or "", "until": ""}, self.status_path)
+            D.write_status(dict({"state": state, "pid": os.getpid(), "out": os.path.abspath(self.out),
+                                 "mode": "dialogs", "agent": self.agent.made_with if self.agent else "",
+                                 "stats": st, "note": note, "until": ""}, **self.live_info()), self.status_path)
 
     def history(self):
         seen, hist = set(), {}
@@ -281,7 +302,8 @@ class DialogSweep:
                 f.write(line)
 
     def report(self, finished=None):
-        write_dialog_report(self.out, self.stats, finished, self.share)
+        write_dialog_report(self.out, self.stats, finished, self.share,
+                            live=None if finished else self.live_info())
 
     def run(self, until=None, max_dialogs=None):
         todo, skipped = self.todo()
@@ -304,17 +326,21 @@ class DialogSweep:
                         session.__enter__()
                     except Exception:  # noqa: BLE001
                         session = None
-                for t in todo:
+                self.progress = {"done": 0, "total": len(todo), "started": time.time()}
+                for i, t in enumerate(todo):
                     if stop() or (guard and not guard.wait(lambda: bool(stop()))):
                         break
                     self.now = t["id"]
-                    self.status("running", "%d of %d dialogs" % (self.stats["dialogs"], len(todo)))
+                    self.status("running", "%d of %d dialogs" % (i, len(todo)))
                     self.stats["dialogs"] += 1
                     rec = self.one(t)
                     self._record(rec)
+                    self._remember(rec)
                     self.now = None
+                    self.progress["done"] = i + 1
                     self.log("%s: %s (%d controls)" % (t["id"], rec["result"], len(rec.get("controls") or [])))
                     self.report()
+                    self.status("running", "%d of %d dialogs" % (i + 1, len(todo)))
             except Exception as e:  # noqa: BLE001
                 self.failed = "%s: %s" % (type(e).__name__, e)
                 self.log("FAILED: %s" % self.failed)
@@ -338,7 +364,7 @@ class DialogSweep:
         return self.stats
 
 
-def write_dialog_report(out, stats=None, finished=None, share=None):
+def write_dialog_report(out, stats=None, finished=None, share=None, live=None):
     recs = {}
     for r in [out] + ([share] if share else []):
         if not r or not os.path.isdir(r):
@@ -348,6 +374,8 @@ def write_dialog_report(out, stats=None, finished=None, share=None):
                 for x in read_dialog_records(os.path.join(dp, "dialogs.jsonl")):
                     recs[x["id"]] = x
     md = ["# Dorico dialogs: controls and file changes", ""]
+    if live:
+        md += S.live_block(live)
     if finished:
         md.append("Finished (%s): %s" % (finished, json.dumps(stats or {})))
         md.append("")
@@ -367,7 +395,9 @@ def write_dialog_report(out, stats=None, finished=None, share=None):
                 pr.get("label"), json.dumps(pr.get("settings"), ensure_ascii=False),
                 pr.get("summary") or pr.get("error") or "done"))
         md.append("")
-    p = os.path.join(out, "report.md")
-    with open(p, "w", encoding="utf-8") as f:
-        f.write("\n".join(md))
-    return p
+    text = "\n".join(md) + "\n"
+    html = D.md_to_html(text, "Dorico dialogs", refresh=None if finished else 15)
+    for name, body in (("report.md", text), ("report.html", html)):
+        with open(os.path.join(out, name), "w", encoding="utf-8") as f:
+            f.write(body)
+    return os.path.join(out, "report.md")

@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Sweep report: lines of a `sweep.jsonl` that are not a whole record (a torn line or NUL bytes in a file another
+  computer is appending to on a network volume) are skipped instead of stopping the sweep with a JSON error.
 - `--share`: every computer writes to its own subfolder, also when it describes results measured on another
   (`discover describe` on a second Mac appended to the first Mac's file before). A shared folder that is not
   there (a network volume not mounted) stops the run before it starts, instead of being created as an empty

@@ -182,3 +182,16 @@ class DialogSafety(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemoteReplies(unittest.TestCase):
+    """A command's reply is the next message "response"; what Dorico pushes in between is kept aside."""
+    def test_command_reply_skips_pushed_messages(self):
+        from dorico_bridge.live import RemoteControl
+        rc = RemoteControl()
+        incoming = [{"message": "selectionchanged"}, {"message": "modechanged"},
+                    {"message": "response", "code": "kOK"}]
+        rc._send = lambda obj: None
+        rc._recv = lambda: incoming.pop(0)
+        self.assertEqual(rc.request("command", command="Edit.SelectAll"), {"message": "response", "code": "kOK"})
+        self.assertEqual(len(rc.pushed), 2)

@@ -227,6 +227,11 @@ class Sweep:
         rec["log_errors"] = res.get("log_errors") or []
         if res.get("open_dialogs"):
             rec["open_dialogs"] = res["open_dialogs"]
+        if res.get("context_failed"):
+            rec.update(result="no context", summary="The context did not apply (%s did not run); the command was "
+                                                    "not run and is tried again next time." % ", ".join(res["context_failed"]))
+            self.stats["errors"] += 1
+            return rec
         if res.get("dialogs"):
             names = "; ".join(n for n in res.get("dialog_names") or [] if n) or "a dialog"
             rec.update(result="dialog", summary="The command opens a dialog (%s); it was closed with Cancel. Such "
@@ -366,7 +371,15 @@ class Sweep:
                     if stop() or not live.wait_for_dorico(stop):
                         break
                     self.stats["commands"] += 1
-                    rec = self.one(t)
+                    try:
+                        rec = self.one(t)
+                    except X.Unavailable as e:     # once more after waiting: a dialog, a pause, Dorico behind
+                        self.log("  %s; waiting, then once more" % e)
+                        self.benches.clear()
+                        if not live.wait_for_dorico(stop):
+                            break
+                        time.sleep(30)
+                        rec = self.one(t)
                     self._record(rec)
                     self.log("%s @%s: %s%s" % (t["command"], rec["context"], rec["result"],
                                                (" - " + rec["summary"][:160]) if rec.get("summary") else ""))

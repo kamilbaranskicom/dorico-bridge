@@ -5,6 +5,18 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Fix (sweep pass 2 results not reliable): commands sent back to back through the Remote Control API could
+  be dropped (a filter after Edit.SelectAll) or, through a reply taken for the wrong request, sent twice
+  (KNOWLEDGE LIVE-33). `RemoteControl.request` takes only a message "response" as a command's reply and
+  `drain()`s what Dorico pushed before each request; new `Hammerspoon.run_each` sends commands one at a time,
+  each confirmed in the log, never twice. The bench prepares contexts and runs commands with it; a context that
+  does not apply gives the result "no context" (tried again next time) instead of a result about another
+  context.
+- Sweep: Dorico refusing to save (a dialog, another app in front after a pause) is retried with Dorico brought
+  forward and, if it persists, waited for once more, instead of ending the run as a bug.
+- KNOWLEDGE LIVE-32..36: commands that open a dialog without "…", Dorico's command queue behind a dialog,
+  back-to-back commands, cost of the bridge's paths, navigation through the API, editing commands with another
+  app in front.
 - `discover sweep` is fast by default: one copy stays open and each command is undone (`experiments.Bench`;
   `--fresh-copies` for the old way), about 12-20 s per command instead of about a minute. Descriptions come
   later from `discover describe` (menu: Describe sweep results with agent); `--describe` keeps the old way.

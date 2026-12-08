@@ -137,11 +137,30 @@ class RemoteControl:
         finally:
             self.sock.settimeout(self.timeout)
 
+    def drain(self, wait=0.05):
+        """Read what Dorico sent without being asked (notifications, late replies) so that the next reply is
+        the answer to the next request."""
+        if not self.sock:
+            return
+        self.sock.settimeout(wait)
+        try:
+            while True:
+                self.pushed.append(self._recv())
+        except (socket.timeout, OSError, ValueError):
+            pass
+        finally:
+            self.sock.settimeout(self.timeout)
+        del self.pushed[:-50]
+
     def request(self, message, **fields):
-        """Send a request ('getstatus', 'getappinfo', 'getcommands', 'getflows', 'getlayouts', ...) and return the reply."""
+        """Send a request ('getstatus', 'getappinfo', 'getcommands', 'getflows', 'getlayouts', ...) and return the reply.
+        For a command, only a message "response" is its reply: anything else Dorico pushes is kept aside."""
         self._send(dict(message=message, **fields))
         while True:
             m = self._recv()
+            if message == "command" and (m or {}).get("message") != "response":
+                self.pushed.append(m)
+                continue
             if m and m.get("message") in ("status", "selectionchanged") and message != "getstatus":
                 self.pushed.append(m)
                 continue
@@ -399,6 +418,31 @@ class Hammerspoon:
                         "return (ok and 'done' or 'NOT CONFIRMED') .. ' | log errors: ' .. #e .. '\\n' .. table.concat(e, '\\n')" % (lst, wait),
                         wait + 30)
 
+    def run_each(self, cmds, wait=4):
+        """Run commands one at a time through the Remote Control API, each confirmed in Dorico's log before
+        the next is sent (sent back to back, a filter after Edit.SelectAll could be dropped and a late reply
+        taken for the next command's). Nothing is sent twice. Returns [(command, code, executed)]."""
+        out = []
+        for c in cmds:
+            mark = self.log_mark()
+            try:
+                r = (self.remote([{"command": c}], timeout=30) or [{}])[0] or {}
+            except Exception as e:  # noqa: BLE001
+                out.append((c, "error: %s" % e, False))
+                continue
+            code = r.get("detail") or r.get("code") or "?"
+            if code == "kCommandNotAllowed":
+                out.append((c, code, False))
+                continue
+            if self.direct():
+                ok, _ = self._wait_commands_direct([c], mark, wait)
+            else:
+                ok2, text = self.run("local ok = DB.waitCommands({%s}, %d, %d); return tostring(ok)"
+                                     % (_lua(c), int(mark), wait), wait + 20)
+                ok = ok2 and "true" in text
+            out.append((c, code, ok))
+        return out
+
     def save(self):
         """Save the active project; ok only if Dorico logged File.Save. Remote Control first (background)."""
         if getattr(self, "_remote_ok", None) is not False:
@@ -515,6 +559,7 @@ class Hammerspoon:
                     self._rc.connect()
                 out = []
                 for r in requests:
+                    self._rc.drain()
                     if "command" in r:
                         out.append(self._rc.request("command", command=r["command"]))
                     else:

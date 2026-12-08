@@ -22,6 +22,7 @@ needs an experiment in Dorico; public reproduction needs a fixture.
 """
 import ast
 import collections
+import concurrent.futures
 import datetime as dt
 import glob
 import json
@@ -36,7 +37,7 @@ import time
 import urllib.request
 import zipfile
 
-from .dtn import Doc
+from .dtn import Doc, read_string_table, read_uleb
 
 # ------------------------------------------------------------------ the check API (as in run.py)
 
@@ -141,19 +142,8 @@ def sandbox():
     return found
 
 
-def run_check(code, files, per_file=20, budget=600):
-    """
-    Run a candidate check (Python source defining check(c)) on .dorico files, read-only, in a separate process.
-    Returns {"pass", "fail", "skip", "error", "examined", "files", "fails", "errors", "versions", "seconds",
-    "sandbox"} or {"rejected": reason}. A failed expect() is a FAIL (the property does not hold there); any other
-    exception is an ERROR (the check is broken). check(c) returns how many instances it examined.
-    """
-    problem = validate(code)
-    if problem:
-        return {"rejected": problem}
-    name, prefix = sandbox()
+def _run_worker_shard(code, files, per_file, budget, name, prefix, worker):
     args = json.dumps({"code": code, "files": [os.path.abspath(p) for p in files], "per_file": per_file})
-    worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discover_worker.py")
     try:                                       # arguments on stdin: the sandbox may hide temporary folders
         p = subprocess.run(prefix + [sys.executable, "-I", "-B", worker], input=args, capture_output=True,
                            text=True, encoding="utf-8", timeout=budget, cwd=tempfile.gettempdir())
@@ -168,6 +158,50 @@ def run_check(code, files, per_file=20, budget=600):
     return r
 
 
+def run_check(code, files, per_file=20, budget=600, jobs=None):
+    """
+    Run a candidate check (Python source defining check(c)) on .dorico files, read-only, in a separate process.
+    Returns {"pass", "fail", "skip", "error", "examined", "files", "fails", "errors", "versions", "seconds",
+    "sandbox"} or {"rejected": reason}. A failed expect() is a FAIL (the property does not hold there); any other
+    exception is an ERROR (the check is broken). check(c) returns how many instances it examined.
+    """
+    problem = validate(code)
+    if problem:
+        return {"rejected": problem}
+    files = list(files)
+    name, prefix = sandbox()
+    worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discover_worker.py")
+    if jobs is None:
+        jobs = min(4, os.cpu_count() or 1) if len(files) >= 16 else 1
+    jobs = max(1, int(jobs))
+    if jobs == 1 or len(files) < 8:
+        return _run_worker_shard(code, files, per_file, budget, name, prefix, worker)
+    n_shards = min(jobs, len(files) // 2)
+    shards = [files[i::n_shards] for i in range(n_shards)]
+    t0 = time.time()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=n_shards) as ex:
+        results = list(ex.map(lambda s: _run_worker_shard(code, s, per_file, budget, name, prefix, worker), shards))
+    for r in results:
+        if "rejected" in r:
+            return r
+    versions = set()
+    merged = {"pass": 0, "fail": 0, "skip": 0, "error": 0, "examined": 0, "files": len(files),
+              "fails": [], "errors": [], "versions": [], "seconds": round(time.time() - t0, 1), "sandbox": name}
+    for r in results:
+        for k in ("pass", "fail", "skip", "error", "examined"):
+            merged[k] += r.get(k, 0)
+        for msg in r.get("fails", []):
+            if len(merged["fails"]) < 6:
+                merged["fails"].append(msg)
+        for msg in r.get("errors", []):
+            if len(merged["errors"]) < 4:
+                merged["errors"].append(msg)
+        versions.update(r.get("versions", []))
+    vkey = lambda v: [int(x) if x.isdigit() else 0 for x in v.split(".")]  # noqa: E731
+    merged["versions"] = sorted(versions, key=vkey)
+    return merged
+
+
 # ------------------------------------------------------------------ corpus and the specification
 
 def find_spec(path=None):
@@ -180,12 +214,50 @@ def find_spec(path=None):
     return None
 
 
+def _resolve_manifest_file(base_dir, entry):
+    if os.path.isabs(entry):
+        return entry if os.path.isfile(entry) else None
+    for cand in (os.path.join(base_dir, "files", entry), os.path.join(base_dir, entry)):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
 def corpus_files(paths=(), spec=None, fixtures=True):
-    """Every .dorico file under the given folders (or the files themselves), plus the spec's fixtures."""
+    """Every .dorico file under the given folders, manifest files (.txt/.jsonl), or file paths, plus the spec's fixtures."""
     out = []
     for p in paths:
         if os.path.isdir(p):
-            out += glob.glob(os.path.join(p, "**", "*.dorico"), recursive=True)
+            for dp, dn, fs in os.walk(p):
+                dn[:] = [d for d in sorted(dn) if not d.startswith(".")]
+                for f in fs:
+                    if f.endswith(".dorico") and not f.startswith("."):
+                        out.append(os.path.join(dp, f))
+        elif p.endswith(".txt") and os.path.isfile(p):
+            base_dir = os.path.dirname(os.path.abspath(p))
+            with open(p, encoding="utf-8") as fh:
+                for line in fh:
+                    s = line.strip()
+                    if not s or s.startswith("#"):
+                        continue
+                    cand = s if os.path.isabs(s) else os.path.join(base_dir, s)
+                    if os.path.isfile(cand):
+                        out.append(cand)
+        elif p.endswith(".jsonl") and os.path.isfile(p):
+            base_dir = os.path.dirname(os.path.abspath(p))
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        continue
+                    rel = obj.get("file") if isinstance(obj, dict) else None
+                    if rel:
+                        cand = _resolve_manifest_file(base_dir, rel)
+                        if cand:
+                            out.append(cand)
         elif p.endswith(".dorico") and os.path.isfile(p):
             out.append(p)
     if fixtures and spec:
@@ -210,17 +282,78 @@ def saved_version(path):
         return "?"
 
 
+def file_version(path):
+    """Saved Dorico version, falling back to score.dtn fileVersion ('fv:1.1301') or 'xml' for pre-6.0 files."""
+    sv = saved_version(path)
+    if sv != "?":
+        return sv
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+            if "score.dtn" not in names:
+                return "xml" if "score.xml" in names else "?"
+            buf = z.read("score.dtn")
+        keys, p = read_string_table(buf, 8)
+        vals, p = read_string_table(buf, p)
+        p += 4
+        N = buf[p]
+        A, E, L = (N - 2) & 0xFF, (N - 1) & 0xFF, (N + 1) & 0xFF
+        for _ in range(30):
+            if p >= len(buf):
+                break
+            t = buf[p]
+            k, p = read_uleb(buf, p + 1)
+            if t == A:
+                v, p = read_uleb(buf, p)
+                if keys[k] == "fileVersion":
+                    return "fv:" + vals[v]
+            elif t == E:
+                _, p = read_uleb(buf, p)
+            elif t in (N, L):
+                _, p = read_uleb(buf, p)
+                n, p = read_uleb(buf, p)
+                for _ in range(n):
+                    _, p = read_uleb(buf, p)
+            else:
+                break
+        return "?"
+    except (KeyError, OSError, zipfile.BadZipFile, ValueError, IndexError):
+        return "?"
+
+
+def _size_bucket(path):
+    try:
+        sz = os.path.getsize(path)
+    except OSError:
+        return "?"
+    if sz < 1_000_000:
+        return "<1MB"
+    if sz < 2_000_000:
+        return "1-2MB"
+    if sz < 4_000_000:
+        return "2-4MB"
+    return ">4MB"
+
+
 def stratified_sample(files, n, seed=None):
-    """Up to n files, spread over the Dorico versions that saved them and over their folders, so that a
-    property is tested on many versions and projects, not on many revisions of one project."""
+    """Up to n files, spread over the Dorico versions that saved them and over their folders (or sizes), so
+    that a property is tested on many versions and projects, not on many revisions of one project."""
     if n is not None and n <= 0:
         return []
     if not n or len(files) <= n:
         return list(files)
     rnd = random.Random(seed)
+    if len(files) > 32:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            vers = list(ex.map(file_version, files))
+    else:
+        vers = [file_version(f) for f in files]
+    dirs = {os.path.dirname(f) for f in files}
+    use_size = len(dirs) <= 5 and len(files) > 50
     groups = collections.defaultdict(list)
-    for f in files:
-        groups[(saved_version(f), os.path.dirname(f))].append(f)
+    for f, ver in zip(files, vers):
+        key = (ver, os.path.dirname(f), _size_bucket(f)) if use_size else (ver, os.path.dirname(f))
+        groups[key].append(f)
     for g in groups.values():
         rnd.shuffle(g)
     order = sorted(groups, key=lambda k: rnd.random())

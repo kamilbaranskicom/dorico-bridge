@@ -1,0 +1,226 @@
+"""Tests for musical markings, articulations, voices, multi-flow, open-meter guard, CLI and MCP."""
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import types
+import unittest
+from contextlib import redirect_stdout
+from fractions import Fraction
+
+from dorico_bridge.cli import main as cli_main
+from dorico_bridge.dtn import Doc
+from dorico_bridge.model import Project
+
+F10 = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "dorico-file-format", "fixtures", "F10-ensemble.dorico"))
+
+
+def _add_markings_to_copy(dst):
+    """Build a synthetic multi-flow project with keys, tempos, dynamics, slurs, clefs, and note articulations."""
+    d = Doc(F10)
+    f0 = d.find("flow")[0]
+    tb = next(b for b in d.find("block", f0) if d.get(b, "parentEventStreamType") == "kGlobalTimebaseStream")
+    tb_ev = d.list_of(tb, "events")
+    # 1. Key signature (G major)
+    td_arr = d.list_of(d.find("TonalityDivisionElementTableDefinition", f0)[0], "array")
+    td_el = d.clone(td_arr[0])
+    d.set(td_el, "elementID", "1")
+    d.set(td_el, "referencingEventIDs", "9001")
+    rn = d.child(d.child(d.child(td_el, "tonalityDivisionData"), "keySignature"), "root")
+    d.set(rn, "tonalityType", "kKeySigMajor")
+    d.set(d.child(rn, "root"), "noteName", "G")
+    td_arr.append(td_el)
+    tb_ev.append(d.Node("TonalityDivisionEventDefinition", [
+        d.A("eventID", "9001"), d.A("position", "4"), d.A("secondaryPosition", "0"),
+        d.A("duration", "0"), d.A("secondaryEndOffset", "0"), d.E("propertyTable"),
+        d.A("tonalityDivisionElementID", "1"),
+    ]))
+
+    # 2. Immediate + gradual tempo
+    tb_ev.append(d.Node("ImmediateTempoChangeEventDefinition", [
+        d.A("eventID", "9002"), d.A("position", "0"), d.A("secondaryPosition", "0"),
+        d.A("duration", "0"), d.A("secondaryEndOffset", "0"), d.E("propertyTable"),
+        d.Node("data", [
+            d.A("type", "kAbsolute"), d.A("presetID", "tempopreset.allegro"), d.A("text", "Allegro"),
+            d.Node("absoluteTempo", [
+                d.A("tempoValue", "500000"),
+                d.A("beatUnits", "steamVariantList:list: {list: {int: 8}, {int: 0}}"),
+            ]),
+        ]),
+    ]))
+    tb_ev.append(d.Node("GradualTempoChangeEventDefinition", [
+        d.A("eventID", "9003"), d.A("position", "8"), d.A("secondaryPosition", "0"),
+        d.A("duration", "4"), d.A("secondaryEndOffset", "0"), d.E("propertyTable"),
+        d.Node("data", [d.A("presetID", "tempopreset.ritardando"), d.A("text", "rit."), d.A("finalTempoPercent", "70.000000")]),
+    ]))
+
+    # 3. Dynamic group (immediate mf + gradual cresc.) on first stave stream
+    fp0 = d.find("flowPlayer", f0)[0]
+    ss0 = d.find("staveStreamInfo", fp0)[0]
+    ssid = d.get(ss0, "staveStreamID")
+    ss_bid = next(d.get(bi, "blockID") for bi in d.find("blockInstance", f0) if d.get(bi, "streamID") == ssid)
+    ss_block = next(b for b in d.find("block", f0) if d.get(b, "blockID") == ss_bid)
+    dyn_arr = d.list_of(d.find("DynamicGroupElementTableDefinition", f0)[0], "array")
+    dyn_arr.append(d.Node("DynamicGroupElementDefinition", [
+        d.A("elementID", "0"), d.A("referencingEventIDs", "9004"), d.E("propertyTable"),
+        d.Node("subElements", [
+            d.Node("ImmediateChangeDynamicDefinition", [
+                d.A("scoreSubElementID", "0"), d.A("position", "0"),
+                d.Node("propertyTable", [d.Node("entries", [
+                    d.Node("entry", [d.A("propertyType", "kDynamicCustomTextAfter"), d.A("value", 'string: "dolce"')])
+                ], as_list=True)]),
+                d.A("intensity", "steamVariantList:list: {int: 1}, {}, {bool: true}, {}"),
+                d.Node("commonDef", [d.A("subito", "true")]),
+            ]),
+            d.Node("GradualChangeDynamicDefinition", [
+                d.A("scoreSubElementID", "1"), d.A("position", "1"), d.E("propertyTable"),
+                d.A("type", "kCrescOrDim"), d.A("direction", "kGradualDynamicUp"),
+                d.A("duration", "3"), d.A("hasNiente", "false"),
+                d.Node("commonDef", [d.A("subito", "false")]),
+            ]),
+        ], as_list=True),
+    ]))
+    d.list_of(ss_block, "events").append(d.Node("DynamicGroupEventDefinition", [
+        d.A("eventID", "9004"), d.A("position", "0"), d.A("secondaryPosition", "0"),
+        d.A("duration", "0"), d.A("secondaryEndOffset", "0"), d.E("propertyTable"),
+        d.A("dynamicGroupID", "0"),
+    ]))
+
+    # 4. Clef event on stave stream
+    d.list_of(ss_block, "events").append(d.Node("ClefEventDefinition", [
+        d.A("eventID", "9005"), d.A("position", "4"), d.A("secondaryPosition", "0"),
+        d.A("duration", "0"), d.A("secondaryEndOffset", "0"), d.E("propertyTable"),
+        d.Node("entityIDs", [d.A("idForTransposingLayouts", "clef.bass"), d.A("idForNonTransposingLayouts", "clef.treble")]),
+    ]))
+
+    # 5. Slur + Note articulation on first voice stream
+    vs0 = d.find("voiceStreamInfo", fp0)[0]
+    vsid = d.get(vs0, "voiceStreamID")
+    vs_bid = next(d.get(bi, "blockID") for bi in d.find("blockInstance", f0) if d.get(bi, "streamID") == vsid)
+    vs_block = next(b for b in d.find("block", f0) if d.get(b, "blockID") == vs_bid)
+    slur_arr = d.list_of(d.find("SlurElementTableDefinition", f0)[0], "array")
+    slur_arr.append(d.Node("SlurElementDefinition", [
+        d.A("elementID", "0"), d.A("referencingEventIDs", "9006"),
+        d.Node("propertyTable", [d.Node("entries", [
+            d.Node("entry", [d.A("propertyType", "kSlurCurvatureStyle"), d.A("value", 'string: "kFlatSlur"')]),
+            d.Node("entry", [d.A("propertyType", "kSlurLineType"), d.A("value", 'string: "kDotted"')]),
+        ], as_list=True)]),
+        d.E("subElements"),
+    ]))
+    vs_evs = d.list_of(vs_block, "events")
+    vs_evs.append(d.Node("SlurEventDefinition", [
+        d.A("eventID", "9006"), d.A("position", "0"), d.A("secondaryPosition", "0"),
+        d.A("duration", "2"), d.A("secondaryEndOffset", "0"), d.E("propertyTable"),
+        d.A("slurElementID", "0"),
+    ]))
+    first_note = next(e for e in vs_evs if d.name(e) == "NoteEventDefinition")
+    d.list_of(d.child(first_note, "propertyTable"), "entries").append(
+        d.Node("entry", [d.A("propertyType", "kArticulationDuration"), d.A("value", 'string: "kStaccato"')])
+    )
+    # Microtonal rational pitch edge case (e.g. quarter-tone 161/2)
+    notes_evs = [e for e in vs_evs if d.name(e) == "NoteEventDefinition"]
+    if len(notes_evs) > 1:
+        d.set(notes_evs[1], "pitch", "161/2")
+
+    # 6. Second flow with 0/4 open-meter edge case + different flowName
+    flows_arr = d.list_of(d.child(d.root, "flows"), "array")
+    f1 = d.clone(f0)
+    d.set(f1, "flowID", "1")
+    d.set(f1, "flowName", "Second Movement")
+    # Put numerator=0 on its BarDivisionElementDefinition to verify zero-meter guard
+    for bd in d.find("BarDivisionElementDefinition", f1):
+        for a in d.walk(bd):
+            if a[0] == "a" and d.name(a) == "numerator":
+                a[2] = d.value("0")
+    flows_arr.append(f1)
+    d.save(dst)
+
+
+@unittest.skipUnless(os.path.isfile(F10), "needs dorico-file-format fixtures")
+class MarkingsAndFlows(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="dorico-markings-")
+        self.proj = os.path.join(self.tmp, "markings.dorico")
+        _add_markings_to_copy(self.proj)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_markings_and_articulations(self):
+        p = Project(self.proj)
+        self.assertEqual(len(p.flows), 2)
+        self.assertEqual(p.flow_name, "Flow 1")
+
+        keys = p.key_signatures()
+        self.assertEqual(len(keys), 2)
+        self.assertEqual((keys[1].root, keys[1].mode), ("G", "kKeySigMajor"))
+
+        tempos = p.tempos()
+        self.assertEqual(len(tempos), 2)
+        self.assertEqual((tempos[0].bpm, tempos[0].beat_unit, tempos[0].text), (120.0, "1/4", "Allegro"))
+        self.assertEqual((tempos[1].kind, tempos[1].duration, tempos[1].final_percent), ("kGradual", Fraction(4), 70.0))
+
+        dyns = p.dynamics()
+        self.assertEqual(len(dyns), 2)
+        self.assertEqual((dyns[0].kind, dyns[0].marking, dyns[0].subito), ("immediate", "mf dolce", True))
+        self.assertEqual((dyns[1].kind, dyns[1].marking, dyns[1].position, dyns[1].duration), ("gradual", "cresc.", Fraction(1), Fraction(3)))
+
+        slurs = p.slurs()
+        self.assertEqual(len(slurs), 1)
+        self.assertEqual((slurs[0].slur_type, slurs[0].line_type, slurs[0].duration), ("kFlatSlur", "kDotted", Fraction(2)))
+
+        clefs = p.clefs()
+        self.assertEqual(len(clefs), 1)
+        self.assertEqual((clefs[0].clef_id, clefs[0].non_transposing_clef_id), ("clef.bass", "clef.treble"))
+
+        notes = p.notes()
+        self.assertIn("kStaccato", notes[0].articulations)
+        self.assertEqual(notes[0].voice_direction, "kPreferStemsUp")
+        self.assertTrue(any(n.pitch_exact == Fraction(161, 2) for n in notes))
+
+        mk = p.markings()
+        self.assertEqual(set(mk.keys()), {"key_signatures", "tempos", "dynamics", "slurs", "clefs"})
+
+    def test_zero_flow_template_graceful(self):
+        d = Doc(F10)
+        fl = d.child(d.root, "flows")
+        fl[0], fl[2] = "e", 0
+        del fl[3:]
+        tpl = os.path.join(self.tmp, "template.dorico")
+        d.save(tpl)
+        p = Project(tpl)
+        self.assertEqual(p.flows, [])
+        self.assertEqual(p.notes(), [])
+        self.assertEqual(p.markings()["dynamics"], [])
+
+    def test_second_flow_and_open_meter_guard(self):
+        p2 = Project(self.proj, flow_index=1)
+        self.assertEqual(p2.flow_name, "Second Movement")
+        self.assertGreater(len(p2.bars), 0)
+        with self.assertRaises(IndexError):
+            Project(self.proj, flow_index=5)
+
+    def test_cli_and_mcp_markings(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            cli_main(["markings", self.proj, "--json"])
+        data = json.loads(buf.getvalue())
+        self.assertEqual(len(data["dynamics"]), 2)
+        self.assertEqual(len(data["slurs"]), 1)
+
+        for name in ("mcp", "mcp.server", "mcp.server.fastmcp"):
+            sys.modules.setdefault(name, types.ModuleType(name))
+        class _Dummy:
+            def __init__(self, *a, **k): pass
+            def tool(self, *a, **k): return lambda f: f
+        sys.modules["mcp.server.fastmcp"].FastMCP = _Dummy
+        sys.modules.pop("dorico_bridge.mcp_server", None)
+        import dorico_bridge.mcp_server as ms
+        res = json.loads(ms.list_markings(self.proj, kind="tempos", flow=1))
+        self.assertEqual(len(res["tempos"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

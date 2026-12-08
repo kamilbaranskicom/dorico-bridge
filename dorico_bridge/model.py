@@ -88,10 +88,120 @@ class Note:
     event_id: str = ""
     stave: int = 0
     velocity: int = None
+    voice_stream_id: str = ""
+    voice_direction: str = ""
+    articulations: tuple = ()
+    pitch_exact: Fraction = None
 
     @property
     def end(self):
         return self.position + self.duration
+
+
+@dataclass
+class KeySignature:
+    position: Fraction
+    root: str
+    accidental: str
+    mode: str
+    event_id: str = ""
+    element_id: str = ""
+    instrument_id: str = ""
+
+
+@dataclass
+class Tempo:
+    position: Fraction
+    kind: str
+    text: str = ""
+    bpm: float = None
+    beat_unit: str = ""
+    duration: Fraction = Fraction(0)
+    final_percent: float = None
+    event_id: str = ""
+
+
+@dataclass
+class Dynamic:
+    instrument_id: str
+    stave: int
+    position: Fraction
+    duration: Fraction
+    kind: str
+    marking: str
+    subito: bool = False
+    group_id: str = ""
+    event_id: str = ""
+
+
+@dataclass
+class Slur:
+    instrument_id: str
+    voice_stream_id: str
+    position: Fraction
+    duration: Fraction
+    slur_type: str = "kCurvedSlur"
+    line_type: str = ""
+    element_id: str = ""
+    event_id: str = ""
+
+
+@dataclass
+class Clef:
+    instrument_id: str
+    stave: int
+    position: Fraction
+    clef_id: str
+    non_transposing_clef_id: str = ""
+    event_id: str = ""
+
+
+_ARTICULATION_PROPS = (
+    "kArticulationDuration",
+    "kArticulationForce",
+    "kNoteOutwardJazzArticulationType",
+    "kNoteInwardJazzArticulationType",
+)
+_BEAT_UNITS = {6: "1/16", 7: "1/8", 8: "1/4", 9: "1/2", 10: "1"}
+
+
+def _unquote_prop(raw):
+    if not raw:
+        return ""
+    if '"' in raw:
+        return raw.split('"', 1)[1].rsplit('"', 1)[0]
+    if ":" in raw:
+        return raw.split(":", 1)[1].strip()
+    return raw
+
+
+def _parse_intensity(intensity_str, custom_after=""):
+    """Parse ImmediateChangeDynamicDefinition/intensity into a readable dynamic marking."""
+    parts = re.findall(r"\{([^}]*)\}", intensity_str or "")
+    base = ""
+    if len(parts) >= 4:
+        p0 = parts[0].strip()
+        p2 = parts[2].strip()
+        p3 = parts[3].strip()
+        ch = "p" if p0 == "int: 0" else ("f" if p0 == "int: 1" else "")
+        if ch:
+            if p2 == "bool: true":
+                base = "m" + ch
+            elif p3.startswith("int:"):
+                cnt = int(p3.split(":", 1)[1].strip())
+                base = ch * max(1, cnt)
+    if not base:
+        base = intensity_str or ""
+    return (base + " " + custom_after).strip() if custom_after else base
+
+
+def _parse_beat_unit(bu_str):
+    nums = [int(x) for x in re.findall(r"int:\s*(-?\d+)", bu_str or "")]
+    if not nums:
+        return ""
+    unit = _BEAT_UNITS.get(nums[0], "unit=%d" % nums[0])
+    dots = nums[1] if len(nums) > 1 and nums[1] > 0 else 0
+    return unit + ("." * dots)
 
 
 @dataclass
@@ -109,8 +219,25 @@ class Project:
         self.path = path
         self.doc = d = Doc(path)
         flows = d.find("flow")
-        self.flow = flows[flow_index]
+        self.flow_index = flow_index
+        self.flows = [
+            {"index": i, "id": d.get(fl, "flowID") or str(i), "name": d.get(fl, "flowName") or ("Flow %d" % (i + 1))}
+            for i, fl in enumerate(flows)
+        ]
         self._load_players()
+        if not flows:
+            self.flow_name = ""
+            self.flow = None
+            self.blocks, self.instances = {}, {}
+            self.voice_streams, self.stave_streams = {}, {}
+            self.stream_stave, self.voice_info, self.stave_stream_to_inst = {}, {}, {}
+            self.timebase = None
+            self.bars, self._bar_starts = [], []
+            return
+        if not (0 <= flow_index < len(flows)):
+            raise IndexError("flow_index %d out of range (0..%d)" % (flow_index, len(flows) - 1))
+        self.flow_name = self.flows[flow_index]["name"]
+        self.flow = flows[flow_index]
         self._load_streams()
         self._load_bars()
 
@@ -154,13 +281,30 @@ class Project:
                 (d.get(bi, "blockID"), Fraction(d.get(bi, "position"))))
         self.voice_streams, self.stave_streams = {}, {}   # instrumentID -> [streamID]
         self.stream_stave = {}
+        self.voice_info = {}
+        self.stave_stream_to_inst = {}
         for fp in d.find("flowPlayer", f):
             for v in d.find("voiceStreamInfo", fp):
-                self.voice_streams.setdefault(d.get(v, "instrumentID"), []).append(d.get(v, "voiceStreamID"))
-                self.stream_stave[d.get(v, "voiceStreamID")] = d.get(v, "defaultLogicalStaveID")
+                vid = d.get(v, "voiceStreamID")
+                iid = d.get(v, "instrumentID")
+                stave = d.get(v, "defaultLogicalStaveID")
+                self.voice_streams.setdefault(iid, []).append(vid)
+                self.stream_stave[vid] = stave
+                self.voice_info[vid] = {
+                    "instrument_id": iid,
+                    "stave": stave,
+                    "direction": d.get(v, "voiceDirection") or "",
+                    "ossia": d.get(v, "ossia") or "",
+                    "slash_type": d.get(v, "slashType") or "",
+                }
             for s in d.find("staveStreamInfo", fp):
-                self.stave_streams.setdefault(d.get(s, "instrumentID"), []).append(
-                    (int(d.get(s, "nthStaveInInstrument") or 0), d.get(s, "staveStreamID"), d.get(s, "staveID")))
+                iid = d.get(s, "instrumentID")
+                ssid = d.get(s, "staveStreamID")
+                stave_idx = int(d.get(s, "nthStaveInInstrument") or 0)
+                stave_id = d.get(s, "staveID")
+                self.stave_streams.setdefault(iid, []).append((stave_idx, ssid, stave_id))
+                if ssid:
+                    self.stave_stream_to_inst[ssid] = (iid, stave_id)
         tb = [b for b in self.blocks.values() if d.get(b, "parentEventStreamType") == "kGlobalTimebaseStream"]
         self.timebase = tb[0] if tb else None
 
@@ -225,7 +369,7 @@ class Project:
                 else:
                     primary, sub = ix, None
             label = "%d%s" % (primary, chr(96 + sub)) if sub else str(primary)
-            length = Fraction(n * 4, dd)
+            length = Fraction(n * 4, dd) if n > 0 and dd > 0 else Fraction(4)
             self.bars.append(Bar(len(self.bars) + 1, pos, length, "%d/%d" % (n, dd), label,
                                  marks.get(pos, "").lstrip(": ").strip()))
             if sub:
@@ -264,11 +408,16 @@ class Project:
             if instrument_id is not None and iid != instrument_id:
                 continue
             for sid in streams:
+                vinfo = self.voice_info.get(sid, {})
+                def_stave = vinfo.get("stave")
+                def_stave_int = int(def_stave) if def_stave and def_stave.lstrip("-").isdigit() else 0
+                vdir = vinfo.get("direction", "")
                 for pos, e in self.events(sid):
                     if d.name(e) != "NoteEventDefinition":
                         continue
                     sp = ""
                     vel = None
+                    arts = []
                     for en in d.children(d.child(d.child(e, "propertyTable"), "entries")):
                         pt = d.get(en, "propertyType")
                         if pt == "kNoteSpelling":
@@ -277,15 +426,284 @@ class Project:
                             raw_v = d.get(en, "value") or ""
                             if raw_v.startswith("int:"):
                                 vel = int(raw_v.split(":", 1)[1].strip())
-                    out.append(Note(iid, pos, Fraction(d.get(e, "duration") or "0"), int(d.get(e, "pitch") or 0),
-                                    sp, d.get(e, "eventID") or "", velocity=vel))
+                        elif pt in _ARTICULATION_PROPS:
+                            val = _unquote_prop(d.get(en, "value"))
+                            if val:
+                                arts.append(val)
+                    ov = d.get(e, "logicalStaveIDOverride")
+                    stave = int(ov) if ov not in (None, "", "-1") and ov.lstrip("-").isdigit() else def_stave_int
+                    raw_pitch = d.get(e, "pitch") or "0"
+                    if "/" in raw_pitch:
+                        p_exact = Fraction(raw_pitch)
+                        pitch_i = int(round(p_exact))
+                    else:
+                        p_exact = None
+                        pitch_i = int(raw_pitch)
+                    out.append(Note(iid, pos, Fraction(d.get(e, "duration") or "0"), pitch_i,
+                                    sp, d.get(e, "eventID") or "", stave=stave, velocity=vel,
+                                    voice_stream_id=sid or "", voice_direction=vdir, articulations=tuple(arts),
+                                    pitch_exact=p_exact))
         out.sort(key=lambda n: (n.instrument_id, n.position, n.pitch))
         return out
+
+    # ------------------------------------------------------------ musical markings
+    def key_signatures(self, instrument_id=None):
+        """Key signatures from TonalityDivisionEventDefinition (global timebase and local staff streams)."""
+        if self.flow is None:
+            return []
+        d, f = self.doc, self.flow
+        els = {}
+        for el in d.find("TonalityDivisionElementDefinition", f):
+            ks = d.child(d.child(el, "tonalityDivisionData"), "keySignature")
+            if ks is None:
+                continue
+            rn = d.child(ks, "root")
+            mode = d.get(rn, "tonalityType") or "" if rn is not None else ""
+            inner = d.child(rn, "root") if rn is not None else None
+            root = (d.get(inner, "noteName") or "") if inner is not None else ""
+            acc_id = (d.get(inner, "accidentalID") or "") if inner is not None else ""
+            acc = acc_id.rsplit(".", 1)[-1] if "." in acc_id else acc_id
+            els[d.get(el, "elementID")] = (root, acc, mode)
+
+        out = []
+        if self.timebase is not None and instrument_id is None:
+            for e in d.children(d.child(self.timebase, "events")):
+                if d.name(e) == "TonalityDivisionEventDefinition":
+                    eid = d.get(e, "tonalityDivisionElementID") or ""
+                    root, acc, mode = els.get(eid, ("", "", ""))
+                    out.append(KeySignature(
+                        position=Fraction(d.get(e, "position") or "0"),
+                        root=root, accidental=acc, mode=mode,
+                        event_id=d.get(e, "eventID") or "", element_id=eid, instrument_id="",
+                    ))
+        for iid, stave_list in self.stave_streams.items():
+            if instrument_id is not None and iid != instrument_id:
+                continue
+            for _, ssid, _ in stave_list:
+                for pos, e in self.events(ssid):
+                    if d.name(e) == "TonalityDivisionEventDefinition":
+                        eid = d.get(e, "tonalityDivisionElementID") or ""
+                        root, acc, mode = els.get(eid, ("", "", ""))
+                        out.append(KeySignature(
+                            position=pos, root=root, accidental=acc, mode=mode,
+                            event_id=d.get(e, "eventID") or "", element_id=eid, instrument_id=iid,
+                        ))
+        out.sort(key=lambda k: (k.position, k.instrument_id))
+        return out
+
+    def tempos(self):
+        """Immediate and gradual tempo changes from the flow's global timebase stream."""
+        d = self.doc
+        out = []
+        if self.timebase is None:
+            return out
+        for e in d.children(d.child(self.timebase, "events")):
+            nm = d.name(e)
+            pos = Fraction(d.get(e, "position") or "0")
+            ev_id = d.get(e, "eventID") or ""
+            dt = d.child(e, "data")
+            if nm == "ImmediateTempoChangeEventDefinition":
+                kind = (d.get(dt, "type") or "kAbsolute") if dt is not None else "kAbsolute"
+                text = ((d.get(dt, "text") or "") or (d.get(dt, "presetID") or "")) if dt is not None else ""
+                at = d.child(dt, "absoluteTempo") if dt is not None else None
+                bpm = None
+                bu = ""
+                if at is not None:
+                    tv = d.get(at, "tempoValue")
+                    if tv and tv.lstrip("-").isdigit() and int(tv) > 0:
+                        bpm = round(60_000_000 / int(tv), 2)
+                    bu = _parse_beat_unit(d.get(at, "beatUnits"))
+                out.append(Tempo(position=pos, kind=kind, text=text, bpm=bpm, beat_unit=bu, event_id=ev_id))
+            elif nm == "GradualTempoChangeEventDefinition":
+                text = ((d.get(dt, "text") or "") or (d.get(dt, "presetID") or "")) if dt is not None else ""
+                fp = d.get(dt, "finalTempoPercent") if dt is not None else None
+                out.append(Tempo(
+                    position=pos, kind="kGradual", text=text,
+                    duration=Fraction(d.get(e, "duration") or "0"),
+                    final_percent=float(fp) if fp else None, event_id=ev_id,
+                ))
+        out.sort(key=lambda t: t.position)
+        return out
+
+    def dynamics(self, instrument_id=None):
+        """Immediate and gradual dynamics from DynamicGroupEventDefinition in staff and voice streams."""
+        if self.flow is None:
+            return []
+        d, f = self.doc, self.flow
+        groups = {}
+        for el in d.find("DynamicGroupElementDefinition", f):
+            gid = d.get(el, "elementID")
+            subs = []
+            for sub in d.children(d.child(el, "subElements")):
+                snm = d.name(sub)
+                spos = Fraction(d.get(sub, "position") or "0")
+                cd = d.child(sub, "commonDef")
+                subito = (d.get(cd, "subito") == "true") if cd is not None else False
+                if snm == "ImmediateChangeDynamicDefinition":
+                    custom_after = ""
+                    for en in d.children(d.child(d.child(sub, "propertyTable"), "entries")):
+                        if d.get(en, "propertyType") == "kDynamicCustomTextAfter":
+                            custom_after = _unquote_prop(d.get(en, "value"))
+                    marking = _parse_intensity(d.get(sub, "intensity") or "", custom_after)
+                    subs.append((spos, Fraction(0), "immediate", marking, subito))
+                elif snm == "GradualChangeDynamicDefinition":
+                    gdir = d.get(sub, "direction") or ""
+                    gtype = d.get(sub, "type") or "kCrescOrDim"
+                    marking = "cresc." if gdir == "kGradualDynamicUp" else ("dim." if gdir == "kGradualDynamicDown" else gdir)
+                    if gtype == "kMessaDiVoce":
+                        marking = "messa di voce"
+                    if d.get(sub, "hasNiente") == "true":
+                        marking = (marking + " (niente)").strip()
+                    gdur = Fraction(d.get(sub, "duration") or "0")
+                    subs.append((spos, gdur, "gradual", marking, subito))
+            groups[gid] = subs
+
+        out = []
+        seen_ev = set()
+        streams_to_scan = []
+        for iid, stave_list in self.stave_streams.items():
+            if instrument_id is not None and iid != instrument_id:
+                continue
+            for stave_idx, ssid, _ in stave_list:
+                streams_to_scan.append((iid, stave_idx, ssid))
+        for iid, sids in self.voice_streams.items():
+            if instrument_id is not None and iid != instrument_id:
+                continue
+            for sid in sids:
+                st = self.voice_info.get(sid, {}).get("stave")
+                st_idx = int(st) if st and st.lstrip("-").isdigit() else 0
+                streams_to_scan.append((iid, st_idx, sid))
+
+        for iid, st_idx, sid in streams_to_scan:
+            for pos, e in self.events(sid):
+                if d.name(e) != "DynamicGroupEventDefinition":
+                    continue
+                ev_id = d.get(e, "eventID") or ""
+                if ev_id and ev_id in seen_ev:
+                    continue
+                seen_ev.add(ev_id)
+                gid = d.get(e, "dynamicGroupID") or ""
+                ev_dur = Fraction(d.get(e, "duration") or "0")
+                subs = groups.get(gid) or [(Fraction(0), ev_dur, "group", "", False)]
+                for spos, sdur, kind, marking, subito in subs:
+                    out.append(Dynamic(
+                        instrument_id=iid, stave=st_idx, position=pos + spos,
+                        duration=sdur if sdur else ev_dur, kind=kind, marking=marking,
+                        subito=subito, group_id=gid, event_id=ev_id,
+                    ))
+        out.sort(key=lambda x: (x.instrument_id, x.position, x.stave))
+        return out
+
+    def slurs(self, instrument_id=None):
+        """Slurs from SlurEventDefinition (voice streams) resolved against SlurElementTableDefinition."""
+        if self.flow is None:
+            return []
+        d, f = self.doc, self.flow
+        els = {}
+        for el in d.find("SlurElementDefinition", f):
+            stype, ltype = "kCurvedSlur", ""
+            for en in d.children(d.child(d.child(el, "propertyTable"), "entries")):
+                pt = d.get(en, "propertyType")
+                if pt == "kSlurCurvatureStyle":
+                    stype = _unquote_prop(d.get(en, "value")) or stype
+                elif pt == "kSlurLineType":
+                    ltype = _unquote_prop(d.get(en, "value"))
+            els[d.get(el, "elementID")] = (stype, ltype)
+
+        out = []
+        for iid, sids in self.voice_streams.items():
+            if instrument_id is not None and iid != instrument_id:
+                continue
+            for sid in sids:
+                for pos, e in self.events(sid):
+                    if d.name(e) != "SlurEventDefinition":
+                        continue
+                    eid = d.get(e, "slurElementID") or ""
+                    stype, ltype = els.get(eid, ("kCurvedSlur", ""))
+                    out.append(Slur(
+                        instrument_id=iid, voice_stream_id=sid or "", position=pos,
+                        duration=Fraction(d.get(e, "duration") or "0"),
+                        slur_type=stype, line_type=ltype, element_id=eid,
+                        event_id=d.get(e, "eventID") or "",
+                    ))
+        out.sort(key=lambda x: (x.instrument_id, x.position))
+        return out
+
+    def clefs(self, instrument_id=None):
+        """Clefs from ClefEventDefinition in staff streams."""
+        d = self.doc
+        out = []
+        for iid, stave_list in self.stave_streams.items():
+            if instrument_id is not None and iid != instrument_id:
+                continue
+            for stave_idx, ssid, _ in stave_list:
+                for pos, e in self.events(ssid):
+                    if d.name(e) != "ClefEventDefinition":
+                        continue
+                    eids = d.child(e, "entityIDs")
+                    tr = (d.get(eids, "idForTransposingLayouts") or "") if eids is not None else ""
+                    ntr = (d.get(eids, "idForNonTransposingLayouts") or "") if eids is not None else ""
+                    out.append(Clef(
+                        instrument_id=iid, stave=stave_idx, position=pos,
+                        clef_id=tr, non_transposing_clef_id=ntr,
+                        event_id=d.get(e, "eventID") or "",
+                    ))
+        out.sort(key=lambda c: (c.instrument_id, c.position, c.stave))
+        return out
+
+    def markings(self, kind="all", instrument_id=None, first_pos=None, last_pos=None):
+        """Combined musical markings (keys, tempos, dynamics, slurs, clefs) with displayed bar:beat labels."""
+        def _in_range(pos):
+            return (first_pos is None or pos >= first_pos) and (last_pos is None or pos < last_pos)
+
+        def _inst_name(iid):
+            return self.instruments[iid].player_name if iid in self.instruments else iid
+
+        res = {}
+        if kind in ("all", "keys"):
+            res["key_signatures"] = [
+                {"where": self.where(k.position), "position": str(k.position), "root": k.root,
+                 "accidental": k.accidental, "mode": k.mode,
+                 "instrument": _inst_name(k.instrument_id) if k.instrument_id else "global"}
+                for k in self.key_signatures(instrument_id) if _in_range(k.position)
+            ]
+        if kind in ("all", "tempos"):
+            res["tempos"] = [
+                {"where": self.where(t.position), "position": str(t.position), "kind": t.kind,
+                 "text": t.text, "bpm": t.bpm, "beat_unit": t.beat_unit,
+                 "duration": str(t.duration), "final_percent": t.final_percent}
+                for t in self.tempos() if _in_range(t.position)
+            ]
+        if kind in ("all", "dynamics"):
+            res["dynamics"] = [
+                {"instrument": _inst_name(x.instrument_id), "stave": x.stave, "where": self.where(x.position),
+                 "position": str(x.position), "duration": str(x.duration), "kind": x.kind,
+                 "marking": x.marking, "subito": x.subito}
+                for x in self.dynamics(instrument_id) if _in_range(x.position)
+            ]
+        if kind in ("all", "slurs"):
+            res["slurs"] = [
+                {"instrument": _inst_name(s.instrument_id), "voice_stream": s.voice_stream_id,
+                 "where": self.where(s.position), "position": str(s.position),
+                 "duration": str(s.duration), "slur_type": s.slur_type, "line_type": s.line_type}
+                for s in self.slurs(instrument_id) if _in_range(s.position)
+            ]
+        if kind in ("all", "clefs"):
+            res["clefs"] = [
+                {"instrument": _inst_name(c.instrument_id), "stave": c.stave,
+                 "where": self.where(c.position), "position": str(c.position),
+                 "clef": c.clef_id, "non_transposing_clef": c.non_transposing_clef_id}
+                for c in self.clefs(instrument_id) if _in_range(c.position)
+            ]
+        return res
 
     def summary(self):
         b = self.bars
         return {
             "file": self.path,
+            "flow_index": self.flow_index,
+            "flow_name": self.flow_name,
+            "flows": self.flows,
             "players": len(self.players),
             "instruments": [
                 {"id": i.id, "player": i.player_name, "name": i.name, "entity": i.entity,
@@ -296,4 +714,12 @@ class Project:
             "bars": len(b),
             "time_signatures": sorted({x.time_signature for x in b}),
             "rehearsal_marks": [{"bar": x.label, "name": x.mark} for x in b if x.mark],
+            "key_signatures": [
+                {"bar": self.bar_at(k.position).label, "root": k.root, "accidental": k.accidental, "mode": k.mode}
+                for k in self.key_signatures() if not k.instrument_id
+            ],
+            "tempos": [
+                {"bar": self.bar_at(t.position).label, "kind": t.kind, "text": t.text, "bpm": t.bpm, "beat_unit": t.beat_unit}
+                for t in self.tempos()
+            ],
         }

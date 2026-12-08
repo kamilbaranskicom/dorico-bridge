@@ -6,9 +6,10 @@ dorico-bridge command line.
     dorico-bridge update [--check]                newer version from GitHub
 
   File (no Dorico needed):
-    dorico-bridge info     PROJECT [--json]
-    dorico-bridge notes    PROJECT [--instrument NAME] [--bars A-B]
-    dorico-bridge ranges   PROJECT [--transpose N] [--errors-only] [--json]
+    dorico-bridge info     PROJECT [--flow N] [--json]
+    dorico-bridge notes    PROJECT [--flow N] [--instrument NAME] [--bars A-B] [--details]
+    dorico-bridge markings PROJECT [--flow N] [--instrument NAME] [--bars A-B] [--kind K] [--json]
+    dorico-bridge ranges   PROJECT [--flow N] [--transpose N] [--errors-only] [--json]
     dorico-bridge compare  PROJECT N [N ...]            compare global transpositions (semitones)
     dorico-bridge check    PROJECT                      parse + byte-identical round trip
     dorico-bridge dump     PROJECT [PATH-PREFIX] [DEPTH]
@@ -114,9 +115,11 @@ def _bars(spec):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="dorico-bridge", description="Read, analyse and edit Dorico projects; drive Dorico.")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("info"); s.add_argument("project"); s.add_argument("--json", action="store_true")
-    s = sub.add_parser("notes"); s.add_argument("project"); s.add_argument("--instrument"); s.add_argument("--bars")
-    s = sub.add_parser("ranges"); s.add_argument("project"); s.add_argument("--transpose", type=int, default=0)
+    s = sub.add_parser("info"); s.add_argument("project"); s.add_argument("--flow", type=int, default=1); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("notes"); s.add_argument("project"); s.add_argument("--flow", type=int, default=1); s.add_argument("--instrument"); s.add_argument("--bars"); s.add_argument("--details", action="store_true")
+    s = sub.add_parser("markings"); s.add_argument("project"); s.add_argument("--flow", type=int, default=1); s.add_argument("--instrument"); s.add_argument("--bars")
+    s.add_argument("--kind", default="all", choices=["all", "dynamics", "slurs", "tempos", "keys", "clefs"]); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("ranges"); s.add_argument("project"); s.add_argument("--flow", type=int, default=1); s.add_argument("--transpose", type=int, default=0)
     s.add_argument("--errors-only", action="store_true"); s.add_argument("--json", action="store_true")
     s = sub.add_parser("compare"); s.add_argument("project"); s.add_argument("semitones", type=int, nargs="+")
     s = sub.add_parser("check"); s.add_argument("project")
@@ -203,6 +206,7 @@ def main(argv=None):
     s.add_argument("--quick", type=int, default=12, help="files in the sample checked first")
     s.add_argument("--sample", type=int, help="check survivors on N files spread over Dorico versions and "
                    "folders instead of every file (large collections)")
+    s.add_argument("--jobs", type=int, help="check: parallel worker processes")
     s.add_argument("--seed", type=int); s.add_argument("--json", action="store_true")
     s.add_argument("--question", action="append", default=[], help="live: a question to settle (repeatable)")
     s.add_argument("--questions", help="live: file with one question per line (default "
@@ -255,18 +259,23 @@ def main(argv=None):
         raise SystemExit("the output must be a new file (the input is never overwritten)")
 
     if a.cmd == "info":
-        p = Project(a.project)
+        p = Project(a.project, flow_index=a.flow - 1)
         sm = p.summary()
         if a.json:
             print(json.dumps(sm, indent=1, ensure_ascii=False))
         else:
-            print("%s: %d bars %s, %d players" % (a.project, sm["bars"], ",".join(sm["time_signatures"]), sm["players"]))
+            flow_s = " (flow %d/%d: %s)" % (a.flow, len(sm["flows"]), sm["flow_name"]) if len(sm["flows"]) > 1 or a.flow != 1 else ""
+            print("%s%s: %d bars %s, %d players" % (a.project, flow_s, sm["bars"], ",".join(sm["time_signatures"]), sm["players"]))
             print("marks: " + ", ".join("%s %s" % (m["bar"], m["name"]) for m in sm["rehearsal_marks"]))
+            if sm["key_signatures"]:
+                print("keys: " + ", ".join("%s %s%s %s" % (k["bar"], k["root"], k["accidental"], k["mode"]) for k in sm["key_signatures"]))
+            if sm["tempos"]:
+                print("tempos: " + ", ".join("%s %s%s" % (t["bar"], t["text"] or t["kind"], " (%s=%s)" % (t["beat_unit"], t["bpm"]) if t["bpm"] else "") for t in sm["tempos"]))
             for i in sm["instruments"]:
                 print("  %-28s %-28s range %s / %s%s" % (i["player"], i["name"], "-".join(i["standard_range"] or []),
                       "-".join(i["advanced_range"] or []), " (unpitched)" if i["unpitched"] else ""))
     elif a.cmd == "notes":
-        p = Project(a.project)
+        p = Project(a.project, flow_index=a.flow - 1)
         iid = _instrument(p, a.instrument).id if a.instrument else None
         lo = hi = None
         if a.bars:
@@ -278,10 +287,38 @@ def main(argv=None):
             if lo is not None and not (lo <= n.position < hi):
                 continue
             vel_s = "  vel %d" % n.velocity if n.velocity is not None else ""
-            print("%-24s %-8s %-6s dur %-5s%s" % (p.instruments[n.instrument_id].player_name, p.where(n.position),
-                                                  pitch_name(n.pitch, n.spelling), n.duration, vel_s))
+            det_s = ""
+            if a.details:
+                parts = []
+                if n.articulations:
+                    parts.append("art=" + ",".join(n.articulations))
+                if n.voice_direction:
+                    parts.append(n.voice_direction)
+                if parts:
+                    det_s = "  [" + " ".join(parts) + "]"
+            print("%-24s %-8s %-6s dur %-5s%s%s" % (p.instruments[n.instrument_id].player_name, p.where(n.position),
+                                                    pitch_name(n.pitch, n.spelling), n.duration, vel_s, det_s))
+    elif a.cmd == "markings":
+        p = Project(a.project, flow_index=a.flow - 1)
+        iid = _instrument(p, a.instrument).id if a.instrument else None
+        lo = hi = None
+        if a.bars:
+            b0, b1 = _bars(a.bars)
+            lo = edit.bar_position(p, b0)
+            lb = next(b for b in p.bars if b.label == b1)
+            hi = lb.start + lb.length
+        mk = p.markings(kind=a.kind, instrument_id=iid, first_pos=lo, last_pos=hi)
+        if a.json:
+            print(json.dumps(mk, indent=1, ensure_ascii=False))
+        else:
+            for section, rows in mk.items():
+                if not rows:
+                    continue
+                print("%s (%d):" % (section, len(rows)))
+                for r in rows:
+                    print("  " + " ".join("%s=%s" % (k, v) for k, v in r.items() if v not in ("", False, None)))
     elif a.cmd == "ranges":
-        p = Project(a.project)
+        p = Project(a.project, flow_index=a.flow - 1)
         r = ranges.check_ranges(p, transpose=a.transpose, include_warnings=not a.errors_only)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else ranges.format_report(r))
     elif a.cmd == "compare":
@@ -752,7 +789,7 @@ def _discover(a):
         if not a.args:
             raise SystemExit("discover check CHECK.py --corpus DIR")
         with open(a.args[0], encoding="utf-8") as f:
-            r = D.run_check(f.read(), files())
+            r = D.run_check(f.read(), files(), jobs=a.jobs)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else
               r.get("rejected") or "pass %(pass)d fail %(fail)d skip %(skip)d error %(error)d, %(examined)d instances, "
               "%(seconds)s s, sandbox %(sandbox)s" % r + "".join("\n  " + x for x in r["fails"] + r["errors"]))

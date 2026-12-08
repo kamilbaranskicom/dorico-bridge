@@ -621,7 +621,9 @@ class Bench:
         self.open_dialogs = self.lab.open_dialogs
         ok, text = self._save()
         if not ok:
-            raise RuntimeError("could not save the copy first: %s" % text)
+            self.name = None
+            raise Unavailable("Dorico does not save the experiment copy (%s); is a dialog open in Dorico, or is "
+                              "another app in front while the bridge was paused?" % text[:160])
         time.sleep(0.5)
         self.base = self._snap("base")
         self.reopened += 1
@@ -634,12 +636,19 @@ class Bench:
     def _save(self):
         """File.Save through the Remote Control API only (the script path waits up to 90 s behind a dialog). Not
         saved: close any dialog and try once more."""
-        for attempt in (1, 2):
+        text = ""
+        for attempt in (1, 2, 3):
             ok, text = self.hs.command("File.Save", wait=15, via="remote")
             if ok and text.startswith("done"):
                 return True, "saved (remote)"
-            if attempt == 1:
-                self.lab.after_command()
+            # a dialog in the way, or Dorico not in front (File.Save is refused then, e.g. after the user
+            # paused the bridge and worked in another app): close dialogs, bring Dorico forward, try again
+            self.lab.after_command()
+            try:
+                self.hs.run("DB.activate(); return 1", 20)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(2 * attempt)
         return False, text
 
     def _send(self, cmds):
@@ -682,7 +691,12 @@ class Bench:
                list(commands), "dir": os.path.dirname(self.work), "bench": True}
         if self.open_dialogs and self.reopened == 1:
             res["open_dialogs"] = self.open_dialogs
-        res["context"] = self._send(list(setup) + list(select))
+        ctx = self.hs.run_each(list(setup) + list(select), wait=4)
+        res["context"] = " ".join("%s:%s" % (c.split("?")[0], "ok" if ok else code) for c, code, ok in ctx)
+        missed = [c for c, code, ok in ctx if not ok and not c.startswith("Window.SwitchMode")]
+        if missed:                     # the context did not apply: a result would be about another context
+            res.update(ok=False, context_failed=missed, error="the context did not apply: %s" % ", ".join(missed))
+            return res
         ok, text = self._save()
         if not ok:
             res["error"] = "could not save before the command: %s" % text
@@ -690,8 +704,13 @@ class Bench:
             return res
         before = self._snap("before")
         mark = self.hs.log_mark()
-        ok, text = self.hs.command(*commands, wait=self.wait, via="remote")
-        res["dorico"] = text.strip()[:600]
+        done = self.hs.run_each(list(commands), wait=self.wait)
+        if all(ok for _, _, ok in done):
+            res["dorico"] = "done (remote)"
+        elif any(code == "kCommandNotAllowed" for _, code, _ in done):
+            res["dorico"] = "NOT CONFIRMED (refused: kCommandNotAllowed)"
+        else:
+            res["dorico"] = "NOT CONFIRMED (remote)"
         alive, n = self.lab.after_command()
         if not alive:
             self.name = None                                   # the copy is gone with Dorico
@@ -713,7 +732,7 @@ class Bench:
         if n:
             self.open()
             return res
-        self._send(["Edit.Undo"] * (1 + int(creates or 0)))
+        self.hs.run_each(["Edit.Undo"] * (1 + int(creates or 0)), wait=3)
         self._save()
         time.sleep(0.3)
         if self.clean():

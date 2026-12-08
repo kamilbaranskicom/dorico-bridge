@@ -82,6 +82,14 @@ class FakeDorico:
         self.opened = None
         return True, "closed"
 
+    def run_each(self, cmds, wait=4):
+        out = []
+        for c in cmds:
+            ok, text = self.command(c, wait=wait, via="remote")
+            code = "kCommandNotAllowed" if "refused" in text else "kOK"
+            out.append((c, code, bool(ok) and "NOT CONFIRMED" not in text and code == "kOK"))
+        return out
+
     def remote(self, requests, timeout=60):
         out = []
         for r in requests:

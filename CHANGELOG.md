@@ -5,6 +5,13 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- New `dorico-bridge atlas queue|run|status|stop`: every engraving, layout and notation option set to a few values
+  through the Remote Control API (no dialogs), each result exported as a PDF of the current layout and every change
+  undone. Several computers share one queue in a shared folder: each writes its own results, one walks from the end
+  (`--from-end`), a lease covers the rest, and a stopped run goes on where it stopped. `--only` limits a run to
+  options whose path contains a text.
+- Remote Control API: `optionschanged` and `librarychanged` that Dorico pushes after a command are no longer taken
+  for the reply to the next request.
 - Sweep report: lines of a `sweep.jsonl` that are not a whole record (a torn line or NUL bytes in a file another
   computer is appending to on a network volume) are skipped instead of stopping the sweep with a JSON error.
 - `--share`: every computer writes to its own subfolder, also when it describes results measured on another

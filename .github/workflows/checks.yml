@@ -2,7 +2,7 @@ name: checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -26,6 +26,7 @@ jobs:
 
   # The file layer must work wherever Dorico runs. Not a required check yet: see the results before requiring it.
   other-systems:
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
     strategy:
       fail-fast: false
       matrix:

@@ -108,6 +108,35 @@ class Atlas(unittest.TestCase):
             self.assertEqual(recs["a.bool"]["result"], "not applied")
             self.assertNotIn("pdf", recs["a.bool"])
 
+    def test_make_queue_groups_by_fixture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            api = os.path.join(tmp, "api")
+            os.makedirs(api)
+            opts = [
+                {"path": "a.enum", "valueType": "kEnum", "currentValue": "kX", "enumValues": ["kX", "kY", "kZ"]},
+                {"path": "a.bool", "valueType": "kBool", "currentValue": "true"},
+                {"path": "a.skip", "valueType": "kNoteheadSetEntityID", "currentValue": "1"},
+            ]
+            with open(os.path.join(api, "engraving.json"), "w") as f:
+                json.dump({"options": opts}, f)
+            qdir = os.path.join(tmp, "queue")
+            made = A.make_queue(api, ["F1.dorico", "F2.dorico"], qdir)
+            self.assertEqual(made["options-engraving"], (6, 1))
+            rows = A.load_queue(tmp)
+            self.assertEqual([r["fixture"] for r in rows], ["F1.dorico"] * 3 + ["F2.dorico"] * 3)
+
+    def test_status_and_load_queue_ignore_dotfiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            atlas, fx, work, d = self._setup(tmp)
+            with open(os.path.join(atlas, "queue", "._options-engraving.jsonl"), "wb") as f:
+                f.write(b"\x00\x05\x16\x07AppleDouble")
+            os.makedirs(os.path.join(atlas, "results", "mac1"), exist_ok=True)
+            with open(os.path.join(atlas, "results", "._mac1"), "wb") as f:
+                f.write(b"\x00\x05\x16\x07AppleDouble")
+            rows = A.load_queue(atlas)
+            self.assertEqual(len(rows), 5)
+            self.assertIn("options-engraving: 0/5 done", A.status(atlas))
+
 
 if __name__ == "__main__":
     unittest.main()

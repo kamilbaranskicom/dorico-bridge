@@ -134,11 +134,16 @@ function M.projectName(title)
   local name = title:match("^Flow %d+ in (.+)$") or title
   return (name:gsub(" %– %d+$", ""))
 end
+local function docName(url)
+  if not url then return nil end
+  local s = url:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
+  return s:match("([^/]+)%.dorico$")
+end
 function M.projects()
   local out = {}
   for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do
     if A(w, "AXSubrole") == "AXStandardWindow" then
-      local name = M.projectName(A(w, "AXTitle"))
+      local name = docName(A(w, "AXDocument")) or M.projectName(A(w, "AXTitle"))
       if name then out[#out + 1] = { w = w, name = name } end
     end
   end
@@ -215,6 +220,9 @@ end
 M.openAnswers = {
   { button = "Do Not Activate" },                       -- "Activate playback?"
   { text = "earlier version", button = "OK" },          -- the project was saved by an earlier Dorico
+  { text = "automatically updated", button = "OK" },    -- Dorico 5.x -> 6.x automatic project update notice
+  { text = "missing fonts", button = "OK" },            -- missing fonts on this host (keep project references)
+  { text = "playback template", button = "Continue" },  -- missing third-party playback template (keep project as is)
 }
 
 local function isGlyph(t) return t == "" or t:find("^[\238\239]") ~= nil end      -- icon-font buttons

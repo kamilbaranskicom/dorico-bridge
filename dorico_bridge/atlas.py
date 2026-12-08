@@ -126,12 +126,13 @@ def make_queue(api_dir, fixtures, out_dir):
             continue
         with open(p, encoding="utf-8") as f:
             opts = json.load(f).get("options", [])
-        rows, skipped = [], 0
-        for o in opts:
-            vals = trial_values(o)
-            skipped += not vals
-            for v in vals:
-                for fixture in ([fixtures] if isinstance(fixtures, str) else fixtures):
+        fixture_list = [fixtures] if isinstance(fixtures, str) else list(fixtures)
+        opt_vals = [(o, trial_values(o)) for o in opts]
+        skipped = sum(1 for _, vals in opt_vals if not vals)
+        rows = []
+        for fixture in fixture_list:
+            for o, vals in opt_vals:
+                for v in vals:
                     rows.append({"key": "%s|%s|%s|%s" % (kind, o["path"], v, fixture), "kind": kind, "path": o["path"],
                                  "valueType": o["valueType"], "value": v, "fixture": fixture})
         phase = "options-" + kind
@@ -147,7 +148,7 @@ def load_queue(atlas, phases=None):
     qd = os.path.join(atlas, "queue")
     for name in sorted(os.listdir(qd)) if os.path.isdir(qd) else []:
         phase = name[:-6]
-        if name.endswith(".jsonl") and (not phases or phase in phases):
+        if name.endswith(".jsonl") and not name.startswith(".") and (not phases or phase in phases):
             q += [dict(r, phase=phase) for r in read_records(os.path.join(qd, name))]
     return q
 
@@ -366,6 +367,8 @@ def status(atlas):
     per = {}
     rd = os.path.join(atlas, "results")
     for h in sorted(os.listdir(rd)) if os.path.isdir(rd) else []:
+        if h.startswith(".") or not os.path.isdir(os.path.join(rd, h)):
+            continue
         for f in os.listdir(os.path.join(rd, h)):
             if f.endswith(".jsonl") and not f.startswith("."):
                 for r in read_records(os.path.join(rd, h, f)):

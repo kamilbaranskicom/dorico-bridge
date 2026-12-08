@@ -227,6 +227,7 @@ M.openAnswers = {
   { text = "future application", button = "OK" },       -- VST plugin (e.g. Kontakt) needs a newer version
   { text = "newer version", button = "OK" },            -- VST plugin patch created by a newer version
   { text = "kontakt", button = "OK" },                  -- Kontakt warning dialog during startup or project load
+  { text = "essential component", button = "OK" },      -- missing HALion/playback content at Dorico startup
 }
 
 local function isGlyph(t) return t == "" or t:find("^[\238\239]") ~= nil end      -- icon-font buttons
@@ -339,6 +340,7 @@ function M.open(path, answers, launch)
       if p.name:find("^" .. pat .. "$") then return p.w end
     end
   end
+  M.dismissDialogs(answers, 0)
   if launch ~= false and not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
   local unknown, since = nil, 0
   for i = 1, 180 do

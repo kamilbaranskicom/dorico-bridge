@@ -122,7 +122,7 @@ class DialogSweeps(unittest.TestCase):
         lab = X.Lab(DialogFakeDorico(), fx, os.path.join(self.tmp, "work2"))
         agent = FakeDialogAgent()
         sw = DLG.DialogSweep(agent, lab, self.CAT, os.path.join(self.tmp, "out2"),
-                             only="Library.LayoutOptions", inspect_only=True,
+                             only="Library.LayoutOptions", inspect_only=True, keep_awake=True,
                              knowledge_dir=os.path.join(self.tmp, "k2"))
         st = sw.run()
         self.assertEqual(st["dialogs"], 1)

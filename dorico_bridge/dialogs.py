@@ -312,7 +312,9 @@ class DialogSweep:
             "; share " + self.share if self.share else ""))
         guard = D.MemoryGuard(self.agent, log=self.log,
                               on_change=lambda p, why: self.status("paused" if p else "running", why)) if self.agent else None
-        awake = X._keep_awake(self.log) if (self.keep_awake and todo) else None
+        live_disc = X.LiveDiscovery(self.agent, self.lab, [], self.out, keep_awake=self.keep_awake, log=self._print)
+        live_disc.guard = guard or D.MemoryGuard(self.agent, log=self.log)
+        awake = live_disc._keep_awake() if todo else None
         session = None
         stop = lambda: ("stopped by STOP file" if os.path.exists(os.path.join(self.out, "STOP")) else  # noqa: E731
                         "until reached" if until and dt.datetime.now() > until else
@@ -328,7 +330,7 @@ class DialogSweep:
                         session = None
                 self.progress = {"done": 0, "total": len(todo), "started": time.time()}
                 for i, t in enumerate(todo):
-                    if stop() or (guard and not guard.wait(lambda: bool(stop()))):
+                    if stop() or not live_disc.wait_for_dorico(lambda: bool(stop())):
                         break
                     self.now = t["id"]
                     self.status("running", "%d of %d dialogs" % (i, len(todo)))
@@ -357,6 +359,10 @@ class DialogSweep:
                         pass
                 if awake:
                     awake.terminate()
+                    try:
+                        awake.wait(timeout=2)
+                    except Exception:  # noqa: BLE001
+                        pass
                 if self.agent:
                     self.agent.unload()
                 self.report(finished=self.failed or stop() or "done")

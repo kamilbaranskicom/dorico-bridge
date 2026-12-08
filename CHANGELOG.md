@@ -5,6 +5,13 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- New `dorico-bridge options` (and MCP tools `search_options`, `get_options`, `set_project_option`,
+  `search_dorico_ui`): read, search, and edit all five option domains (`engraving`, `layout`, `notation`,
+  `playback`, `note-input`) in `score.dtn`, and look up UI strings / manual links from a local Dorico install.
+- New `dorico-bridge discover dialogs`: inspects Dorico dialogs' accessibility controls (opened via Remote Control
+  commands or menus) and, for safe editing dialogs, lets an agent propose settings to probe what writes to the
+  file; supports `--share` per-host subfolders just like `discover sweep`.
+
 - Sweep report: lines of a `sweep.jsonl` that are not a whole record (a torn line or NUL bytes in a file another
   computer is appending to on a network volume) are skipped instead of stopping the sweep with a JSON error.
 - `--share`: every computer writes to its own subfolder, also when it describes results measured on another

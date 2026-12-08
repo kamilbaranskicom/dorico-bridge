@@ -547,26 +547,22 @@ function M.setControl(w, id, value)
   end
 end
 
--- Open a dialog from the menu, apply settings in order, press `confirm` (default "OK"; false = leave
--- open, "Cancel" = inspect only), and wait for the command it triggers in application.log.
--- settings: list of {controlId, value}. Returns a table (encode with hs.json).
-function M.dialog(menuPath, title, settings, confirm, waitCommand, timeout)
-  M.activate()
-  local pos = logsize()
-  if not M.findWindow(title, 1) then
-    if not M.selectMenu(menuPath) then return { ok = false, error = "menu item not found: " .. table.concat(menuPath, " > ") } end
-  end
-  local w = M.findWindow(title)
-  if not w then return { ok = false, error = "dialog '" .. title .. "' did not open" } end
+local function applyAndConfirm(w, title, settings, confirm, waitCommand, timeout, pos)
   local report = {}
   for _, s in ipairs(settings or {}) do
     local ok, err = M.setControl(w, s[1], s[2])
     report[#report + 1] = { id = s[1], value = s[2], ok = ok, error = err }
-    if not ok then pressTitled(w, "Cancel"); return { ok = false, error = err, report = report } end
+    if not ok then
+      if not pressTitled(w, "Cancel") then hs.eventtap.keyStroke({}, "escape", 20000) end
+      return { ok = false, title = title, error = err, report = report }
+    end
   end
   local state = M.dialogState(w)
-  if confirm == false then return { ok = true, state = state, report = report, left_open = true } end
-  pressTitled(w, confirm or "OK")
+  if confirm == false then return { ok = true, title = title, state = state, report = report, left_open = true } end
+  if not pressTitled(w, confirm or "OK") then
+    hs.eventtap.keyStroke({}, "escape", 20000)
+    return { ok = false, title = title, error = "confirm button not found: " .. tostring(confirm or "OK"), report = report }
+  end
   local cmds = {}
   local t_end = hs.timer.secondsSinceEpoch() + (timeout or 150)
   while hs.timer.secondsSinceEpoch() < t_end do
@@ -579,7 +575,57 @@ function M.dialog(menuPath, title, settings, confirm, waitCommand, timeout)
     M.sleep(0.25)
   end
   local stopped = M.stopIfPlaying(pos)
-  return { ok = true, state = state, report = report, commands = cmds, errors = M.logErrors(M.logSince(pos)), stopped_playback = stopped }
+  return { ok = true, title = title, state = state, report = report, commands = cmds, errors = M.logErrors(M.logSince(pos)), stopped_playback = stopped }
+end
+
+-- Find the frontmost open dialog or sheet (polling up to `waitSeconds`), returning (el, title).
+function M.findDialog(waitSeconds)
+  local tries = math.max(1, math.floor((waitSeconds or 5) / 0.25))
+  for _ = 1, tries do
+    local ds = M.dialogs()
+    if #ds > 0 then
+      local el = ds[1].el
+      return el, A(el, "AXTitle") or ""
+    end
+    M.sleep(0.25)
+  end
+end
+
+-- Open a dialog from the menu, apply settings in order, press `confirm` (default "OK"; false = leave
+-- open, "Cancel" = inspect only), and wait for the command it triggers in application.log.
+-- settings: list of {controlId, value}. Returns a table (encode with hs.json).
+function M.dialog(menuPath, title, settings, confirm, waitCommand, timeout)
+  M.activate()
+  local pos = logsize()
+  if not M.findWindow(title, 1) then
+    if not M.selectMenu(menuPath) then return { ok = false, error = "menu item not found: " .. table.concat(menuPath, " > ") } end
+  end
+  local w = M.findWindow(title)
+  if not w then return { ok = false, error = "dialog '" .. title .. "' did not open" } end
+  return applyAndConfirm(w, title, settings, confirm, waitCommand, timeout, pos)
+end
+
+-- Inspect whatever dialog is already open (e.g. triggered via Remote Control command or menu), then close it.
+function M.inspectOpenDialog(waitSeconds, closeButton)
+  M.activate()
+  local w, title = M.findDialog(waitSeconds or 5)
+  if not w then return { ok = false, error = "no dialog opened" } end
+  local st = M.dialogState(w, true)
+  local btn = closeButton or "Cancel"
+  if not pressTitled(w, btn) and not pressTitled(w, "Close") then
+    hs.eventtap.keyStroke({}, "escape", 20000)
+  end
+  M.sleep(0.25)
+  return { ok = true, title = title, controls = st }
+end
+
+-- Drive a dialog that is already open: apply settings, confirm, wait for command execution in log.
+function M.driveOpenDialog(settings, confirm, waitCommand, timeout)
+  M.activate()
+  local pos = logsize()
+  local w, title = M.findDialog(5)
+  if not w then return { ok = false, error = "no dialog open" } end
+  return applyAndConfirm(w, title, settings, confirm, waitCommand, timeout, pos)
 end
 
 -- Open a dialog, describe every control (with the options of each menu button), then cancel.

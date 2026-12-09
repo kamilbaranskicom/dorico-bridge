@@ -432,6 +432,9 @@ end
 local dashHost = (hs.execute("uname -n", false) or ""):gsub("%s+$", "")
 if dashHost == "" then dashHost = hs.host.localizedName() or "host" end
 local dashBusy = false
+-- Keep the running screenshot task referenced: an hs.task held only in a local is garbage-collected
+-- (and killed) before it finishes, which also left dashBusy stuck at true.
+local dashTask, dashStarted = nil, 0
 
 local function dashWww()
   local c = dConf()
@@ -443,6 +446,10 @@ local function dashWww()
 end
 
 local function pollDashboardScreens()
+  if dashBusy and hs.timer.secondsSinceEpoch() - dashStarted > 120 then   -- a task that never called back
+    if dashTask and dashTask:isRunning() then dashTask:terminate() end
+    dashTask, dashBusy = nil, false
+  end
   if dashBusy then return end
   local www = dashWww()
   if not www then return end
@@ -456,12 +463,16 @@ local function pollDashboardScreens()
   for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
   env.PYTHONPATH = c.pythonpath
   env.PATH = c.path or env.PATH
-  local t = hs.task.new(c.python, function() dashBusy = false end, {
+  local t = hs.task.new(c.python, function(code, _, err)
+    if code ~= 0 then print("dorico-bridge dashboard screenshot failed (" .. tostring(code) .. "): " .. tostring(err)) end
+    dashTask, dashBusy = nil, false
+  end, {
     "-m", "dorico_bridge.cli", "dashboard", "screenshot", "--www", www
   })
   if t then
     t:setEnvironment(env)
-    if not t:start() then dashBusy = false end
+    dashTask, dashStarted = t, hs.timer.secondsSinceEpoch()
+    if not t:start() then dashTask, dashBusy = nil, false end
   else
     dashBusy = false
   end

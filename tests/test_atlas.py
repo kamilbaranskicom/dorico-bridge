@@ -215,6 +215,29 @@ class Atlas(unittest.TestCase):
             n, why = A.Runner(d, atlas, fx, work, me="mac1", log=lambda s: None, log_file=d.log_file).run()
             self.assertEqual((n, why), (5, "queue done"))
 
+    def test_an_enum_read_back_shifted_is_set_back_without_reopening(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            atlas, fx, work, d = self._setup(tmp)
+            real = d.remote
+            order = d.opts["a.enum"]["enumValues"]
+
+            def shifted(reqs):                     # reads back one value lower: kY reads as kX, kZ as kY
+                for r in reqs:
+                    if r.get("command", "").startswith("Engrave.Set") and '"a.enum"' in r["command"]:
+                        v = r["command"].split('{string: "')[2].split('"')[0]
+                        i = order.index(v)
+                        r = dict(r, command=r["command"].replace('"%s"}' % v, '"%s"}' % order[max(i - 1, 0)]))
+                    real([r])
+                return real([{"message": "getoptions"}]) if False else [{"code": "kOK"}] if any(
+                    "command" in r for r in reqs) else real(reqs)
+            d.remote = shifted
+            r = A.Runner(d, atlas, fx, work, me="mac1", log=lambda s: None, log_file=d.log_file)
+            r.run()
+            recs = {(x["path"], x["value"]): x for x in A.read_records(
+                os.path.join(atlas, "results", "mac1", "options-engraving.jsonl"))}
+            self.assertEqual(len(d.opened), 1)                           # never reopened
+            self.assertTrue(all(x.get("reverted") for x in recs.values()))
+
 
 if __name__ == "__main__":
     unittest.main()

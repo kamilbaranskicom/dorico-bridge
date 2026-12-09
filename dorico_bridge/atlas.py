@@ -357,6 +357,16 @@ class Runner:
         self.d.remote([{"message": "command", "command": back}])
         rec["reverted"] = same(t["valueType"], self.options(t["kind"]).get(t["path"], {}).get("currentValue"),
                                before["currentValue"])
+        if not rec["reverted"] and t["valueType"] == "kEnum":
+            # some enums read back shifted by one (the note-length options on 6.2): find the value that gives
+            # the old reading back instead of opening a fresh copy (35 s on a large fixture)
+            for v in before.get("enumValues", []):
+                cmd = set_command(t["kind"], t["path"], "kEnum", v, self.score_id)
+                self.d.remote([{"message": "command", "command": cmd}])
+                if same("kEnum", self.options(t["kind"]).get(t["path"], {}).get("currentValue"),
+                        before["currentValue"]):
+                    rec["reverted"], rec["reverted_with"] = True, v
+                    break
         if not rec["reverted"]:
             self.open_fixture = None                                # a fresh copy for the next trial
         errs = [l for l in self._since(mark).splitlines() if "[error]" in l or "[critical]" in l]
@@ -451,6 +461,7 @@ class Runner:
                 # several options in a row: Dorico answers kOK but changes nothing (a dialog waiting): keep none
                 # (one option refusing several values, like the note-length options, is a real answer)
                 self.held.append(rec)
+                self.log("(held) %s: %s %s" % (t["key"], rec.get("result"), (rec.get("error") or "")[:300]))
                 if len(self.held) >= NOT_APPLIED_STOP and len({h.get("path") for h in self.held}) > 1:
                     for h in self.held:
                         self.lease.drop(h["key"])

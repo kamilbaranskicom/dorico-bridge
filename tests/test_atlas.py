@@ -238,6 +238,29 @@ class Atlas(unittest.TestCase):
             self.assertEqual(len(d.opened), 1)                           # never reopened
             self.assertTrue(all(x.get("reverted") for x in recs.values()))
 
+    def test_write_report_ignores_smb_oserror(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = os.path.join(td, "fx")
+            os.makedirs(fx)
+            atlas = os.path.join(td, "atlas")
+            work = os.path.join(td, "work")
+            report_dir = os.path.join(td, "rep")
+            open(os.path.join(fx, "F08-chords.dorico"), "wb").write(b"PK")
+            d = FakeDorico(os.path.join(td, "d.log"), work)
+            logs = []
+            r = A.Runner(d, atlas, fx, work, me="mac1", log=logs.append, report_dir=report_dir)
+            orig = A.write_report
+
+            def boom(*args, **kwargs):
+                raise OSError(5, "Input/output error")
+
+            A.write_report = boom
+            try:
+                self.assertIsNone(r._write_report(current="k1"))
+            finally:
+                A.write_report = orig
+            self.assertTrue(any("report skipped" in line for line in logs))
+
 
 if __name__ == "__main__":
     unittest.main()

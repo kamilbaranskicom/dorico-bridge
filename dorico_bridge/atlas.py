@@ -20,6 +20,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import time
 from fractions import Fraction
 
@@ -232,7 +234,7 @@ class Runner:
     """dorico: an object with open(mac_path), close_all(discard=True), remote(requests) (live.Hammerspoon)."""
 
     def __init__(self, dorico, atlas, fixtures, work, me=None, log=print, log_file=None, version="",
-                 local=None, report_dir=None, open_report=False):
+                 local=None, report_dir=None, open_report=False, keep_awake=False):
         self.d, self.atlas, self.fixtures, self.work = dorico, atlas, fixtures, work
         self.me, self.log, self.version = me or host(), log, version
         self.local = local
@@ -240,6 +242,7 @@ class Runner:
             os.makedirs(local, exist_ok=True)
         self.suffix = ""                    # set when this computer's results file on the share cannot be written
         self.log_file, self.report_dir, self.open_report = log_file, report_dir, open_report
+        self.keep_awake = keep_awake
         self.lease = Lease(atlas, self.me)
         self.open_fixture, self.score_id, self.on_copy = None, None, 0
         self.held = []
@@ -408,17 +411,42 @@ class Runner:
     def stop_requested(self):
         return os.path.exists(os.path.join(self.atlas, "stop", self.me))
 
+    def _keep_awake(self):
+        """macOS, when keep_awake is enabled: keep display and system awake while atlas runs."""
+        if not self.keep_awake:
+            return None
+        if sys.platform != "darwin":
+            self.log("keep_awake: only on macOS; ignored")
+            return None
+        try:
+            p = subprocess.Popen(["caffeinate", "-d", "-i", "-w", str(os.getpid())])
+            self.log("keep_awake: caffeinate active (pid %d)" % p.pid)
+            return p
+        except OSError as e:
+            self.log("keep_awake: caffeinate did not start (%s); the screen saver may pause the run" % e)
+            return None
+
     def _write_report(self, finished=None, current=None, mirror_atlas=True):
         html_path = None
         if self.report_dir:
-            html_path = write_report(self.atlas, out_dir=self.report_dir, finished=finished, current=current,
-                                     recent=self.recent, host_name=self.me)
+            try:
+                html_path = write_report(self.atlas, out_dir=self.report_dir, finished=finished, current=current,
+                                         recent=self.recent, host_name=self.me)
+            except OSError as e:
+                self.log("report skipped (%s)" % e)
         if mirror_atlas:
             try:
                 p = write_report(self.atlas, out_dir=self.atlas, finished=finished, current=current,
                                  recent=self.recent, host_name=self.me)
                 html_path = html_path or p
             except OSError:
+                pass
+            try:
+                from . import dashboard as DB
+                www = os.path.join(os.path.dirname(self.atlas.rstrip("/")), "www")
+                if os.path.isdir(www):
+                    DB.publish_atlas(self.atlas, www)
+            except Exception:
                 pass
         return html_path
 
@@ -435,52 +463,63 @@ class Runner:
         report_path = self._write_report(current="starting (%d left)" % len(todo))
         if self.open_report and report_path:
             D.open_in_browser(report_path)
-        for t in todo:
-            if self.stop_requested():
-                why = "stop requested"; break
-            if until and time.time() >= (until.timestamp() if hasattr(until, "timestamp") else until):
-                why = "time is up"; break
-            if max_trials is not None and n >= max_trials:
-                why = "max trials"; break
-            if t["key"] in done or not self.lease.take(t["key"]):
-                continue
-            self._beat(state="running", now=t["key"], done_here=n, left=len(todo) - n)
-            if n == 0 or t.get("fixture") != self.open_fixture:
-                self._write_report(current=t["key"], mirror_atlas=False)
-            try:
-                rec = self.trial(t)
-            except OpenFailed as e:
-                self.lease.drop(t["key"])
-                why = str(e)[:300]
-                break
-            except Exception as e:                                      # noqa: BLE001 - record it and go on
-                rec = {"key": t["key"], "phase": t["phase"], "path": t.get("path"), "host": self.me, "result": "error", "error": repr(e)[:300],
-                       "time": time.strftime("%Y-%m-%d %H:%M:%S")}
-                self.open_fixture = None
-            if str(rec.get("result", "")).startswith("not applied") or rec.get("result") == "error":
-                # several options in a row: Dorico answers kOK but changes nothing (a dialog waiting): keep none
-                # (one option refusing several values, like the note-length options, is a real answer)
-                self.held.append(rec)
-                self.log("(held) %s: %s %s" % (t["key"], rec.get("result"), (rec.get("error") or "")[:300]))
-                if len(self.held) >= NOT_APPLIED_STOP and len({h.get("path") for h in self.held}) > 1:
-                    for h in self.held:
-                        self.lease.drop(h["key"])
-                    self.held = []
-                    why = "Dorico does not apply changes (a dialog open?)"
+        awake = self._keep_awake() if todo else None
+        try:
+            for t in todo:
+                if self.stop_requested():
+                    why = "stop requested"; break
+                if until and time.time() >= (until.timestamp() if hasattr(until, "timestamp") else until):
+                    why = "time is up"; break
+                if max_trials is not None and n >= max_trials:
+                    why = "max trials"; break
+                if t["key"] in done or not self.lease.take(t["key"]):
+                    continue
+                self._beat(state="running", now=t["key"], done_here=n, left=len(todo) - n)
+                if n == 0 or t.get("fixture") != self.open_fixture:
+                    self._write_report(current=t["key"], mirror_atlas=False)
+                try:
+                    rec = self.trial(t)
+                except OpenFailed as e:
+                    self.lease.drop(t["key"])
+                    why = str(e)[:300]
                     break
-                continue
-            for h in self.held + [rec]:
-                self._write(h)
-                self.lease.drop(h["key"])
-                done.add(h["key"])
-            n += 1 + len(self.held)
-            self.held = []
-            self.recent = ([rec] + self.recent)[:25]
-            self._beat(state="running", now=t["key"], done_here=n, left=len(todo) - n)
-            self._write_report(current=t["key"], mirror_atlas=(n % 10 == 0))
-            self.log("%d/%d %s: %s" % (n, len(todo), t["key"], rec.get("result")))
-            if done_keys_every(n):
-                done |= done_keys(self.atlas, self.local)                           # the other computer's progress
+                except Exception as e:                                      # noqa: BLE001 - record it and go on
+                    rec = {"key": t["key"], "phase": t["phase"], "path": t.get("path"), "host": self.me, "result": "error", "error": repr(e)[:300],
+                           "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+                    self.open_fixture = None
+                if str(rec.get("result", "")).startswith("not applied") or rec.get("result") == "error":
+                    # several options in a row: Dorico answers kOK but changes nothing (a dialog waiting): keep none
+                    # (one option refusing several values, like the note-length options, is a real answer)
+                    self.held.append(rec)
+                    self.log("(held) %s: %s %s" % (t["key"], rec.get("result"), (rec.get("error") or "")[:300]))
+                    if len(self.held) >= NOT_APPLIED_STOP and len({h.get("path") for h in self.held}) > 1:
+                        for h in self.held:
+                            self.lease.drop(h["key"])
+                        self.held = []
+                        why = "Dorico does not apply changes (a dialog open?)"
+                        break
+                    continue
+                for h in self.held + [rec]:
+                    self._write(h)
+                    self.lease.drop(h["key"])
+                    done.add(h["key"])
+                n += 1 + len(self.held)
+                self.held = []
+                self.recent = ([rec] + self.recent)[:25]
+                self._beat(state="running", now=t["key"], done_here=n, left=len(todo) - n)
+                self._write_report(current=t["key"], mirror_atlas=(n % 10 == 0))
+                self.log("%d/%d %s: %s" % (n, len(todo), t["key"], rec.get("result")))
+                if done_keys_every(n):
+                    try:
+                        done |= done_keys(self.atlas, self.local)           # the other computer's progress
+                    except OSError as e:
+                        self.log("peer sync skipped (%s)" % e)
+        finally:
+            if awake is not None:
+                try:
+                    awake.terminate()
+                except OSError:
+                    pass
         for h in self.held:                       # one or two at the very end are real answers
             self._write(h)
             self.lease.drop(h["key"])

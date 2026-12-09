@@ -564,6 +564,11 @@ def write_sweep_report(out, stats=None, finished=None, share=None, note=None, li
     for name, body in (("report.md", text), ("report.html", html)):
         with open(os.path.join(out, name), "w", encoding="utf-8") as f:
             f.write(body)
+    try:
+        from . import dashboard as DB
+        DB.publish_discover_report("sweep", share=share, stats=stats, finished=finished, note=note)
+    except Exception:
+        pass
     return os.path.join(out, "report.md")
 
 

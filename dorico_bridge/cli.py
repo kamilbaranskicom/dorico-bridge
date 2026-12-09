@@ -244,6 +244,15 @@ def main(argv=None):
     s.add_argument("--only", help="run: only options whose path contains one of these, comma-separated")
     s.add_argument("--spec", help="dorico-file-format checkout (fixtures)")
     s.add_argument("--no-open", action="store_true", help="run, report: do not open report.html in the browser")
+    s.add_argument("--keep-awake", choices=("on", "off"), default=None,
+                   help="run, macOS: no screen saver and no lock while the run goes on (default from discover.json)")
+    s = sub.add_parser("dashboard", description="Cluster web dashboard: publish host/task status and handle "
+                       "on-demand multi-monitor screenshots.")
+    s.add_argument("action", choices=["init", "update", "watch", "screenshot"])
+    s.add_argument("--www", help="dashboard folder (default: 'www' next to share/atlas in discover.json)")
+    s.add_argument("--atlas", help="atlas folder to summarize (default from discover.json)")
+    s.add_argument("--port", type=int, default=18765, help="watch: HTTP listener port for direct screenshot calls")
+    s.add_argument("--interval", type=float, default=15.0, help="watch: status publish interval in seconds")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn", "export-pdfs"):
         s = sub.add_parser(name)
@@ -642,6 +651,8 @@ def main(argv=None):
         _discover(a)
     elif a.cmd == "atlas":
         _atlas(a)
+    elif a.cmd == "dashboard":
+        _dashboard(a)
     elif a.cmd == "caps":
         from .catalog import catalog
         from .knowledge import Knowledge
@@ -776,7 +787,8 @@ def _atlas(a):
         run = A.Runner(hs, root, os.path.join(spec, "fixtures"), os.path.join(D.DISCOVER_DIR, "atlas-work"),
                        log=lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True), log_file=DORICO_LOG,
                        version=hs.dorico_version() or "", local=A.LOCAL_DIR,
-                       report_dir=os.path.join(D.DISCOVER_DIR, "atlas-report"), open_report=not a.no_open)
+                       report_dir=os.path.join(D.DISCOVER_DIR, "atlas-report"), open_report=not a.no_open,
+                       keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")))
         n, why = run.run(a.phases.split(",") if a.phases else None, a.from_end,
                          D.parse_until(a.until) if a.until else None, a.max_trials,
                          a.only.split(",") if a.only else None)
@@ -910,6 +922,35 @@ def _discover(a):
         print("report: %s" % os.path.join(out, "report.md"))
         if d.failed:
             sys.exit("FAILED: %s" % d.failed)
+
+
+def _dashboard(a):
+    from . import atlas as A
+    from . import dashboard as DB
+    from . import discover as D
+    conf = D.load_config()
+    www = DB.www_dir(conf, a.www)
+    if not www:
+        raise SystemExit("no dashboard folder: give --www or set share/atlas in discover.json")
+    atlas = A.atlas_dir(conf, a.atlas)
+    if a.action == "init":
+        print(DB.install_www(www))
+        if atlas and os.path.isdir(atlas):
+            DB.publish_atlas(atlas, www)
+        DB.publish_host(www, atlas=atlas, port=a.port)
+    elif a.action == "update":
+        DB.install_www(www)
+        if atlas and os.path.isdir(atlas):
+            DB.publish_atlas(atlas, www)
+        print(DB.publish_host(www, atlas=atlas, port=a.port))
+    elif a.action == "screenshot":
+        meta = DB.capture_screens(www)
+        DB.rebuild_manifest(www)
+        print(json.dumps(meta, indent=1, ensure_ascii=False))
+        if not meta.get("ok"):
+            sys.exit(1)
+    else:
+        DB.watch(www, atlas=atlas, port=a.port, interval=a.interval)
 
 
 def _hs(a):

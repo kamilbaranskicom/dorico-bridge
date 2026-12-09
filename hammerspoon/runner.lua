@@ -429,6 +429,47 @@ do
   end
 end
 
+local dashHost = (hs.execute("uname -n", false) or ""):gsub("%s+$", "")
+if dashHost == "" then dashHost = hs.host.localizedName() or "host" end
+local dashBusy = false
+
+local function dashWww()
+  local c = dConf()
+  if c.www and c.www ~= "" then return c.www end
+  if c.share and c.share ~= "" then
+    return c.share:gsub("/+$", ""):gsub("/[^/]+$", "") .. "/www"
+  end
+  return nil
+end
+
+local function pollDashboardScreens()
+  if dashBusy then return end
+  local www = dashWww()
+  if not www then return end
+  local req = www .. "/requests/" .. dashHost .. ".req"
+  if not hs.fs.attributes(req) then return end
+  os.remove(req)
+  local c = dConf()
+  if not (c.python and c.pythonpath) then return end
+  dashBusy = true
+  local env = {}
+  for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
+  env.PYTHONPATH = c.pythonpath
+  env.PATH = c.path or env.PATH
+  local t = hs.task.new(c.python, function() dashBusy = false end, {
+    "-m", "dorico_bridge.cli", "dashboard", "screenshot", "--www", www
+  })
+  if t then
+    t:setEnvironment(env)
+    if not t:start() then dashBusy = false end
+  else
+    dashBusy = false
+  end
+end
+
+if DORICO_BRIDGE_DASH_TIMER then DORICO_BRIDGE_DASH_TIMER:stop() end
+DORICO_BRIDGE_DASH_TIMER = hs.timer.doEvery(3, pollDashboardScreens)
+
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end
 DORICO_BRIDGE_TIMER = hs.timer.doEvery(1, tick)
 show(DORICO_BRIDGE_PAUSED and "paused" or "idle")

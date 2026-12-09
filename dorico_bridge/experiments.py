@@ -1294,4 +1294,9 @@ def write_live_report(out, stats=None, finished=None, share=None, current=None, 
     for name, body in (("report.md", text), ("report.html", html)):
         with open(os.path.join(out, name), "w", encoding="utf-8") as f:
             f.write(body)
+    try:
+        from . import dashboard as DB
+        DB.publish_discover_report("live", share=share, stats=stats, finished=finished, note=note, current=current)
+    except Exception:
+        pass
     return os.path.join(out, "report.md")

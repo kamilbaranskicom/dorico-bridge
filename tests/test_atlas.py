@@ -166,6 +166,29 @@ class Atlas(unittest.TestCase):
             self.assertEqual(len(files), 2)                       # the locked file and a new one
             self.assertEqual(len(list(A.read_records(os.path.join(local, "options-engraving.jsonl")))), 5)
 
+    def test_write_report_html_and_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            atlas, fx, work, d = self._setup(tmp)
+            report_dir = os.path.join(tmp, "local-report")
+            r = A.Runner(d, atlas, fx, work, me="mac1", log=lambda s: None, log_file=d.log_file,
+                         report_dir=report_dir, open_report=False)
+            r.run(max_trials=2)
+            html_path = os.path.join(report_dir, "report.html")
+            md_path = os.path.join(report_dir, "report.md")
+            self.assertTrue(os.path.exists(html_path) and os.path.exists(md_path))
+            md = open(md_path, encoding="utf-8").read()
+            self.assertIn("Total: **2 / 5** (3 left", md)
+            self.assertIn("options-engraving", md)
+            self.assertIn("Recent trials", md)
+            self.assertNotIn('http-equiv="refresh"', open(html_path, encoding="utf-8").read())
+
+            live_html = A.write_report(atlas, out_dir=report_dir, current="engraving|a.bool|false|F.dorico",
+                                       recent=[{"time": "2026-12-09 12:00:00", "fixture": "F.dorico",
+                                                "kind": "engraving", "path": "a.bool", "value": "false",
+                                                "result": "set", "ms": 900}],
+                                       host_name="mac1")
+            self.assertIn('http-equiv="refresh"', open(live_html, encoding="utf-8").read())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -99,9 +99,9 @@ def changed_lines(res, limit=40):
 
 class Sweep:
     def __init__(self, agent, lab, catalogue, out, share=None, log=None, status=None, keep_awake=False,
-                 only=None, fast=True, describe=False):
+                 only=None, fast=True, describe=False, open_report=False):
         self.agent, self.lab, self.cat, self.out, self.share = agent, lab, catalogue, out, share
-        self.fast, self.describe_now = fast, describe          # describe=False: `discover describe` later
+        self.fast, self.describe_now, self.open_report = fast, describe, open_report          # describe=False: `discover describe` later
         self.benches = {}
         self.only = [a.strip() for a in only.split(",")] if isinstance(only, str) else only
         self._print, self.status_path, self.keep_awake = log, status, keep_awake
@@ -374,6 +374,9 @@ class Sweep:
             self.agent.made_with if self.agent else "none", len(self.cat["tasks"]), len(todo),
             ", ".join("%d %s" % (v, k) for k, v in skipped.items() if v) or "none skipped"))
         self.status("running", "%d commands to run" % len(todo))
+        self.report()
+        if self.open_report:
+            D.open_in_browser(os.path.join(self.out, "report.html"))
         why = None
         awake = live._keep_awake() if todo else None
         session = None

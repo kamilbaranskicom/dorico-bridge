@@ -1148,6 +1148,19 @@ def md_to_html(text, title="", refresh=None):
             "<body>\n%s\n</body></html>\n" % (html.escape(title), _CSS, head, body))
 
 
+def open_in_browser(path):
+    """Open a local HTML report in the default browser (best-effort, non-blocking)."""
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif os.name == "nt":
+            os.startfile(path)
+        else:
+            subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
 # ------------------------------------------------------------------ promote
 
 def promote(out, n, private=None):

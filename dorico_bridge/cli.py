@@ -228,10 +228,11 @@ def main(argv=None):
     s.add_argument("--hs-base", help="live: Hammerspoon bridge folder (default ~/.dorico-bridge/hs)")
     s.add_argument("--hs-module", help="live: path of hammerspoon/doricobridge.lua")
     s.add_argument("--work", help="live: folder for the experiment copies (Dorico must see it)")
+    s.add_argument("--no-open", action="store_true", help="live, sweep: do not open report.html in the browser")
     s = sub.add_parser("atlas", description="Options atlas: every engraving, layout and notation option set to a few "
                        "values through the Remote Control API, with a PDF of each result. Several computers share "
                        "one queue (stop and start any time).")
-    s.add_argument("action", choices=["queue", "run", "status", "stop"])
+    s.add_argument("action", choices=["queue", "run", "status", "stop", "report"])
     s.add_argument("--atlas", help="atlas folder (default: 'atlas' next to the shared folder of discover.json)")
     s.add_argument("--api", help="queue: folder with engraving.json, layout.json, notation.json (getoptions dumps; "
                    "default ATLAS/api)")
@@ -242,6 +243,7 @@ def main(argv=None):
     s.add_argument("--until", help="run: HH:MM or ISO time"); s.add_argument("--max-trials", type=int)
     s.add_argument("--only", help="run: only options whose path contains one of these, comma-separated")
     s.add_argument("--spec", help="dorico-file-format checkout (fixtures)")
+    s.add_argument("--no-open", action="store_true", help="run, report: do not open report.html in the browser")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn", "export-pdfs"):
         s = sub.add_parser(name)
@@ -727,7 +729,8 @@ def _live(a, D, conf):
     run = X.LiveDiscovery(D.Agent(name, agents[name]), lab, qs, out, budget=a.budget,
                           share=_share(a, conf), seed=a.seed,
                           log=lambda line: print(line, flush=True), status=D.STATUS_FILE,
-                          keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")))
+                          keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")),
+                          open_report=not a.no_open)
     run.run(D.parse_until(None if until == "none" else until), a.max_questions)
     print("report: %s" % os.path.join(out, "report.md"))
     if run.failed:
@@ -748,6 +751,11 @@ def _atlas(a):
             print("%s: %d trials (%d options not tried: entity ids and the like)" % (phase, n, skipped))
     elif a.action == "status":
         print(A.status(root))
+    elif a.action == "report":
+        html_path = A.write_report(root, out_dir=os.path.join(D.DISCOVER_DIR, "atlas-report"))
+        print(html_path)
+        if not a.no_open:
+            D.open_in_browser(html_path)
     elif a.action == "stop":
         os.makedirs(os.path.join(root, "stop"), exist_ok=True)
         open(os.path.join(root, "stop", A.host()), "w").close()
@@ -767,7 +775,8 @@ def _atlas(a):
                          owner=os.environ.get("DORICO_BRIDGE_AGENT") or "dorico-bridge atlas")
         run = A.Runner(hs, root, os.path.join(spec, "fixtures"), os.path.join(D.DISCOVER_DIR, "atlas-work"),
                        log=lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True), log_file=DORICO_LOG,
-                       version=hs.dorico_version() or "", local=A.LOCAL_DIR)
+                       version=hs.dorico_version() or "", local=A.LOCAL_DIR,
+                       report_dir=os.path.join(D.DISCOVER_DIR, "atlas-report"), open_report=not a.no_open)
         n, why = run.run(a.phases.split(",") if a.phases else None, a.from_end,
                          D.parse_until(a.until) if a.until else None, a.max_trials,
                          a.only.split(",") if a.only else None)
@@ -799,7 +808,7 @@ def _sweep(a, D, conf):
     run = S.Sweep(D.Agent(name, agents[name]), lab, cat, out, share=_share(a, conf),
                   log=lambda line: print(line, flush=True), status=D.STATUS_FILE, only=a.only,
                   keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")),
-                  fast=not a.fresh_copies, describe=a.describe)
+                  fast=not a.fresh_copies, describe=a.describe, open_report=not a.no_open)
     until = D.parse_until(None if until == "none" else until)
     if a.action == "describe":
         run.describe_pending(until, a.max_commands)

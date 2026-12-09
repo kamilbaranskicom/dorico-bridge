@@ -22,6 +22,7 @@ import shutil
 import time
 from fractions import Fraction
 
+from . import discover as D
 from .sweep import read_records
 
 LEASE_MIN = 20
@@ -218,19 +219,23 @@ class Lease:
 class Runner:
     """dorico: an object with open(mac_path), close_all(discard=True), remote(requests) (live.Hammerspoon)."""
 
-    def __init__(self, dorico, atlas, fixtures, work, me=None, log=print, log_file=None, version="", local=None):
+    def __init__(self, dorico, atlas, fixtures, work, me=None, log=print, log_file=None, version="",
+                 local=None, report_dir=None, open_report=False):
         self.d, self.atlas, self.fixtures, self.work = dorico, atlas, fixtures, work
         self.me, self.log, self.version = me or host(), log, version
         self.local = local
         if local:
             os.makedirs(local, exist_ok=True)
         self.suffix = ""                    # set when this computer's results file on the share cannot be written
-        self.log_file = log_file
+        self.log_file, self.report_dir, self.open_report = log_file, report_dir, open_report
         self.lease = Lease(atlas, self.me)
         self.open_fixture, self.score_id, self.on_copy = None, None, 0
+        self.recent = []
         for d in ("results", "pdf", "heartbeat"):
             os.makedirs(os.path.join(atlas, d, self.me) if d != "heartbeat" else os.path.join(atlas, d), exist_ok=True)
         os.makedirs(work, exist_ok=True)
+        if report_dir:
+            os.makedirs(report_dir, exist_ok=True)
 
     # Dorico's log (on the Mac it is a local file)
     def _mark(self):
@@ -359,6 +364,20 @@ class Runner:
     def stop_requested(self):
         return os.path.exists(os.path.join(self.atlas, "stop", self.me))
 
+    def _write_report(self, finished=None, current=None, mirror_atlas=True):
+        html_path = None
+        if self.report_dir:
+            html_path = write_report(self.atlas, out_dir=self.report_dir, finished=finished, current=current,
+                                     recent=self.recent, host_name=self.me)
+        if mirror_atlas:
+            try:
+                p = write_report(self.atlas, out_dir=self.atlas, finished=finished, current=current,
+                                 recent=self.recent, host_name=self.me)
+                html_path = html_path or p
+            except OSError:
+                pass
+        return html_path
+
     def run(self, phases=None, from_end=False, until=None, max_trials=None, only=None):
         queue = [t for t in load_queue(self.atlas, phases) if not only or any(o in t.get("path", "") for o in only)]
         if from_end:
@@ -369,6 +388,9 @@ class Runner:
             self.log("cannot read %s now (skipped; this computer's own records come from %s)" % (b, self.local))
         todo = [t for t in queue if t["key"] not in done]
         self.log("%d trials, %d left" % (len(queue), len(todo)))
+        report_path = self._write_report(current="starting (%d left)" % len(todo))
+        if self.open_report and report_path:
+            D.open_in_browser(report_path)
         for t in todo:
             if self.stop_requested():
                 why = "stop requested"; break
@@ -378,6 +400,9 @@ class Runner:
                 why = "max trials"; break
             if t["key"] in done or not self.lease.take(t["key"]):
                 continue
+            self._beat(state="running", now=t["key"], done_here=n, left=len(todo) - n)
+            if n == 0 or t.get("fixture") != self.open_fixture:
+                self._write_report(current=t["key"], mirror_atlas=False)
             try:
                 rec = self.trial(t)
             except Exception as e:                                      # noqa: BLE001 - record it and go on
@@ -387,11 +412,14 @@ class Runner:
             self._write(rec)
             self.lease.drop(t["key"])
             done.add(t["key"]); n += 1
+            self.recent = ([rec] + self.recent)[:25]
             self._beat(state="running", now=t["key"], done_here=n, left=len(todo) - n)
+            self._write_report(current=t["key"], mirror_atlas=(n % 10 == 0))
             self.log("%d/%d %s: %s" % (n, len(todo), t["key"], rec.get("result")))
             if done_keys_every(n):
                 done |= done_keys(self.atlas, self.local)                           # the other computer's progress
         self._beat(state="stopped", why=why, done_here=n)
+        self._write_report(finished=why)
         try:
             self.d.close_all(discard=True)
         except Exception:                                               # noqa: BLE001
@@ -403,14 +431,12 @@ def done_keys_every(n):
     return n % 50 == 0
 
 
-def status(atlas):
-    """Progress per phase and computer, and each computer's last heartbeat."""
-    lines = []
-    queue = load_queue(atlas)
+def _collect_progress(atlas):
+    """Collect per-phase totals, per-host counts, host heartbeats, and unreadable-file warnings."""
     by_phase = {}
-    for t in queue:
+    for t in load_queue(atlas):
         by_phase.setdefault(t["phase"], set()).add(t["key"])
-    per = {}
+    per, warnings = {}, []
     rd = os.path.join(atlas, "results")
     for h in sorted(os.listdir(rd)) if os.path.isdir(rd) else []:
         if h.startswith(".") or not os.path.isdir(os.path.join(rd, h)):
@@ -419,10 +445,97 @@ def status(atlas):
             if f.endswith(".jsonl") and not f.startswith("."):
                 recs = records(os.path.join(rd, h, f), tries=2, wait=1.0)
                 if recs is None:
-                    lines.append("cannot read %s/%s now (locked on the share?)" % (h, f))
+                    warnings.append("cannot read %s/%s now (locked on the share?)" % (h, f))
                     continue
                 for r in recs:
                     per.setdefault((r.get("phase") or f.split(".")[0], h), {}).setdefault(r["key"], r.get("result"))
+    beats = []
+    hb = os.path.join(atlas, "heartbeat")
+    for f in sorted(os.listdir(hb)) if os.path.isdir(hb) else []:
+        if f.endswith(".json") and not f.startswith("."):
+            try:
+                with open(os.path.join(hb, f), encoding="utf-8") as fh:
+                    beats.append(json.load(fh))
+            except (OSError, ValueError):
+                pass
+    return by_phase, per, beats, warnings
+
+
+def _atomic_write(path, content):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(content)
+    os.replace(tmp, path)
+
+
+def write_report(atlas, out_dir=None, finished=None, current=None, recent=None, host_name=None):
+    """Write live report.md and auto-refreshing report.html for Options Atlas; return path to report.html."""
+    target = out_dir or atlas
+    os.makedirs(target, exist_ok=True)
+    by_phase, per, beats, warnings = _collect_progress(atlas)
+    total_all = sum(len(keys) for keys in by_phase.values())
+    done_all = 0
+    phase_lines = []
+    for phase, keys in sorted(by_phase.items()):
+        done = set()
+        parts = []
+        for (p, h), recs in sorted(per.items()):
+            if p == phase:
+                done |= set(recs)
+                parts.append("%s %d" % (h, len(recs)))
+        n_done = len(done & keys)
+        done_all += n_done
+        phase_lines.append("- **%s**: %d / %d (%d left) — %s" % (
+            phase, n_done, len(keys), len(keys) - n_done, ", ".join(parts) or "none yet"))
+    left_all = max(0, total_all - done_all)
+    pct = (100.0 * done_all / total_all) if total_all else 0.0
+    eta = ""
+    ms_vals = [r["ms"] for r in (recent or []) if isinstance(r.get("ms"), (int, float)) and r.get("result") != "error"]
+    if ms_vals and left_all:
+        hosts_running = max(1, sum(1 for b in beats if b.get("state") == "running"))
+        mins = round((sum(ms_vals) / len(ms_vals)) * left_all / 1000.0 / 60.0 / hosts_running)
+        eta = ", ~%d min left" % mins if mins < 60 else ", ~%d h %02d min left" % (mins // 60, mins % 60)
+
+    md = ["# Options Atlas", "",
+          "%s · %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), "finished (%s)" % finished if finished else "running"), "",
+          "Total: **%d / %d** (%d left, %.1f%%%s)" % (done_all, total_all, left_all, pct, eta), "",
+          "## What is running now", ""]
+    seen_hosts = set()
+    for b in beats:
+        h = b.get("host") or "?"
+        seen_hosts.add(h)
+        what = (current if (h == host_name and current and not finished) else (b.get("now") or b.get("why") or ""))
+        extra = ""
+        if b.get("done_here") is not None and b.get("left") is not None:
+            extra = " (%d done here, %d left)" % (b["done_here"], b["left"])
+        md.append("- **%s**: %s at %s — `%s`%s" % (h, b.get("state", "?"), b.get("time", "?"), what, extra))
+    if current and host_name and host_name not in seen_hosts and not finished:
+        md.append("- **%s**: starting — `%s`" % (host_name, current))
+    if not beats and not (current and host_name):
+        md.append("- (no hosts active yet)")
+    md += ["", "## Progress by phase", ""] + (phase_lines or ["- (empty queue)"])
+    if warnings:
+        md += ["", "## Warnings", ""] + ["- " + w for w in warnings]
+    if recent:
+        md += ["", "## Recent trials (newest first)", ""]
+        for r in recent[:25]:
+            ms = " (%d ms)" % r["ms"] if isinstance(r.get("ms"), (int, float)) else ""
+            err = " — " + r["error"][:120] if r.get("error") else ""
+            md.append("- %s · **%s** · `%s|%s = %s`: **%s**%s%s" % (
+                r.get("time", ""), r.get("fixture", ""), r.get("kind", ""), r.get("path", ""),
+                r.get("value", ""), r.get("result", "?"), ms, err))
+    text = "\n".join(md) + "\n"
+    html = D.md_to_html(text, "Options Atlas", refresh=None if finished else 15)
+    _atomic_write(os.path.join(target, "report.md"), text)
+    html_path = os.path.join(target, "report.html")
+    _atomic_write(html_path, html)
+    return html_path
+
+
+def status(atlas):
+    """Progress per phase and computer, and each computer's last heartbeat."""
+    by_phase, per, beats, warnings = _collect_progress(atlas)
+    lines = list(warnings)
     for phase, keys in sorted(by_phase.items()):
         done = set()
         parts = []
@@ -431,16 +544,9 @@ def status(atlas):
                 done |= set(recs)
                 parts.append("%s %d" % (h, len(recs)))
         lines.append("%s: %d/%d done (%s)" % (phase, len(done & keys), len(keys), ", ".join(parts) or "none yet"))
-    hb = os.path.join(atlas, "heartbeat")
-    for f in sorted(os.listdir(hb)) if os.path.isdir(hb) else []:
-        if f.endswith(".json") and not f.startswith("."):
-            try:
-                with open(os.path.join(hb, f), encoding="utf-8") as fh:
-                    b = json.load(fh)
-                lines.append("%s: %s at %s%s" % (b.get("host"), b.get("state"), b.get("time"),
-                                                  " (%s)" % (b.get("now") or b.get("why") or "")))
-            except (OSError, ValueError):
-                pass
+    for b in beats:
+        lines.append("%s: %s at %s%s" % (b.get("host"), b.get("state"), b.get("time"),
+                                          " (%s)" % (b.get("now") or b.get("why") or "")))
     return "\n".join(lines)
 
 

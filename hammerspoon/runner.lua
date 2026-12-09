@@ -273,8 +273,10 @@ local function dMenu()
   end
   if st and st.out then
     items[#items + 1] = { title = "Open the report", fn = function()      -- HTML: .md may belong to any app
-      local html = st.out .. "/report.html"
-      hs.execute("open " .. sq(hs.fs.attributes(html) and html or (st.out .. "/report.md"))) end }
+      local html, md = st.out .. "/report.html", st.out .. "/report.md"
+      local p = hs.fs.attributes(html) and html or (hs.fs.attributes(md) and md)
+      if p then hs.execute("open " .. sq(p))
+      else hs.alert.show("dorico-bridge: report not written yet", 2) end end }
     items[#items + 1] = { title = "Open the results folder", fn = function() hs.execute("open " .. sq(st.out)) end }
     items[#items + 1] = { title = "Open the log", fn = function()
       hs.execute("open -a TextEdit " .. sq(dLogOf(st))) end }

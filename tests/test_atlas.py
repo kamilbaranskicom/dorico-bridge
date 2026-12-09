@@ -18,8 +18,10 @@ class FakeDorico:
                      "a.unit": {"path": "a.unit", "valueType": "kStaveUnit", "currentValue": "1/2"}}
         self.opened, self.commands = [], []
 
-    def open(self, path):
+    def open(self, path, answers=None):
         self.opened.append(path)
+        if getattr(self, "open_dialog", None):
+            return True, "ERROR dialog: " + self.open_dialog
         return True, "opened"
 
     def close_all(self, discard=False):
@@ -196,6 +198,22 @@ class Atlas(unittest.TestCase):
             n, why = A.Runner(d, atlas, fx, work, me="mac1", log=lambda s: None, log_file=d.log_file).run()
             self.assertEqual((n, why), (0, "Dorico does not apply changes (a dialog open?)"))
             self.assertEqual(A.done_keys(atlas), set())
+
+    def test_a_fixture_that_does_not_open_stops_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            atlas, fx, work, d = self._setup(tmp)
+            d.open_dialog = '{"buttons": ["OK"], "text": "something new"}'
+            n, why = A.Runner(d, atlas, fx, work, me="mac1", log=lambda s: None, log_file=d.log_file).run()
+            self.assertEqual(n, 0)
+            self.assertIn("could not open F.dorico", why)
+            self.assertEqual(A.done_keys(atlas), set())
+
+    def test_one_option_refusing_values_is_an_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            atlas, fx, work, d = self._setup(tmp)
+            d.sticky = {"a.unit"}                                  # both its trials are refused
+            n, why = A.Runner(d, atlas, fx, work, me="mac1", log=lambda s: None, log_file=d.log_file).run()
+            self.assertEqual((n, why), (5, "queue done"))
 
 
 if __name__ == "__main__":

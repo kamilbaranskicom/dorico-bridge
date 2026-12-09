@@ -28,7 +28,12 @@ from .sweep import read_records
 
 LEASE_MIN = 20
 REOPEN_EVERY = 200
-NOT_APPLIED_STOP = 3        # 'not applied' in a row: stop and keep none of them          # trials on one copy before a fresh copy
+NOT_APPLIED_STOP = 3
+OPEN_ANSWERS = [{"text": "factory playback template", "button": "Use Auto Playback Template"}]
+
+
+class OpenFailed(RuntimeError):
+    """A fixture could not be opened (a dialog without an answer): stop the run, record nothing."""        # 'not applied' in a row: stop and keep none of them          # trials on one copy before a fresh copy
 KINDS = {"engraving": "kEngraving", "layout": "kLayout", "notation": "kNotation"}
 SKIPPED_TYPES = ("EntityID", "kPositionOnStave", "kPun", "kIntervalDegree", "kOptionalValue")
 # Setting customPlayerOrder through SetOptions crashes Dorico 6.2.40.
@@ -317,9 +322,9 @@ class Runner:
         dst = os.path.join(self.work, self.me + "-" + fixture)
         self.copy_path = dst
         shutil.copyfile(src, dst)
-        ok, text = self.d.open(dst)
+        ok, text = self.d.open(dst, OPEN_ANSWERS)
         if not ok or not str(text).startswith("opened"):
-            raise RuntimeError("could not open %s: %s" % (fixture, text))
+            raise OpenFailed("could not open %s: %s" % (fixture, text))
         self.open_fixture, self.on_copy = fixture, 0
         self.options("engraving")                                   # the score's id
         base = os.path.join(self.atlas, "pdf", self.me, os.path.splitext(fixture)[0] + "-baseline.pdf")
@@ -434,14 +439,19 @@ class Runner:
                 self._write_report(current=t["key"], mirror_atlas=False)
             try:
                 rec = self.trial(t)
+            except OpenFailed as e:
+                self.lease.drop(t["key"])
+                why = str(e)[:300]
+                break
             except Exception as e:                                      # noqa: BLE001 - record it and go on
-                rec = {"key": t["key"], "phase": t["phase"], "host": self.me, "result": "error", "error": repr(e)[:300],
+                rec = {"key": t["key"], "phase": t["phase"], "path": t.get("path"), "host": self.me, "result": "error", "error": repr(e)[:300],
                        "time": time.strftime("%Y-%m-%d %H:%M:%S")}
                 self.open_fixture = None
-            if str(rec.get("result", "")).startswith("not applied"):
-                # several in a row: Dorico answers kOK but changes nothing (a dialog waiting): keep none of them
+            if str(rec.get("result", "")).startswith("not applied") or rec.get("result") == "error":
+                # several options in a row: Dorico answers kOK but changes nothing (a dialog waiting): keep none
+                # (one option refusing several values, like the note-length options, is a real answer)
                 self.held.append(rec)
-                if len(self.held) >= NOT_APPLIED_STOP:
+                if len(self.held) >= NOT_APPLIED_STOP and len({h.get("path") for h in self.held}) > 1:
                     for h in self.held:
                         self.lease.drop(h["key"])
                     self.held = []

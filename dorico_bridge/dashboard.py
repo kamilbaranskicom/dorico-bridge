@@ -23,6 +23,8 @@ CONTROL_ACTIONS = (
     "update",
     "restart_task",
     "start_atlas",
+    "start_night",
+    "start_dialogs",
     "stop_task",
     "restart_dorico",
     "reload_hs",
@@ -46,33 +48,33 @@ DEFAULT_PIPELINE = [
         "title": "Block 1: atlas diff (PDF -> PNG crops & visual diff)",
         "owner": "Mac #2 (offline)",
         "needs_dorico": False,
-        "auto_next": False,
+        "auto_next": True,
         "status": "planned",
         "progress": "",
         "eta": "",
-        "note": "Next step after or alongside Block 0; needs runner implementation",
+        "note": "Offline PDF comparison & Before|After crop extraction (auto-chained in atlas night)",
     },
     {
         "id": "block-2-merge-labels",
-        "title": "Block 2: Merge #48 UI labels & manual links",
-        "owner": "Claude / review",
+        "title": "Block 2: Merge UI labels & manual links",
+        "owner": "Mac #2 (offline)",
         "needs_dorico": False,
-        "auto_next": False,
+        "auto_next": True,
         "status": "planned",
         "progress": "",
         "eta": "",
-        "note": "Attach UI strings and manual links to every option path",
+        "note": "Attach strings_en.qm labels & manual URLs into atlas/labels.json (auto-chained in atlas night)",
     },
     {
         "id": "block-3-qwen-summaries",
         "title": "Block 3: Nightly Qwen option summaries",
-        "owner": "Mac #2 (qwen3:30b)",
+        "owner": "Mac #2 (qwen3:30b-a3b)",
         "needs_dorico": False,
-        "auto_next": False,
+        "auto_next": True,
         "status": "planned",
         "progress": "",
         "eta": "",
-        "note": "Batch summarize option changes per category offline",
+        "note": "Batch summarize option changes locally via Ollama (auto-chained in atlas night)",
     },
     {
         "id": "block-4-select-primitive",
@@ -556,11 +558,11 @@ def _best_atlas_heartbeat(atlas, host_name):
 
 
 def detect_running_task():
-    """Return CLI args (e.g. ['atlas', 'run', '--from-end', '--no-open']) of active atlas/discover task, or None."""
+    """Return CLI args (e.g. ['atlas', 'night']) of active atlas/discover task, or None."""
     if sys.platform == "win32":
         return None
     try:
-        r = subprocess.run(["pgrep", "-fl", r"dorico_bridge\.cli (atlas run|discover )"],
+        r = subprocess.run(["pgrep", "-fl", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize)|discover )"],
                            capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -608,6 +610,15 @@ def publish_host(www, host_name=None, atlas=None, port=DEFAULT_PORT, extra=None)
     running_args = detect_running_task()
     if running_args:
         save_last_task(running_args)
+    night_active = bool(running_args and len(running_args) >= 2 and running_args[0] == "atlas" and running_args[1] in ("night", "diff", "labels", "summarize"))
+    if night_active and not atlas_active:
+        mode = " ".join(running_args[:2])
+        state = "running"
+        for tid in ("atlas-summarize", "atlas-diff"):
+            tdata = _read_json(os.path.join(www, "tasks", tid + ".json")) or {}
+            if tdata.get("state") == "running":
+                now = tdata.get("note") or now or tid
+                break
     rec = {
         "host": hname,
         "source": "watcher",
@@ -785,7 +796,7 @@ def _stop_active_tasks(atlas, host_name, wait_sec=25.0):
         if not detect_running_task():
             return True
         time.sleep(0.5)
-    subprocess.run(["pkill", "-f", r"dorico_bridge\.cli (atlas run|discover )"], capture_output=True)
+    subprocess.run(["pkill", "-f", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize)|discover )"], capture_output=True)
     return not bool(detect_running_task())
 
 
@@ -861,6 +872,30 @@ def run_control_action(action, www, atlas=None, conf=None, host_name=None, port=
                 args = load_last_task()
                 pid, final_args = _launch_detached_task(args, repo, python_bin)
                 output = "started pid=%d (%s)" % (pid, " ".join(final_args))
+        elif action == "start_night":
+            running = detect_running_task()
+            if running and running[:2] == ["atlas", "night"]:
+                output = "already running: %s" % " ".join(running)
+            else:
+                if running:
+                    _stop_active_tasks(atlas, hname, wait_sec=20.0)
+                pid, final_args = _launch_detached_task(
+                    ["atlas", "night"], repo, python_bin, atlas_log=os.path.expanduser("~/atlas-night.log")
+                )
+                save_last_task(final_args)
+                output = "started night pipeline pid=%d (%s)" % (pid, " ".join(final_args))
+        elif action == "start_dialogs":
+            running = detect_running_task()
+            if running and running[:2] == ["discover", "dialogs"]:
+                output = "already running: %s" % " ".join(running)
+            else:
+                if running:
+                    _stop_active_tasks(atlas, hname, wait_sec=20.0)
+                pid, final_args = _launch_detached_task(
+                    ["discover", "dialogs"], repo, python_bin, atlas_log=os.path.expanduser("~/discover-dialogs.log")
+                )
+                save_last_task(final_args)
+                output = "started dialogs sweep pid=%d (%s)" % (pid, " ".join(final_args))
         elif action == "restart_task":
             args = detect_running_task() or load_last_task()
             save_last_task(args)
@@ -959,7 +994,7 @@ if (!preg_match('/^[A-Za-z0-9._-]+$/', $host)) {
     exit;
 }
 
-$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
+$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'start_night', 'start_dialogs', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
 $action = isset($_REQUEST['action']) && $_REQUEST['action'] !== '' ? $_REQUEST['action'] : 'screenshot';
 if (!in_array($action, $allowed, true)) {
     http_response_code(400);
@@ -1208,6 +1243,8 @@ function renderHosts(data) {
           (cs.busy ? 'Capturing...' : 'Capture screens') +
         '</button>' +
         '<button class="btn-warn" ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="update" onclick="runControl(this.dataset.host, this.dataset.action)">Update &amp; Continue</button>' +
+        '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="start_night" onclick="runControl(this.dataset.host, this.dataset.action)">Start Night (B1-B3)</button>' +
+        '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="start_dialogs" onclick="runControl(this.dataset.host, this.dataset.action)">Start Dialogs</button>' +
         '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="restart_task" onclick="runControl(this.dataset.host, this.dataset.action)">Restart task</button>' +
         '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="start_atlas" onclick="runControl(this.dataset.host, this.dataset.action)">Start Atlas</button>' +
         '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="stop_task" onclick="runControl(this.dataset.host, this.dataset.action)">Stop task</button>' +
@@ -1252,6 +1289,18 @@ function renderTasks(data) {
         '<div class="phases">' + phasesHtml + '</div>' +
         warns +
         '<div class="shot-status">Updated ' + esc(t.time) + (effDone !== t.done ? ' (includes active locked peer estimate)' : '') + '</div>' +
+      '</div>');
+    } else if (t.total > 0) {
+      const doneN = t.done || 0;
+      const pctN = t.pct != null ? t.pct : Math.round(1000 * doneN / t.total) / 10;
+      const remN = t.remaining != null ? t.remaining : Math.max(0, t.total - doneN);
+      const rateTxt = t.rate_per_min ? (t.rate_per_min + "/min") : "measuring...";
+      const etaTxt = t.eta_text ? ("ETA: " + t.eta_text + (t.eta_at ? " (finish ~" + t.eta_at + ")" : "")) : "";
+      cards.push('<div class="card" style="margin-bottom:14px">' +
+        '<div class="row"><span class="host-name">' + esc(t.title || t.id) + '</span><span class="badge ' + badgeClass(t) + '">' + doneN + ' / ' + t.total + ' (' + pctN + '%)</span></div>' +
+        '<div class="bar"><div style="width:' + pctN + '%"></div></div>' +
+        '<div class="shot-status">Host: <b>' + esc(t.host || "-") + '</b> · Remaining: <b>' + esc(remN) + '</b> · Speed: <b>' + esc(rateTxt) + '</b>' + (etaTxt ? ' · <b>' + esc(etaTxt) + '</b>' : '') + '</div>' +
+        '<div class="shot-status">' + esc(t.note || "") + (t.updated ? ' · Updated ' + esc(t.updated) : '') + '</div>' +
       '</div>');
     } else {
       cards.push('<div class="card" style="margin-bottom:14px">' +
@@ -1555,6 +1604,27 @@ class _HTTPServer(ThreadingHTTPServer):
         self.server_port = port
 
 
+def _try_remount_smb(www, log=print):
+    """Attempt to recover a stale /Volumes/kb SMB mount on macOS without blocking."""
+    if sys.platform != "darwin" or not str(www or "").startswith("/Volumes/kb"):
+        return False
+    log("SMB share unavailable (%s); attempting remount..." % www)
+    try:
+        subprocess.run(["diskutil", "unmount", "force", "/Volumes/kb"], capture_output=True, text=True, timeout=15)
+        time.sleep(1)
+        r = subprocess.run(
+            ["osascript", "-e", 'mount volume "smb://kb@192.168.50.3/kb"'],
+            capture_output=True, text=True, timeout=20,
+        )
+        time.sleep(1)
+        ok = os.path.isdir(www)
+        log("SMB remount %s (rc=%s)" % ("succeeded" if ok else "failed", r.returncode))
+        return ok
+    except (OSError, subprocess.SubprocessError) as e:
+        log("SMB remount error: %s" % e)
+        return False
+
+
 def watch(www, atlas=None, port=DEFAULT_PORT, interval=15.0, poll_interval=2.0, atlas_interval=60.0, host_name=None, log=print):
     """Run the cluster dashboard publisher and on-demand screenshot listener."""
     host_name = _safe_name(host_name or A.host())
@@ -1566,10 +1636,13 @@ def watch(www, atlas=None, port=DEFAULT_PORT, interval=15.0, poll_interval=2.0, 
     log("dashboard watching host=%s ip=%s port=%d www=%s atlas=%s" % (host_name, lan_ip(), port, www, atlas or "-"))
     last_pub = 0.0
     last_atlas = 0.0
+    smb_errors = 0
     try:
         while True:
             now = time.monotonic()
             try:
+                if not os.path.isdir(www):
+                    raise OSError("missing www dir: %s" % www)
                 with capture_lock:
                     meta = process_requests(www, host_name=host_name)
                     if meta is not None:
@@ -1580,8 +1653,13 @@ def watch(www, atlas=None, port=DEFAULT_PORT, interval=15.0, poll_interval=2.0, 
                     if cmd_res is not None:
                         log("control %s -> ok=%s (%s)" % (
                             cmd_res.get("action"), cmd_res.get("ok"), cmd_res.get("output") or ""))
+                smb_errors = 0
             except OSError as e:
-                log("request poll error: %s" % e)
+                smb_errors += 1
+                log("request poll error (%d): %s" % (smb_errors, e))
+                if smb_errors >= 3:
+                    smb_errors = 0
+                    _try_remount_smb(www, log=log)
             if now - last_pub >= interval:
                 last_pub = now
                 try:
@@ -1590,7 +1668,11 @@ def watch(www, atlas=None, port=DEFAULT_PORT, interval=15.0, poll_interval=2.0, 
                         publish_atlas(atlas, www)
                     publish_host(www, host_name=host_name, atlas=atlas, port=port)
                 except OSError as e:
-                    log("publish error: %s" % e)
+                    smb_errors += 1
+                    log("publish error (%d): %s" % (smb_errors, e))
+                    if smb_errors >= 3:
+                        smb_errors = 0
+                        _try_remount_smb(www, log=log)
             time.sleep(poll_interval)
     except KeyboardInterrupt:
         pass

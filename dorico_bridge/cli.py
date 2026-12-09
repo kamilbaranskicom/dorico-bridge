@@ -248,7 +248,10 @@ def main(argv=None):
     s = sub.add_parser("atlas", description="Options atlas: every engraving, layout and notation option set to a few "
                        "values through the Remote Control API, with a PDF of each result. Several computers share "
                        "one queue (stop and start any time).")
-    s.add_argument("action", choices=["queue", "run", "status", "stop", "report"])
+    s.add_argument("action", choices=["queue", "run", "status", "stop", "report", "diff", "labels", "summarize", "night"])
+    s.add_argument("--workers", type=int, help="diff: parallel worker processes")
+    s.add_argument("--model", default="qwen3:30b-a3b", help="summarize, night: Ollama model name")
+    s.add_argument("--batch", type=int, default=8, help="summarize, night: options per LLM batch")
     s.add_argument("--atlas", help="atlas folder (default: 'atlas' next to the shared folder of discover.json)")
     s.add_argument("--api", help="queue: folder with engraving.json, layout.json, notation.json (getoptions dumps; "
                    "default ATLAS/api)")
@@ -831,6 +834,34 @@ def _atlas(a):
         os.makedirs(os.path.join(root, "stop"), exist_ok=True)
         open(os.path.join(root, "stop", A.host()), "w").close()
         print("this computer stops after its current trial")
+    elif a.action in ("diff", "labels", "summarize", "night"):
+        import subprocess
+        import sys
+        from . import atlas_diff as AD
+        from . import atlas_labels as AL
+        from . import atlas_summarize as AS
+        from . import dashboard as DB
+        www = DB.www_dir(conf)
+        log = lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True)
+        awake = None
+        if a.action == "night" and sys.platform == "darwin":
+            try:
+                awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+            except OSError:
+                awake = None
+        try:
+            if a.action in ("diff", "night"):
+                AD.diff_atlas(root, www=www, workers=a.workers, log=log)
+            if a.action in ("labels", "night"):
+                AL.build_labels(root, www=www, log=log)
+            if a.action in ("summarize", "night"):
+                AS.summarize_atlas(root, www=www, model=a.model, batch_size=a.batch, log=log)
+        finally:
+            if awake is not None:
+                try:
+                    awake.terminate()
+                except OSError:
+                    pass
     else:
         from .live import DORICO_LOG, Hammerspoon
         from .setup import HS_DIR, REPO_DIR

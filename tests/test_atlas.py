@@ -56,6 +56,7 @@ class Atlas(unittest.TestCase):
         self.assertEqual(A.trial_values({"valueType": "kStaveUnit", "currentValue": "7/10"}), ["7/20", "7/5"])
         self.assertEqual(A.trial_values({"valueType": "kInt", "currentValue": "0"}), ["1", "5"])
         self.assertEqual(A.trial_values({"valueType": "kNoteheadSetEntityID", "currentValue": "3"}), [])
+        self.assertEqual(A.trial_values({"path": "customPlayerOrder", "valueType": "kStaveUnit", "currentValue": "0"}), [])
         self.assertEqual(A.set_command("engraving", "x.y", "kEnum", "k5", 231),
                          'Engrave.SetEngravingOptions?Dictionary=list: {string: "x.y"}\\, {string: "k5"}&OpenScoreID=231')
         self.assertIn("LayoutIDArray=list: {int: 0}", A.set_command("layout", "x", "kBool", "true", 1))

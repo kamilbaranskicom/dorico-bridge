@@ -28,6 +28,8 @@ LEASE_MIN = 20
 REOPEN_EVERY = 200          # trials on one copy before a fresh copy
 KINDS = {"engraving": "kEngraving", "layout": "kLayout", "notation": "kNotation"}
 SKIPPED_TYPES = ("EntityID", "kPositionOnStave", "kPun", "kIntervalDegree", "kOptionalValue")
+# Setting customPlayerOrder through SetOptions crashes Dorico 6.2.40.
+SKIPPED_PATHS = {"customPlayerOrder"}
 
 
 def host():
@@ -56,7 +58,7 @@ def trial_values(opt):
     """A few values worth trying for one option from getoptions: every other enum value, the other bool,
     half and double of a number (1 and 1/2 for zero), a sample string. [] = not tried (entity ids and the like)."""
     t, cur = opt.get("valueType", ""), str(opt.get("currentValue", ""))
-    if any(s in t for s in SKIPPED_TYPES):
+    if opt.get("path") in SKIPPED_PATHS or any(s in t for s in SKIPPED_TYPES):
         return []
     if t == "kEnum":
         return [v for v in opt.get("enumValues", []) if v != cur]

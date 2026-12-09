@@ -218,6 +218,35 @@ end
 -- Dialogs Dorico shows while it opens a project, and the answer the bridge gives everywhere. An answer keeps
 -- the project as it is and changes no preference ("Do not show this again" is never ticked). `text`: a plain,
 -- lowercase part of the dialog's text (nil: any dialog with that button).
+-- Fail-closed check for Dorico's auto-save recovery dialog: returns true only when every listed project
+-- name is an automated test/atlas copy (*.local-*, F##-*, A#-*, or containing "atlas").
+local function isTestProjectName(s)
+  return s:find("%.local%-") ~= nil or s:find("^[FA]%d+%-") ~= nil or s:lower():find("atlas", 1, true) ~= nil
+end
+local function onlyTestProjects(d)
+  if not d or not d.el then return false end
+  local names = {}
+  for _, e in ipairs(M.findAll(d.el, "AXStaticText", nil, 14, 400)) do
+    local v = (A(e, "AXValue") or A(e, "AXTitle") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local low = v:lower()
+    local isBoilerplate = v == ""
+      or low:find("dorico did not close", 1, true)
+      or low:find("auto-saved projects", 1, true)
+      or low:find("recover selected", 1, true)
+      or low == "recover projects" or low == "project" or low == "project name"
+      or low == "date" or low == "last modified" or low == "time" or low == "size"
+      or v:match("^%d[%d%s/:.,%-]+$") ~= nil
+      or v:match("^%d+%.?%d*%s*[KMG]?B$") ~= nil
+      or low:match("^today") ~= nil or low:match("^yesterday") ~= nil
+    if not isBoilerplate then names[#names + 1] = v end
+  end
+  if #names == 0 then return false end
+  for _, n in ipairs(names) do
+    if not isTestProjectName(n) then return false end
+  end
+  return true
+end
+
 M.openAnswers = {
   { button = "Do Not Activate" },                       -- "Activate playback?"
   { text = "earlier version", button = "OK" },          -- the project was saved by an earlier Dorico
@@ -228,6 +257,8 @@ M.openAnswers = {
   { text = "newer version", button = "OK" },            -- VST plugin patch created by a newer version
   { text = "kontakt", button = "OK" },                  -- Kontakt warning dialog during startup or project load
   { text = "essential component", button = "OK" },      -- missing HALion/playback content at Dorico startup
+  { text = "crash reports", button = "Don't Send" },    -- post-crash report prompt on restart
+  { text = "auto-saved projects can be recovered", button = "Discard All", check = onlyTestProjects },
 }
 
 local function isGlyph(t) return t == "" or t:find("^[\238\239]") ~= nil end      -- icon-font buttons
@@ -292,7 +323,7 @@ end
 local function answerFor(d, answers)
   local low = d.text:lower()
   for _, r in ipairs(answers) do
-    if not r.text or low:find(r.text:lower(), 1, true) then
+    if (not r.text or low:find(r.text:lower(), 1, true)) and (not r.check or r.check(d)) then
       for _, b in ipairs(d.buttons) do if b == r.button then return r end end
     end
   end

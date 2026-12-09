@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -77,7 +78,13 @@ def _process_running(name):
         return None
     try:
         r = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True, timeout=3)
-        return r.returncode == 0
+        if r.returncode == 0:
+            return True
+        if name == "Dorico":
+            r = subprocess.run(["pgrep", "-f", r"Dorico [0-9]+\.app/Contents/MacOS/Dorico"],
+                               capture_output=True, text=True, timeout=3)
+            return r.returncode == 0
+        return False
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -117,39 +124,35 @@ def capture_screens(www, host_name=None, screencapture_bin="/usr/sbin/screencapt
     monitors = list_monitors()
     captured = []
     errors = []
-    for idx in range(1, max_displays + 1):
-        fname = "display-%d.jpg" % idx
-        final_path = os.path.join(out_dir, fname)
-        tmp_path = os.path.join(out_dir, ".tmp-%d-%d.jpg" % (idx, os.getpid()))
-        try:
-            proc = run([screencapture_bin, "-x", "-t", "jpg", "-D", str(idx), tmp_path])
-        except (OSError, subprocess.SubprocessError) as e:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-            errors.append(str(e))
-            break
-        ok_file = os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0
-        if getattr(proc, "returncode", 1) != 0 or not ok_file:
-            if os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-            msg = ((getattr(proc, "stderr", "") or "") + " " + (getattr(proc, "stdout", "") or "")).strip()
-            if idx == 1 and msg:
-                errors.append(msg)
-            break
-        os.replace(tmp_path, final_path)
-        size = os.path.getsize(final_path)
-        mon = monitors[idx - 1] if idx - 1 < len(monitors) else {}
-        captured.append({
-            "index": idx,
-            "file": fname,
-            "url": "screens/%s/%s" % (host_name, fname),
-            "size": size,
-            "name": mon.get("name") or ("Display %d" % idx),
-            "resolution": mon.get("resolution") or "",
-        })
+    with tempfile.TemporaryDirectory(prefix="dorico-screens-") as tmpdir:
+        for idx in range(1, max_displays + 1):
+            fname = "display-%d.jpg" % idx
+            final_path = os.path.join(out_dir, fname)
+            tmp_path = os.path.join(tmpdir, fname)
+            try:
+                proc = run([screencapture_bin, "-x", "-t", "jpg", "-D", str(idx), tmp_path])
+            except (OSError, subprocess.SubprocessError) as e:
+                errors.append(str(e))
+                break
+            ok_file = os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0
+            if getattr(proc, "returncode", 1) != 0 or not ok_file:
+                msg = ((getattr(proc, "stderr", "") or "") + " " + (getattr(proc, "stdout", "") or "")).strip()
+                if idx == 1 and msg:
+                    errors.append(msg)
+                break
+            with open(tmp_path, "rb") as rf:
+                data = rf.read()
+            _atomic_write(final_path, data)
+            size = len(data)
+            mon = monitors[idx - 1] if idx - 1 < len(monitors) else {}
+            captured.append({
+                "index": idx,
+                "file": fname,
+                "url": "screens/%s/%s" % (host_name, fname),
+                "size": size,
+                "name": mon.get("name") or ("Display %d" % idx),
+                "resolution": mon.get("resolution") or "",
+            })
     for existing in os.listdir(out_dir):
         if existing.startswith(".") or not (existing.startswith("display-") and existing.endswith(".jpg")):
             continue
@@ -225,11 +228,11 @@ def seed_hosts_from_atlas(www, beats):
         _atomic_json(path, rec)
 
 
-def publish_atlas(atlas, www):
+def publish_atlas(atlas, www, progress=None):
     """Aggregate Options Atlas queue, results, and heartbeats into <www>/tasks/atlas.json."""
     if not atlas or not os.path.isdir(atlas):
         return None
-    by_phase, per, beats, warnings = A._collect_progress(atlas)
+    by_phase, per, beats, warnings = progress if progress is not None else A._collect_progress(atlas)
     phases = []
     total_all = 0
     done_all = 0
@@ -875,7 +878,7 @@ class _HTTPServer(ThreadingHTTPServer):
         self.server_port = port
 
 
-def watch(www, atlas=None, port=DEFAULT_PORT, interval=15.0, poll_interval=2.0, host_name=None, log=print):
+def watch(www, atlas=None, port=DEFAULT_PORT, interval=15.0, poll_interval=2.0, atlas_interval=60.0, host_name=None, log=print):
     """Run the cluster dashboard publisher and on-demand screenshot listener."""
     host_name = _safe_name(host_name or A.host())
     install_www(www)
@@ -885,6 +888,7 @@ def watch(www, atlas=None, port=DEFAULT_PORT, interval=15.0, poll_interval=2.0, 
     srv_thread.start()
     log("dashboard watching host=%s ip=%s port=%d www=%s atlas=%s" % (host_name, lan_ip(), port, www, atlas or "-"))
     last_pub = 0.0
+    last_atlas = 0.0
     try:
         while True:
             now = time.monotonic()
@@ -900,7 +904,8 @@ def watch(www, atlas=None, port=DEFAULT_PORT, interval=15.0, poll_interval=2.0, 
             if now - last_pub >= interval:
                 last_pub = now
                 try:
-                    if atlas and os.path.isdir(atlas):
+                    if atlas and os.path.isdir(atlas) and (now - last_atlas >= atlas_interval):
+                        last_atlas = now
                         publish_atlas(atlas, www)
                     publish_host(www, host_name=host_name, atlas=atlas, port=port)
                 except OSError as e:

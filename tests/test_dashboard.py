@@ -82,6 +82,14 @@ class TestDashboard(unittest.TestCase):
             self.assertEqual(h2["source"], "watcher")
             self.assertEqual(h2["ip"], "192.168.50.20")
 
+            # Passing precollected progress skips re-reading SMB files.
+            DB.publish_atlas(atlas, www, progress=({"layout": {"k3"}}, {("layout", "mac2"): {"k3": "set"}}, [], ["warn1"]))
+            with open(os.path.join(www, "tasks", "atlas.json"), encoding="utf-8") as f:
+                task2 = json.load(f)
+            self.assertEqual(task2["done"], 1)
+            self.assertEqual(task2["warnings"], ["warn1"])
+            self.assertEqual(task2["phases"][0]["phase"], "layout")
+
     def test_capture_screens_and_process_requests(self):
         with tempfile.TemporaryDirectory() as td:
             www = os.path.join(td, "www")

@@ -405,8 +405,8 @@ class Runner:
             pass
 
     def _beat_write(self, info):
-        with open(os.path.join(self.atlas, "heartbeat", self.me + ".json"), "w", encoding="utf-8") as f:
-            json.dump(dict(info, host=self.me, time=time.strftime("%Y-%m-%d %H:%M:%S")), f, ensure_ascii=False)
+        _atomic_write(os.path.join(self.atlas, "heartbeat", self.me + ".json"),
+                      json.dumps(dict(info, host=self.me, time=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False))
 
     def stop_requested(self):
         return os.path.exists(os.path.join(self.atlas, "stop", self.me))
@@ -428,16 +428,23 @@ class Runner:
 
     def _write_report(self, finished=None, current=None, mirror_atlas=True):
         html_path = None
+        progress = None
+        if self.report_dir or mirror_atlas:
+            try:
+                progress = _collect_progress(self.atlas)
+            except OSError as e:
+                self.log("report skipped (%s)" % e)
+                return None
         if self.report_dir:
             try:
                 html_path = write_report(self.atlas, out_dir=self.report_dir, finished=finished, current=current,
-                                         recent=self.recent, host_name=self.me)
+                                         recent=self.recent, host_name=self.me, progress=progress)
             except OSError as e:
                 self.log("report skipped (%s)" % e)
         if mirror_atlas:
             try:
                 p = write_report(self.atlas, out_dir=self.atlas, finished=finished, current=current,
-                                 recent=self.recent, host_name=self.me)
+                                 recent=self.recent, host_name=self.me, progress=progress)
                 html_path = html_path or p
             except OSError:
                 pass
@@ -445,7 +452,7 @@ class Runner:
                 from . import dashboard as DB
                 www = os.path.join(os.path.dirname(self.atlas.rstrip("/")), "www")
                 if os.path.isdir(www):
-                    DB.publish_atlas(self.atlas, www)
+                    DB.publish_atlas(self.atlas, www, progress=progress)
             except Exception:
                 pass
         return html_path
@@ -464,6 +471,7 @@ class Runner:
         if self.open_report and report_path:
             D.open_in_browser(report_path)
         awake = self._keep_awake() if todo else None
+        last_report = time.monotonic()
         try:
             for t in todo:
                 if self.stop_requested():
@@ -475,7 +483,7 @@ class Runner:
                 if t["key"] in done or not self.lease.take(t["key"]):
                     continue
                 self._beat(state="running", now=t["key"], done_here=n, left=len(todo) - n)
-                if n == 0 or t.get("fixture") != self.open_fixture:
+                if n == 0:
                     self._write_report(current=t["key"], mirror_atlas=False)
                 try:
                     rec = self.trial(t)
@@ -507,7 +515,9 @@ class Runner:
                 self.held = []
                 self.recent = ([rec] + self.recent)[:25]
                 self._beat(state="running", now=t["key"], done_here=n, left=len(todo) - n)
-                self._write_report(current=t["key"], mirror_atlas=(n % 10 == 0))
+                if n == 1 or n % 25 == 0 or (time.monotonic() - last_report) >= 30.0:
+                    last_report = time.monotonic()
+                    self._write_report(current=t["key"], mirror_atlas=True)
                 self.log("%d/%d %s: %s" % (n, len(todo), t["key"], rec.get("result")))
                 if done_keys_every(n):
                     try:
@@ -575,11 +585,11 @@ def _atomic_write(path, content):
     os.replace(tmp, path)
 
 
-def write_report(atlas, out_dir=None, finished=None, current=None, recent=None, host_name=None):
+def write_report(atlas, out_dir=None, finished=None, current=None, recent=None, host_name=None, progress=None):
     """Write live report.md and auto-refreshing report.html for Options Atlas; return path to report.html."""
     target = out_dir or atlas
     os.makedirs(target, exist_ok=True)
-    by_phase, per, beats, warnings = _collect_progress(atlas)
+    by_phase, per, beats, warnings = progress if progress is not None else _collect_progress(atlas)
     total_all = sum(len(keys) for keys in by_phase.values())
     done_all = 0
     phase_lines = []

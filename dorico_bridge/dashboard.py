@@ -3,6 +3,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -15,6 +16,131 @@ from . import discover as D
 
 DEFAULT_PORT = 18765
 HOST_STALE_SECONDS = 120
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LAST_TASK_FILE = os.path.join(D.DISCOVER_DIR, "last-task.json")
+CONTROL_ACTIONS = (
+    "screenshot",
+    "update",
+    "restart_task",
+    "start_atlas",
+    "stop_task",
+    "restart_dorico",
+    "reload_hs",
+    "reboot",
+)
+
+DEFAULT_PIPELINE = [
+    {
+        "id": "block-0-options-atlas",
+        "title": "Block 0: Options Atlas (engraving, layout, notation)",
+        "owner": "Mac #1 + Mac #2",
+        "needs_dorico": True,
+        "auto_next": True,
+        "status": "running",
+        "progress": "",
+        "eta": "",
+        "note": "Shared queue running on both Macs (~27.6k trials across F08 + A1..A6)",
+    },
+    {
+        "id": "block-1-atlas-diff",
+        "title": "Block 1: atlas diff (PDF -> PNG crops & visual diff)",
+        "owner": "Mac #2 (offline)",
+        "needs_dorico": False,
+        "auto_next": False,
+        "status": "planned",
+        "progress": "",
+        "eta": "",
+        "note": "Next step after or alongside Block 0; needs runner implementation",
+    },
+    {
+        "id": "block-2-merge-labels",
+        "title": "Block 2: Merge #48 UI labels & manual links",
+        "owner": "Claude / review",
+        "needs_dorico": False,
+        "auto_next": False,
+        "status": "planned",
+        "progress": "",
+        "eta": "",
+        "note": "Attach UI strings and manual links to every option path",
+    },
+    {
+        "id": "block-3-qwen-summaries",
+        "title": "Block 3: Nightly Qwen option summaries",
+        "owner": "Mac #2 (qwen3:30b)",
+        "needs_dorico": False,
+        "auto_next": False,
+        "status": "planned",
+        "progress": "",
+        "eta": "",
+        "note": "Batch summarize option changes per category offline",
+    },
+    {
+        "id": "block-4-select-primitive",
+        "title": "Block 4: Selection primitive select(...)",
+        "owner": "Mac #1 (Claude)",
+        "needs_dorico": True,
+        "auto_next": False,
+        "status": "planned",
+        "progress": "",
+        "eta": "",
+        "note": "Jump bar, filters, keyboard navigation, and accessibility",
+    },
+    {
+        "id": "block-5-properties-atlas",
+        "title": "Block 5: Properties panel atlas",
+        "owner": "Mac #1 + Mac #2",
+        "needs_dorico": True,
+        "auto_next": False,
+        "status": "planned",
+        "progress": "",
+        "eta": "",
+        "note": "Depends on Block 4 selection primitive",
+    },
+    {
+        "id": "block-6-popovers-atlas",
+        "title": "Block 6: Popovers grammar atlas",
+        "owner": "Mac #1 + Mac #2",
+        "needs_dorico": True,
+        "auto_next": False,
+        "status": "planned",
+        "progress": "",
+        "eta": "",
+        "note": "Depends on Block 4 selection primitive",
+    },
+    {
+        "id": "block-7-param-commands",
+        "title": "Block 7: Parameterized commands sweep (412)",
+        "owner": "Mac #1 + Mac #2",
+        "needs_dorico": True,
+        "auto_next": False,
+        "status": "planned",
+        "progress": "",
+        "eta": "",
+        "note": "Sweep commands with parameter values from getcommands/logs",
+    },
+    {
+        "id": "block-8-setup-workflows",
+        "title": "Block 8: Setup (players, instruments, layouts, flows)",
+        "owner": "Mac #1",
+        "needs_dorico": True,
+        "auto_next": False,
+        "status": "planned",
+        "progress": "",
+        "eta": "",
+        "note": "Setup.* commands and Instrument picker via accessibility",
+    },
+    {
+        "id": "block-9-recipes-exam",
+        "title": "Block 9: Arranger recipes & final MCP exam",
+        "owner": "Claude",
+        "needs_dorico": True,
+        "auto_next": False,
+        "status": "planned",
+        "progress": "",
+        "eta": "",
+        "note": "Verify ~120 arranger recipes and 30-task final exam",
+    },
+]
 
 
 def _atomic_write(path, content):
@@ -237,8 +363,86 @@ def seed_hosts_from_atlas(www, beats):
         _atomic_json(path, rec)
 
 
+def _format_duration(seconds):
+    if seconds is None:
+        return "calculating..."
+    if seconds <= 0:
+        return "done"
+    mins = max(1, int(round(seconds / 60.0)))
+    if mins < 60:
+        return "~%dm" % mins
+    return "~%dh %02dm" % (mins // 60, mins % 60)
+
+
+def _prune_samples(samples, now_epoch, latest_val, reset_on_drop=False):
+    pts = [list(p) for p in (samples or []) if isinstance(p, (list, tuple)) and len(p) == 2]
+    if reset_on_drop and pts and latest_val < pts[-1][1]:
+        pts = []
+    pts = [p for p in pts if (now_epoch - p[0]) <= 1800]
+    if not pts or (now_epoch - pts[-1][0]) >= 20 or latest_val != pts[-1][1]:
+        pts.append([now_epoch, latest_val])
+    return pts[-60:]
+
+
+def _rate_from_samples(samples):
+    if not samples or len(samples) < 2:
+        return None
+    t0, v0 = samples[0]
+    t1, v1 = samples[-1]
+    dt = t1 - t0
+    dv = v1 - v0
+    if dt < 20 or dv <= 0:
+        return None
+    return round(dv / (dt / 60.0), 1)
+
+
+def load_pipeline(www):
+    """Return ordered cluster pipeline stages from <www>/pipeline.json (or defaults)."""
+    path = os.path.join(www, "pipeline.json")
+    data = _read_json(path)
+    if isinstance(data, list) and data:
+        return data
+    if isinstance(data, dict) and isinstance(data.get("stages"), list):
+        return data["stages"]
+    return [dict(s) for s in DEFAULT_PIPELINE]
+
+
+def save_pipeline(www, stages):
+    path = os.path.join(www, "pipeline.json")
+    _atomic_json(path, list(stages))
+    return path
+
+
+def update_stage(www, stage_id, status=None, note=None, progress=None, eta=None, rate=None, auto_next=None):
+    """Update a single stage in <www>/pipeline.json and refresh manifest.json."""
+    stages = load_pipeline(www)
+    matched = False
+    for st in stages:
+        if st.get("id") == stage_id:
+            if status is not None:
+                st["status"] = status
+            if note is not None:
+                st["note"] = note
+            if progress is not None:
+                st["progress"] = progress
+            if eta is not None:
+                st["eta"] = eta
+            if rate is not None:
+                st["rate"] = rate
+            if auto_next is not None:
+                st["auto_next"] = bool(auto_next)
+            st["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            matched = True
+            break
+    if not matched:
+        raise ValueError("unknown stage id: %s" % stage_id)
+    save_pipeline(www, stages)
+    rebuild_manifest(www)
+    return stages
+
+
 def publish_atlas(atlas, www, progress=None):
-    """Aggregate Options Atlas queue, results, and heartbeats into <www>/tasks/atlas.json."""
+    """Aggregate Options Atlas queue, results, heartbeats, and ETA into <www>/tasks/atlas.json."""
     if not atlas or not os.path.isdir(atlas):
         return None
     by_phase, per, beats, warnings = progress if progress is not None else A._collect_progress(atlas)
@@ -262,21 +466,85 @@ def publish_atlas(atlas, www, progress=None):
             "pct": round(100.0 * len(done) / len(keys), 1) if keys else 0.0,
             "hosts": host_counts,
         })
+
+    # If a peer's jsonl was locked on SMB when reading progress, avoid undercounting its active run.
+    beat_by_host = {b.get("host"): b for b in beats if b.get("host")}
+    estimated_extra = 0
+    counted_locked = set()
+    for w in warnings:
+        if "cannot read " in w:
+            part = w.split("cannot read ", 1)[1].split(" now", 1)[0]
+            if "/" in part:
+                lh, lf = part.split("/", 1)
+                lphase = lf.split(".")[0]
+                if lh not in counted_locked and not per.get((lphase, lh)):
+                    counted_locked.add(lh)
+                    estimated_extra += int((beat_by_host.get(lh) or {}).get("done_here") or 0)
+    effective_done = min(total_all, done_all + estimated_extra) if total_all else done_all
+    remaining = max(0, total_all - effective_done)
+    eff_pct = round(100.0 * effective_done / total_all, 1) if total_all else 0.0
+
+    now_ep = int(time.time())
+    prev = _read_json(os.path.join(www, "tasks", "atlas.json")) or {}
+    history = _prune_samples(prev.get("history"), now_ep, effective_done, reset_on_drop=False)
+    prev_hh = prev.get("host_history") if isinstance(prev.get("host_history"), dict) else {}
+    host_history = {}
+    host_rates = {}
+    for b in beats:
+        h = b.get("host")
+        if not h or b.get("state") != "running":
+            continue
+        dh = int(b.get("done_here") or 0)
+        pts = _prune_samples(prev_hh.get(h), now_ep, dh, reset_on_drop=True)
+        host_history[h] = pts
+        r = _rate_from_samples(pts)
+        if r:
+            host_rates[h] = r
+
+    rate_per_min = round(sum(host_rates.values()), 1) if host_rates else (_rate_from_samples(history) or 0.0)
+    if remaining == 0 and total_all > 0:
+        eta_seconds = 0
+    elif rate_per_min > 0 and remaining > 0:
+        eta_seconds = int(round(remaining / (rate_per_min / 60.0)))
+    else:
+        eta_seconds = None
+    eta_text = _format_duration(eta_seconds)
+    eta_at = time.strftime("%Y-%m-%d %H:%M", time.localtime(now_ep + eta_seconds)) if eta_seconds else ""
+
     payload = {
         "id": "atlas",
         "title": "Options Atlas",
         "kind": "atlas",
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "epoch": int(time.time()),
+        "epoch": now_ep,
         "total": total_all,
         "done": done_all,
-        "pct": round(100.0 * done_all / total_all, 1) if total_all else 0.0,
+        "effective_done": effective_done,
+        "remaining": remaining,
+        "pct": eff_pct,
+        "rate_per_min": rate_per_min,
+        "host_rates": host_rates,
+        "eta_seconds": eta_seconds,
+        "eta_text": eta_text,
+        "eta_at": eta_at,
+        "history": history,
+        "host_history": host_history,
         "phases": phases,
         "beats": beats,
         "warnings": warnings,
     }
     path = publish_task(www, "atlas", payload)
     seed_hosts_from_atlas(www, beats)
+    stages = load_pipeline(www)
+    for st in stages:
+        if st.get("id") == "block-0-options-atlas":
+            st["status"] = "done" if (total_all > 0 and remaining == 0) else "running"
+            st["progress"] = "%d / %d (%.1f%%)" % (effective_done, total_all, eff_pct)
+            st["eta"] = eta_text + (" (at %s)" % eta_at if eta_at else "")
+            st["rate"] = "%.1f trials/min" % rate_per_min if rate_per_min else ""
+            st["updated"] = payload["time"]
+            break
+    save_pipeline(www, stages)
     rebuild_manifest(www)
     return path
 
@@ -285,6 +553,42 @@ def _best_atlas_heartbeat(atlas, host_name):
     if not atlas:
         return {}
     return _read_json(os.path.join(atlas, "heartbeat", host_name + ".json")) or {}
+
+
+def detect_running_task():
+    """Return CLI args (e.g. ['atlas', 'run', '--from-end', '--no-open']) of active atlas/discover task, or None."""
+    if sys.platform == "win32":
+        return None
+    try:
+        r = subprocess.run(["pgrep", "-fl", r"dorico_bridge\.cli (atlas run|discover )"],
+                           capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    for line in r.stdout.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) < 2:
+            continue
+        tokens = parts[1].split()
+        for i, tok in enumerate(tokens):
+            if tok in ("atlas", "discover") and i + 1 < len(tokens):
+                return tokens[i:]
+    return None
+
+
+def save_last_task(args):
+    if not args:
+        return
+    _atomic_json(LAST_TASK_FILE, {"args": list(args), "time": time.strftime("%Y-%m-%d %H:%M:%S")})
+
+
+def load_last_task():
+    data = _read_json(LAST_TASK_FILE) or {}
+    args = data.get("args")
+    if isinstance(args, list) and args:
+        return list(args)
+    return ["atlas", "run", "--no-open"]
 
 
 def publish_host(www, host_name=None, atlas=None, port=DEFAULT_PORT, extra=None):
@@ -298,6 +602,12 @@ def publish_host(www, host_name=None, atlas=None, port=DEFAULT_PORT, extra=None)
     now = hb.get("now") if atlas_active else (st.get("note") or hb.get("now") or "")
     monitors = list_monitors()
     screens_meta = _read_json(os.path.join(www, "screens", hname, "meta.json"))
+    existing_host = _read_json(os.path.join(www, "hosts", hname + ".json")) or {}
+    atlas_task = _read_json(os.path.join(www, "tasks", "atlas.json")) or {}
+    host_rate = (atlas_task.get("host_rates") or {}).get(hname)
+    running_args = detect_running_task()
+    if running_args:
+        save_last_task(running_args)
     rec = {
         "host": hname,
         "source": "watcher",
@@ -309,8 +619,11 @@ def publish_host(www, host_name=None, atlas=None, port=DEFAULT_PORT, extra=None)
         "now": now,
         "done_here": hb.get("done_here", 0),
         "left": hb.get("left", 0),
+        "rate_per_min": host_rate,
         "why": hb.get("why") or "",
         "atlas_time": hb.get("time") or "",
+        "running_task": running_args,
+        "last_command": existing_host.get("last_command"),
         "discover": {
             "mode": st.get("mode") or "",
             "state": st.get("state") or "",
@@ -419,6 +732,7 @@ def rebuild_manifest(www):
         "hosts": hosts,
         "tasks": tasks,
         "screens": screens,
+        "pipeline": load_pipeline(www),
     }
     path = os.path.join(www, "manifest.json")
     _atomic_json(path, manifest)
@@ -443,6 +757,197 @@ def process_requests(www, host_name=None, screencapture_bin="/usr/sbin/screencap
     return meta
 
 
+def _record_command(www, host_name, cmd_res):
+    hname = _safe_name(host_name or A.host())
+    path = os.path.join(www, "hosts", hname + ".json")
+    rec = _read_json(path) or {"host": hname, "source": "watcher"}
+    rec["last_command"] = {
+        "action": cmd_res.get("action"),
+        "ok": bool(cmd_res.get("ok")),
+        "output": (cmd_res.get("output") or cmd_res.get("error") or "")[:300],
+        "time": cmd_res.get("time") or time.strftime("%Y-%m-%d %H:%M:%S"),
+        "epoch": int(time.time()),
+    }
+    _atomic_json(path, rec)
+    try:
+        rebuild_manifest(www)
+    except OSError:
+        pass
+
+
+def _stop_active_tasks(atlas, host_name, wait_sec=25.0):
+    if atlas and os.path.isdir(atlas):
+        os.makedirs(os.path.join(atlas, "stop"), exist_ok=True)
+        _atomic_write(os.path.join(atlas, "stop", host_name), time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
+    D.stop_current()
+    deadline = time.monotonic() + wait_sec
+    while time.monotonic() < deadline:
+        if not detect_running_task():
+            return True
+        time.sleep(0.5)
+    subprocess.run(["pkill", "-f", r"dorico_bridge\.cli (atlas run|discover )"], capture_output=True)
+    return not bool(detect_running_task())
+
+
+def _launch_detached_task(args, repo, python_bin, atlas_log=None):
+    launch_args = list(args)
+    if len(launch_args) >= 2 and launch_args[:2] == ["atlas", "run"] and "--no-open" not in launch_args:
+        launch_args.append("--no-open")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = repo
+    env["PYTHONUNBUFFERED"] = "1"
+    log_path = atlas_log or os.path.expanduser("~/atlas-run.log")
+    with open(log_path, "a", encoding="utf-8") as lf:
+        p = subprocess.Popen(
+            [python_bin, "-m", "dorico_bridge.cli"] + launch_args,
+            cwd=repo,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=lf,
+            stderr=lf,
+            start_new_session=True,
+        )
+    return p.pid, launch_args
+
+
+def run_control_action(action, www, atlas=None, conf=None, host_name=None, port=DEFAULT_PORT,
+                       detach_watcher_restart=True, runner=None):
+    """Execute one allowlisted remote-control action on this host and record the result."""
+    hname = _safe_name(host_name or A.host())
+    now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+    if action not in CONTROL_ACTIONS:
+        res = {"ok": False, "host": hname, "action": action, "error": "unsupported action", "output": "", "time": now_str}
+        return res
+
+    if action == "screenshot":
+        meta = capture_screens(www, host_name=hname, runner=runner)
+        res = {
+            "ok": bool(meta.get("ok")),
+            "host": hname,
+            "action": action,
+            "output": "captured %d screen(s)" % meta.get("count", 0) if meta.get("ok") else (meta.get("error") or "capture failed"),
+            "meta": meta,
+            "time": now_str,
+        }
+        try:
+            _record_command(www, hname, res)
+        except OSError:
+            pass
+        return res
+
+    conf = conf or D.load_config() or {}
+    repo = conf.get("pythonpath") or REPO_DIR
+    python_bin = conf.get("python") or sys.executable
+    hs_base = conf.get("hs_base") or os.path.expanduser("~/.dorico-bridge/hs")
+    atlas = atlas or A.atlas_dir(conf)
+    run_cmd = runner or (lambda cmd, cwd=None: subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60))
+
+    ok = True
+    output = ""
+    try:
+        if action == "stop_task":
+            stopped = _stop_active_tasks(atlas, hname, wait_sec=20.0)
+            output = "stopped task cleanly" if stopped else "stop signal sent"
+        elif action == "start_atlas":
+            running = detect_running_task()
+            if running:
+                output = "already running: %s" % " ".join(running)
+            else:
+                if atlas:
+                    try:
+                        os.remove(os.path.join(atlas, "stop", hname))
+                    except OSError:
+                        pass
+                args = load_last_task()
+                pid, final_args = _launch_detached_task(args, repo, python_bin)
+                output = "started pid=%d (%s)" % (pid, " ".join(final_args))
+        elif action == "restart_task":
+            args = detect_running_task() or load_last_task()
+            save_last_task(args)
+            _stop_active_tasks(atlas, hname, wait_sec=20.0)
+            if atlas:
+                try:
+                    os.remove(os.path.join(atlas, "stop", hname))
+                except OSError:
+                    pass
+            pid, final_args = _launch_detached_task(args, repo, python_bin)
+            output = "restarted pid=%d (%s)" % (pid, " ".join(final_args))
+        elif action == "reload_hs":
+            os.makedirs(hs_base, exist_ok=True)
+            _atomic_write(os.path.join(hs_base, "_reload.req"), now_str + "\n")
+            output = "requested Hammerspoon reload"
+        elif action == "restart_dorico":
+            run_cmd(["osascript", "-e", 'tell application "Dorico 6" to quit'])
+            time.sleep(3)
+            run_cmd(["pkill", "-f", r"Dorico [0-9]+\.app/Contents/MacOS/Dorico"])
+            time.sleep(1)
+            r = run_cmd(["open", "-a", "Dorico 6"])
+            ok = getattr(r, "returncode", 0) == 0
+            output = "restarted Dorico 6" if ok else ((getattr(r, "stderr", "") or "failed to open Dorico 6").strip())
+        elif action == "reboot":
+            r = run_cmd(["osascript", "-e", 'tell application "System Events" to restart'])
+            ok = getattr(r, "returncode", 0) == 0
+            output = "reboot requested" if ok else ((getattr(r, "stderr", "") or "reboot failed").strip())
+        elif action == "update":
+            running = detect_running_task()
+            if running:
+                save_last_task(running)
+            r = run_cmd(["git", "pull", "--rebase", "--autostash", "origin", "dev"], cwd=repo)
+            rc = getattr(r, "returncode", 1)
+            git_out = ((getattr(r, "stdout", "") or "") + " " + (getattr(r, "stderr", "") or "")).strip()
+            ok = rc == 0
+            notes = ["git: " + (git_out.splitlines()[-1] if git_out else ("ok" if ok else "failed"))]
+            os.makedirs(hs_base, exist_ok=True)
+            _atomic_write(os.path.join(hs_base, "_reload.req"), now_str + "\n")
+            notes.append("hs reload queued")
+            if running:
+                _stop_active_tasks(atlas, hname, wait_sec=20.0)
+                if atlas:
+                    try:
+                        os.remove(os.path.join(atlas, "stop", hname))
+                    except OSError:
+                        pass
+                pid, final_args = _launch_detached_task(running, repo, python_bin)
+                notes.append("restarted task pid=%d (%s)" % (pid, " ".join(final_args)))
+            if detach_watcher_restart and ok:
+                watch_log = os.path.expanduser("~/dashboard-watch.log")
+                cmd_line = (
+                    "sleep 2; pkill -f 'dorico_bridge\\.cli [d]ashboard watch' || true; sleep 1; "
+                    "PYTHONPATH=%s PYTHONUNBUFFERED=1 nohup %s -m dorico_bridge.cli dashboard watch "
+                    "--www %s --port %d >> %s 2>&1 < /dev/null &"
+                ) % (shlex.quote(repo), shlex.quote(python_bin), shlex.quote(www), int(port), shlex.quote(watch_log))
+                subprocess.Popen(["/bin/sh", "-c", cmd_line], cwd=repo, start_new_session=True)
+                notes.append("watcher restart scheduled")
+            output = "; ".join(notes)
+    except Exception as e:  # noqa: BLE001
+        ok = False
+        output = str(e)[:300]
+
+    res = {"ok": ok, "host": hname, "action": action, "output": output, "time": now_str}
+    try:
+        _record_command(www, hname, res)
+    except OSError:
+        pass
+    return res
+
+
+def process_commands(www, host_name=None, atlas=None, port=DEFAULT_PORT, runner=None):
+    """If <www>/requests/<host>.cmd.json exists, clear it and run the allowlisted control action."""
+    hname = _safe_name(host_name or A.host())
+    cmd_path = os.path.join(www, "requests", hname + ".cmd.json")
+    if not os.path.isfile(cmd_path):
+        return None
+    data = _read_json(cmd_path)
+    try:
+        os.unlink(cmd_path)
+    except OSError:
+        return None
+    action = data.get("action") if isinstance(data, dict) else ""
+    return run_control_action(
+        action, www, atlas=atlas, host_name=hname, port=port, detach_watcher_restart=True, runner=runner
+    )
+
+
 _REQUEST_PHP = """<?php
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -454,18 +959,26 @@ if (!preg_match('/^[A-Za-z0-9._-]+$/', $host)) {
     exit;
 }
 
+$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
+$action = isset($_REQUEST['action']) && $_REQUEST['action'] !== '' ? $_REQUEST['action'] : 'screenshot';
+if (!in_array($action, $allowed, true)) {
+    http_response_code(400);
+    echo json_encode(array('ok' => false, 'error' => 'unsupported action'));
+    exit;
+}
+
 $reqDir = __DIR__ . '/requests';
 if (!is_dir($reqDir)) {
     @mkdir($reqDir, 0777, true);
 }
-$reqFile = $reqDir . '/' . $host . '.req';
-$payload = json_encode(array('host' => $host, 'requested_at' => time(), 'source' => 'web')) . "\\n";
-if (@file_put_contents($reqFile, $payload) === false) {
+$payload = json_encode(array('host' => $host, 'action' => $action, 'requested_at' => time(), 'source' => 'web')) . "\\n";
+$target = $action === 'screenshot' ? ($reqDir . '/' . $host . '.req') : ($reqDir . '/' . $host . '.cmd.json');
+if (@file_put_contents($target, $payload) === false) {
     http_response_code(500);
     echo json_encode(array('ok' => false, 'error' => 'cannot write request file'));
     exit;
 }
-echo json_encode(array('ok' => true, 'host' => $host, 'time' => date('Y-m-d H:i:s'), 'epoch' => time()));
+echo json_encode(array('ok' => true, 'host' => $host, 'action' => $action, 'time' => date('Y-m-d H:i:s'), 'epoch' => time()));
 """
 
 
@@ -556,6 +1069,14 @@ _INDEX_HTML = """<!doctype html>
   button:hover { border-color: var(--accent); color: #fff; }
   button:disabled { opacity: 0.55; cursor: wait; }
   .btn-primary { background: rgba(90,169,255,0.16); border-color: rgba(90,169,255,0.45); color: #cbe4ff; }
+  .btn-warn { background: rgba(247,185,85,0.14); border-color: rgba(247,185,85,0.45); color: #fde2ad; }
+  .btn-danger { background: rgba(255,107,107,0.14); border-color: rgba(255,107,107,0.45); color: #ffc5c5; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .actions button { font-size: 12px; padding: 5px 9px; }
+  .pipe-table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 13px; }
+  .pipe-table th, .pipe-table td { padding: 9px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  .pipe-table th { color: var(--muted); font-weight: 600; background: var(--panel2); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .pipe-table tr:last-child td { border-bottom: none; }
   .shot-status { font-size: 12px; color: var(--muted); min-height: 18px; }
   .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 4px; }
   .shot-tile {
@@ -599,6 +1120,10 @@ _INDEX_HTML = """<!doctype html>
     <h2>Discovery Tasks</h2>
     <div id="tasks"></div>
   </section>
+  <section>
+    <h2>Pipeline / Next Steps (Blocks 0–9)</h2>
+    <div id="pipeline"></div>
+  </section>
 </main>
 <div id="modal" class="modal" onclick="this.classList.remove('open')">
   <img id="modal-img" src="" alt="Full monitor screenshot">
@@ -606,6 +1131,7 @@ _INDEX_HTML = """<!doctype html>
 <script>
 let manifest = null;
 const captureState = {};
+const controlState = {};
 
 function esc(s) {
   return String(s == null ? "" : s)
@@ -650,30 +1176,46 @@ function renderHosts(data) {
     box.innerHTML = '<div class="card">No hosts registered yet. Run <code>dorico-bridge dashboard watch</code> on a Mac.</div>';
     return;
   }
+  const atlasTask = (data.tasks && data.tasks.atlas) || {};
+  const atlasHostRates = atlasTask.host_rates || {};
   box.innerHTML = hosts.map(h => {
     const cls = badgeClass(h);
     const label = (h.stale && h.state === "running") ? "stale" : (h.state || "idle");
     const cs = captureState[h.host] || {};
+    const cmdSt = controlState[h.host] || {};
     const meta = cs.meta || (data.screens && data.screens[h.host]);
     const mons = (h.monitors || []).map(m => m.name + (m.resolution ? " (" + m.resolution + ")" : "")).join(", ");
     const stats = h.discover && h.discover.stats ? JSON.stringify(h.discover.stats) : "";
+    const rate = h.rate_per_min || atlasHostRates[h.host] || 0;
+    const rateTxt = rate ? (rate + " trials/min") : "";
+    const lastCmd = h.last_command;
+    const lastCmdTxt = lastCmd ? (lastCmd.action + " · " + (lastCmd.ok ? "ok" : "err") + " · " + lastCmd.time + (lastCmd.output ? " (" + lastCmd.output + ")" : "")) : "";
     return '<div class="card">' +
       '<div class="row"><span class="host-name">' + esc(h.host) + '</span><span class="badge ' + cls + '">' + esc(label) + '</span></div>' +
       '<div class="kv">' +
-        '<span>Mode</span><b>' + esc(h.mode || "-") + '</b>' +
+        '<span>Mode</span><b>' + esc(h.mode || "-") + (rateTxt ? ' · ' + esc(rateTxt) : '') + '</b>' +
         '<span>Current</span><b>' + esc(h.now || h.why || "-") + '</b>' +
         '<span>Progress</span><b>' + esc((h.done_here || 0) + ' done' + (h.left ? ', ' + h.left + ' left' : '')) + '</b>' +
         '<span>IP / Port</span><b>' + esc((h.ip || "-") + (h.port ? ":" + h.port : "")) + '</b>' +
         '<span>Dorico</span><b>' + esc(h.dorico_running === true ? "running" : (h.dorico_running === false ? "not running" : "-")) + '</b>' +
         '<span>Monitors</span><b>' + esc(mons || ((h.monitors && h.monitors.length) ? h.monitors.length : "-")) + '</b>' +
         (stats ? '<span>Stats</span><b>' + esc(stats) + '</b>' : '') +
+        (lastCmdTxt ? '<span>Last cmd</span><b>' + esc(lastCmdTxt) + '</b>' : '') +
         '<span>Last seen</span><b>' + esc(h.time || "-") + (h.epoch ? ' (' + ago(h.epoch) + ')' : '') + '</b>' +
       '</div>' +
-      '<div class="row">' +
+      '<div class="actions">' +
         '<button class="btn-primary" ' + (cs.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" onclick="requestScreens(this.dataset.host)">' +
-          (cs.busy ? 'Capturing monitors...' : 'Capture screens (on demand)') +
+          (cs.busy ? 'Capturing...' : 'Capture screens') +
         '</button>' +
+        '<button class="btn-warn" ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="update" onclick="runControl(this.dataset.host, this.dataset.action)">Update &amp; Continue</button>' +
+        '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="restart_task" onclick="runControl(this.dataset.host, this.dataset.action)">Restart task</button>' +
+        '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="start_atlas" onclick="runControl(this.dataset.host, this.dataset.action)">Start Atlas</button>' +
+        '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="stop_task" onclick="runControl(this.dataset.host, this.dataset.action)">Stop task</button>' +
+        '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="restart_dorico" onclick="runControl(this.dataset.host, this.dataset.action)">Restart Dorico</button>' +
+        '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="reload_hs" onclick="runControl(this.dataset.host, this.dataset.action)">Reload HS</button>' +
+        '<button class="btn-danger" ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="reboot" onclick="runControl(this.dataset.host, this.dataset.action)">Reboot Mac</button>' +
       '</div>' +
+      (cmdSt.status ? '<div class="shot-status">' + esc(cmdSt.status) + '</div>' : '') +
       (cs.status ? '<div class="shot-status">' + esc(cs.status) + '</div>' : '') +
       renderShots(h.host, meta) +
     '</div>';
@@ -690,6 +1232,10 @@ function renderTasks(data) {
   const cards = [];
   for (const t of tasks) {
     if (t.kind === "atlas") {
+      const effDone = t.effective_done != null ? t.effective_done : t.done;
+      const rem = t.remaining != null ? t.remaining : Math.max(0, (t.total || 0) - effDone);
+      const rateTxt = t.rate_per_min ? (t.rate_per_min + " trials/min") : "measuring...";
+      const etaTxt = t.eta_text ? ("ETA: " + t.eta_text + (t.eta_at ? " (finish ~" + t.eta_at + ")" : "")) : "";
       const phasesHtml = (t.phases || []).map(p => {
         const perHost = Object.entries(p.hosts || {}).map(([k, v]) => k + ": " + v).join(" · ");
         return '<div class="phase-box">' +
@@ -700,11 +1246,12 @@ function renderTasks(data) {
       }).join("");
       const warns = (t.warnings || []).map(w => '<div class="warn">' + esc(w) + '</div>').join("");
       cards.push('<div class="card" style="margin-bottom:14px">' +
-        '<div class="row"><span class="host-name">' + esc(t.title || "Options Atlas") + '</span><span class="badge running">' + t.done + ' / ' + t.total + ' (' + t.pct + '%)</span></div>' +
+        '<div class="row"><span class="host-name">' + esc(t.title || "Options Atlas") + '</span><span class="badge running">' + effDone + ' / ' + t.total + ' (' + t.pct + '%)</span></div>' +
         '<div class="bar"><div style="width:' + t.pct + '%"></div></div>' +
+        '<div class="shot-status">Remaining: <b>' + esc(rem) + '</b> · Speed: <b>' + esc(rateTxt) + '</b>' + (etaTxt ? ' · <b>' + esc(etaTxt) + '</b>' : '') + '</div>' +
         '<div class="phases">' + phasesHtml + '</div>' +
         warns +
-        '<div class="shot-status">Updated ' + esc(t.time) + '</div>' +
+        '<div class="shot-status">Updated ' + esc(t.time) + (effDone !== t.done ? ' (includes active locked peer estimate)' : '') + '</div>' +
       '</div>');
     } else {
       cards.push('<div class="card" style="margin-bottom:14px">' +
@@ -720,6 +1267,28 @@ function renderTasks(data) {
     }
   }
   box.innerHTML = cards.join("");
+}
+
+function renderPipeline(data) {
+  const box = document.getElementById("pipeline");
+  const stages = data.pipeline || [];
+  if (!stages.length) {
+    box.innerHTML = '<div class="card">Pipeline not initialized yet.</div>';
+    return;
+  }
+  const rows = stages.map(s => {
+    const cls = badgeClass({ state: s.status });
+    const modeTag = s.auto_next ? '<span class="badge running">Auto</span>' : '<span class="badge idle">Manual / Needs code</span>';
+    return '<tr>' +
+      '<td><b>' + esc(s.title) + '</b><div style="font-size:12px;color:var(--muted)">' + esc(s.note || "") + '</div></td>' +
+      '<td>' + esc(s.owner || "-") + '</td>' +
+      '<td>' + (s.needs_dorico ? 'Yes' : 'No (offline)') + '</td>' +
+      '<td>' + modeTag + '</td>' +
+      '<td><span class="badge ' + cls + '">' + esc(s.status || "planned") + '</span></td>' +
+      '<td>' + esc([s.progress, s.rate, s.eta].filter(Boolean).join(" · ") || "-") + '</td>' +
+    '</tr>';
+  }).join("");
+  box.innerHTML = '<table class="pipe-table"><thead><tr><th>Block</th><th>Owner</th><th>Dorico</th><th>Transition</th><th>Status</th><th>Progress / ETA</th></tr></thead><tbody>' + rows + '</tbody></table>';
 }
 
 async function requestScreens(hostName) {
@@ -785,6 +1354,72 @@ async function requestScreens(hostName) {
   if (manifest) renderHosts(manifest);
 }
 
+async function runControl(hostName, action) {
+  if (action === "reboot" && !window.confirm("Reboot " + hostName + "? This will interrupt any local Dorico run.")) {
+    return;
+  }
+  const hostObj = ((manifest && manifest.hosts) || []).find(h => h.host === hostName);
+  const prevEpoch = (hostObj && hostObj.last_command && hostObj.last_command.epoch) || 0;
+  controlState[hostName] = { busy: true, status: "Sending " + action + " to " + hostName + "..." };
+  if (manifest) renderHosts(manifest);
+
+  let queuedViaPhp = false;
+  try {
+    const res = await fetch("request.php?host=" + encodeURIComponent(hostName) + "&action=" + encodeURIComponent(action), { method: "POST" });
+    if (res.ok) {
+      const js = await res.json();
+      if (js && js.ok) queuedViaPhp = true;
+    }
+  } catch (e) {}
+
+  if (queuedViaPhp) {
+    controlState[hostName].status = "Queued " + action + "; waiting for " + hostName + "...";
+    if (manifest) renderHosts(manifest);
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 1200));
+      try {
+        const hr = await fetch("hosts/" + encodeURIComponent(hostName) + ".json?t=" + Date.now(), { cache: "no-store" });
+        if (hr.ok) {
+          const hdata = await hr.json();
+          const lc = hdata && hdata.last_command;
+          if (lc && lc.epoch && lc.epoch > prevEpoch && lc.action === action) {
+            controlState[hostName] = {
+              busy: false,
+              status: (lc.ok ? "Done (" : "Failed (") + lc.time + "): " + (lc.output || "ok"),
+            };
+            await refreshManifest();
+            return;
+          }
+        }
+      } catch (e) {}
+    }
+    controlState[hostName] = { busy: false, status: "Command queued; check host status shortly." };
+    if (manifest) renderHosts(manifest);
+    return;
+  }
+
+  if (hostObj && hostObj.ip && hostObj.port) {
+    try {
+      const dr = await fetch("http://" + hostObj.ip + ":" + hostObj.port + "/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: action }),
+      });
+      const res = await dr.json();
+      controlState[hostName] = {
+        busy: false,
+        status: (res.ok ? "Done (" : "Failed (") + action + "): " + (res.output || res.error || "ok"),
+      };
+      await refreshManifest();
+      return;
+    } catch (e) {}
+  }
+
+  controlState[hostName] = { busy: false, status: "Could not reach request.php or " + hostName + " control endpoint." };
+  if (manifest) renderHosts(manifest);
+}
+
 function openModal(src) {
   document.getElementById("modal-img").src = src;
   document.getElementById("modal").classList.add("open");
@@ -797,10 +1432,13 @@ async function refreshManifest() {
     manifest = await r.json();
     const hosts = manifest.hosts || [];
     const running = hosts.filter(h => h.state === "running" && !h.stale).length;
-    document.getElementById("summary").textContent = hosts.length + " host(s), " + running + " active";
+    const atlas = manifest.tasks && manifest.tasks.atlas;
+    const etaPart = atlas && atlas.eta_text ? (" · Atlas ETA: " + atlas.eta_text) : "";
+    document.getElementById("summary").textContent = hosts.length + " host(s), " + running + " active" + etaPart;
     document.getElementById("updated").textContent = "Manifest: " + (manifest.generated_at || "-");
     renderHosts(manifest);
     renderTasks(manifest);
+    renderPipeline(manifest);
   } catch (e) {
     document.getElementById("summary").textContent = "Waiting for manifest.json (" + e.message + ")";
   }
@@ -830,6 +1468,8 @@ def install_www(www):
         except OSError:
             pass
         _atomic_write(target, raw)
+    if not os.path.exists(os.path.join(www, "pipeline.json")):
+        save_pipeline(www, [dict(s) for s in DEFAULT_PIPELINE])
     manifest = os.path.join(www, "manifest.json")
     if not os.path.exists(manifest):
         rebuild_manifest(www)
@@ -853,6 +1493,16 @@ def _make_handler(www, host_name, atlas, port, capture_lock):
             self.end_headers()
             self.wfile.write(body)
 
+        def _read_json_body(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(min(length, 65536))
+            try:
+                return json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return {}
+
         def do_OPTIONS(self):  # noqa: N802
             self.send_response(204)
             self._cors()
@@ -866,15 +1516,25 @@ def _make_handler(www, host_name, atlas, port, capture_lock):
             return self._json(404, {"ok": False, "error": "not found"})
 
         def do_POST(self):  # noqa: N802
-            if not self.path.startswith("/screenshot"):
-                return self._json(404, {"ok": False, "error": "not found"})
-            with capture_lock:
-                meta = capture_screens(www, host_name=host_name)
-                try:
-                    publish_host(www, host_name=host_name, atlas=atlas, port=port)
-                except OSError:
-                    pass
-            return self._json(200 if meta.get("ok") else 500, meta)
+            if self.path.startswith("/screenshot"):
+                with capture_lock:
+                    meta = capture_screens(www, host_name=host_name)
+                    try:
+                        publish_host(www, host_name=host_name, atlas=atlas, port=port)
+                    except OSError:
+                        pass
+                return self._json(200 if meta.get("ok") else 500, meta)
+            if self.path.startswith("/control"):
+                body = self._read_json_body()
+                action = body.get("action") or ""
+                if not action and "action=" in self.path:
+                    action = self.path.split("action=", 1)[1].split("&", 1)[0]
+                if action not in CONTROL_ACTIONS:
+                    return self._json(400, {"ok": False, "action": action, "error": "unsupported action"})
+                with capture_lock:
+                    res = run_control_action(action, www, atlas=atlas, host_name=host_name, port=port)
+                return self._json(200 if res.get("ok") else 500, res)
+            return self._json(404, {"ok": False, "error": "not found"})
 
         def log_message(self, fmt, *args):
             return
@@ -916,6 +1576,10 @@ def watch(www, atlas=None, port=DEFAULT_PORT, interval=15.0, poll_interval=2.0, 
                         log("captured %d screen(s) on request (ok=%s%s)" % (
                             meta.get("count", 0), meta.get("ok"),
                             ", err=" + meta["error"] if meta.get("error") else ""))
+                    cmd_res = process_commands(www, host_name=host_name, atlas=atlas, port=port)
+                    if cmd_res is not None:
+                        log("control %s -> ok=%s (%s)" % (
+                            cmd_res.get("action"), cmd_res.get("ok"), cmd_res.get("output") or ""))
             except OSError as e:
                 log("request poll error: %s" % e)
             if now - last_pub >= interval:

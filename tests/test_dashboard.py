@@ -146,6 +146,76 @@ class TestDashboard(unittest.TestCase):
             with open(p, encoding="utf-8") as f:
                 self.assertEqual(f.read(), "short")
 
+    def test_atlas_eta_pipeline_and_locked_peer_estimate(self):
+        with tempfile.TemporaryDirectory() as td:
+            atlas = os.path.join(td, "atlas")
+            www = os.path.join(td, "www")
+            os.makedirs(atlas, exist_ok=True)
+            DB.install_www(www)
+
+            now = int(DB.time.time())
+            # Seed a previous sample 120s ago so rate & ETA compute deterministically.
+            DB._atomic_json(os.path.join(www, "tasks", "atlas.json"), {
+                "id": "atlas",
+                "history": [[now - 120, 10]],
+                "host_history": {"mac1": [[now - 120, 4]], "mac2": [[now - 120, 6]]},
+            })
+            by_phase = {"options-engraving": {"k%d" % i for i in range(100)}}
+            per = {("options-engraving", "mac2"): {"k%d" % i: "set" for i in range(36)}}
+            beats = [
+                {"host": "mac1", "state": "running", "done_here": 34},
+                {"host": "mac2", "state": "running", "done_here": 36},
+            ]
+            warns = ["cannot read mac1/options-engraving.jsonl now (locked on the share?)"]
+            DB.publish_atlas(atlas, www, progress=(by_phase, per, beats, warns))
+
+            with open(os.path.join(www, "tasks", "atlas.json"), encoding="utf-8") as f:
+                task = json.load(f)
+            self.assertEqual(task["effective_done"], 70)
+            self.assertEqual(task["remaining"], 30)
+            self.assertEqual(task["rate_per_min"], 30.0)
+            self.assertEqual(task["eta_seconds"], 60)
+            self.assertEqual(task["eta_text"], "~1m")
+            self.assertTrue(task["eta_at"])
+
+            DB.update_stage(www, "block-1-atlas-diff", status="running", note="coding block 1")
+            with open(os.path.join(www, "manifest.json"), encoding="utf-8") as f:
+                manifest = json.load(f)
+            b0 = [s for s in manifest["pipeline"] if s["id"] == "block-0-options-atlas"][0]
+            b1 = [s for s in manifest["pipeline"] if s["id"] == "block-1-atlas-diff"][0]
+            self.assertEqual(b0["status"], "running")
+            self.assertIn("70 / 100", b0["progress"])
+            self.assertEqual(b1["status"], "running")
+            self.assertEqual(b1["note"], "coding block 1")
+
+    def test_process_commands_allowlist_and_last_command(self):
+        with tempfile.TemporaryDirectory() as td:
+            www = os.path.join(td, "www")
+            DB.install_www(www)
+            cmd_path = os.path.join(www, "requests", "mac-test.cmd.json")
+            with open(cmd_path, "w", encoding="utf-8") as f:
+                json.dump({"action": "rm -rf /"}, f)
+            bad = DB.process_commands(www, host_name="mac-test")
+            self.assertFalse(bad["ok"])
+            self.assertFalse(os.path.exists(cmd_path))
+
+            calls = []
+
+            def fake_runner(cmd, cwd=None):
+                calls.append(cmd)
+                return SimpleNamespace(returncode=0, stdout="Already up to date.", stderr="")
+
+            with open(cmd_path, "w", encoding="utf-8") as f:
+                json.dump({"action": "restart_dorico"}, f)
+            ok_res = DB.process_commands(www, host_name="mac-test", runner=fake_runner)
+            self.assertTrue(ok_res["ok"])
+            self.assertEqual(ok_res["action"], "restart_dorico")
+            self.assertTrue(any("open" in c for c in calls))
+            with open(os.path.join(www, "hosts", "mac-test.json"), encoding="utf-8") as f:
+                h = json.load(f)
+            self.assertEqual(h["last_command"]["action"], "restart_dorico")
+            self.assertTrue(h["last_command"]["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

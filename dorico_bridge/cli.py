@@ -248,7 +248,8 @@ def main(argv=None):
                    help="run, macOS: no screen saver and no lock while the run goes on (default from discover.json)")
     s = sub.add_parser("dashboard", description="Cluster web dashboard: publish host/task status and handle "
                        "on-demand multi-monitor screenshots.")
-    s.add_argument("action", choices=["init", "update", "watch", "screenshot"])
+    s.add_argument("action", choices=["init", "update", "watch", "screenshot", "control", "stage"])
+    s.add_argument("args", nargs="*", help="control: ACTION; stage: STAGE_ID STATUS [NOTE]")
     s.add_argument("--www", help="dashboard folder (default: 'www' next to share/atlas in discover.json)")
     s.add_argument("--atlas", help="atlas folder to summarize (default from discover.json)")
     s.add_argument("--port", type=int, default=18765, help="watch: HTTP listener port for direct screenshot calls")
@@ -949,6 +950,19 @@ def _dashboard(a):
         print(json.dumps(meta, indent=1, ensure_ascii=False))
         if not meta.get("ok"):
             sys.exit(1)
+    elif a.action == "control":
+        if not a.args:
+            raise SystemExit("dashboard control ACTION (%s)" % ", ".join(DB.CONTROL_ACTIONS))
+        res = DB.run_control_action(a.args[0], www, atlas=atlas, conf=conf, port=a.port)
+        print(json.dumps(res, indent=1, ensure_ascii=False))
+        if not res.get("ok"):
+            sys.exit(1)
+    elif a.action == "stage":
+        if len(a.args) < 2:
+            raise SystemExit("dashboard stage STAGE_ID STATUS [NOTE]")
+        note = " ".join(a.args[2:]) if len(a.args) > 2 else None
+        stages = DB.update_stage(www, a.args[0], status=a.args[1], note=note)
+        print(json.dumps(stages, indent=1, ensure_ascii=False))
     else:
         DB.watch(www, atlas=atlas, port=a.port, interval=a.interval)
 

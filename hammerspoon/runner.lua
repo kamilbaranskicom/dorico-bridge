@@ -320,6 +320,49 @@ DORICO_BRIDGE_DISCOVER_TIMER = hs.timer.doEvery(10, function()
   end
 end)
 
+local function dashWww()
+  local c = dConf()
+  if c.www and c.www ~= "" then return c.www end
+  if c.share and c.share ~= "" then
+    return c.share:gsub("/+$", ""):gsub("/[^/]+$", "") .. "/www"
+  end
+  return nil
+end
+
+local function runDashboardCli(args, label)
+  local c = dConf()
+  if not (c.python and c.pythonpath) then
+    hs.alert.show("dorico-bridge: python path missing in discover.json", 3)
+    return false
+  end
+  local env = {}
+  for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
+  env.PYTHONPATH = c.pythonpath
+  env.PATH = c.path or env.PATH
+  env.PYTHONUNBUFFERED = "1"
+  if label then hs.alert.show("dorico-bridge: " .. label .. "...", 2) end
+  local fullArgs = { "-m", "dorico_bridge.cli", "dashboard" }
+  for _, a in ipairs(args) do fullArgs[#fullArgs + 1] = a end
+  local t = hs.task.new(c.python, function(code, stdOut, stdErr)
+    if label then
+      if code == 0 then hs.alert.show("dorico-bridge: " .. label .. " done", 3)
+      else hs.alert.show("dorico-bridge: " .. label .. " failed (" .. tostring(code) .. ")", 4) end
+    end
+  end, fullArgs)
+  if not t then return false end
+  t:setEnvironment(env)
+  return t:start()
+end
+
+local function dashControl(action, label)
+  local www = dashWww()
+  if not www then
+    hs.alert.show("dorico-bridge: shared www folder not configured", 3)
+    return
+  end
+  runDashboardCli({ "control", action, "--www", www }, label)
+end
+
 if DORICO_BRIDGE_MENU then DORICO_BRIDGE_MENU:delete() end
 DORICO_BRIDGE_MENU = hs.menubar.new()
 if DORICO_BRIDGE_MENU then
@@ -336,6 +379,17 @@ if DORICO_BRIDGE_MENU then
           if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
           hs.alert.show(DORICO_BRIDGE_PAUSED and "dorico-bridge: paused" or "dorico-bridge: resumed", 1.5)
         end },
+      { title = "-" },
+      { title = "Update & Continue (git pull)", fn = function() dashControl("update", "Update & Continue") end },
+      { title = "Cluster & Remote", menu = {
+        { title = "Open Dashboard (192.168.50.3/dorico/)", fn = function() hs.execute("open http://192.168.50.3/dorico/") end },
+        { title = "Update & Continue (git pull)", fn = function() dashControl("update", "Update & Continue") end },
+        { title = "Restart active task", fn = function() dashControl("restart_task", "Restart task") end },
+        { title = "Start Atlas", fn = function() dashControl("start_atlas", "Start Atlas") end },
+        { title = "Stop active task", fn = function() dashControl("stop_task", "Stop task") end },
+        { title = "Restart Dorico", fn = function() dashControl("restart_dorico", "Restart Dorico") end },
+        { title = "Reload Hammerspoon", fn = function() hs.reload() end },
+      } },
       { title = "-" },
       { title = (function()
           local st = dStatus()
@@ -433,42 +487,52 @@ local dashHost = (hs.execute("uname -n", false) or ""):gsub("%s+$", "")
 if dashHost == "" then dashHost = hs.host.localizedName() or "host" end
 local dashBusy = false
 
-local function dashWww()
-  local c = dConf()
-  if c.www and c.www ~= "" then return c.www end
-  if c.share and c.share ~= "" then
-    return c.share:gsub("/+$", ""):gsub("/[^/]+$", "") .. "/www"
+local function pollDashboard()
+  local reloadReq = base .. "/_reload.req"
+  if hs.fs.attributes(reloadReq) then
+    os.remove(reloadReq)
+    hs.reload()
+    return
   end
-  return nil
-end
-
-local function pollDashboardScreens()
   if dashBusy then return end
   local www = dashWww()
   if not www then return end
-  local req = www .. "/requests/" .. dashHost .. ".req"
-  if not hs.fs.attributes(req) then return end
-  os.remove(req)
   local c = dConf()
   if not (c.python and c.pythonpath) then return end
-  dashBusy = true
-  local env = {}
-  for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
-  env.PYTHONPATH = c.pythonpath
-  env.PATH = c.path or env.PATH
-  local t = hs.task.new(c.python, function() dashBusy = false end, {
-    "-m", "dorico_bridge.cli", "dashboard", "screenshot", "--www", www
-  })
-  if t then
-    t:setEnvironment(env)
-    if not t:start() then dashBusy = false end
-  else
-    dashBusy = false
+
+  local req = www .. "/requests/" .. dashHost .. ".req"
+  if hs.fs.attributes(req) then
+    os.remove(req)
+    dashBusy = true
+    local env = {}
+    for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
+    env.PYTHONPATH = c.pythonpath
+    env.PATH = c.path or env.PATH
+    local t = hs.task.new(c.python, function() dashBusy = false end, {
+      "-m", "dorico_bridge.cli", "dashboard", "screenshot", "--www", www
+    })
+    if t then
+      t:setEnvironment(env)
+      if not t:start() then dashBusy = false end
+    else
+      dashBusy = false
+    end
+    return
+  end
+
+  local cmdFile = www .. "/requests/" .. dashHost .. ".cmd.json"
+  local attr = hs.fs.attributes(cmdFile)
+  if attr and attr.modification and (os.time() - attr.modification) >= 8 then
+    local payload = hs.json.read(cmdFile)
+    os.remove(cmdFile)
+    if payload and type(payload.action) == "string" and payload.action ~= "" then
+      runDashboardCli({ "control", payload.action, "--www", www }, payload.action)
+    end
   end
 end
 
 if DORICO_BRIDGE_DASH_TIMER then DORICO_BRIDGE_DASH_TIMER:stop() end
-DORICO_BRIDGE_DASH_TIMER = hs.timer.doEvery(3, pollDashboardScreens)
+DORICO_BRIDGE_DASH_TIMER = hs.timer.doEvery(3, pollDashboard)
 
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end
 DORICO_BRIDGE_TIMER = hs.timer.doEvery(1, tick)

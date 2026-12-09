@@ -227,9 +227,12 @@ local function onlyTestProjects(d)
   if not d or not d.el then return false end
   local names = {}
   for _, e in ipairs(M.findAll(d.el, "AXCell", nil, 16, 400)) do
-    local v = (A(e, "AXValue") or A(e, "AXTitle") or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    local isTime = v == "" or v:match("%d+:%d%d") ~= nil or v:match("^%d[%d%s/:.,%-]+$") ~= nil
-    if not isTime then names[#names + 1] = v end
+    local raw = A(e, "AXValue") or A(e, "AXTitle")
+    if type(raw) == "string" then
+      local v = raw:gsub("^%s+", ""):gsub("%s+$", "")
+      local isTime = v == "" or v:match("%d+:%d%d") ~= nil or v:match("^%d[%d%s/:.,%-]+$") ~= nil
+      if not isTime then names[#names + 1] = v end
+    end
   end
   if #names == 0 then return false end
   for _, n in ipairs(names) do

@@ -155,13 +155,36 @@ def load_queue(atlas, phases=None):
     return q
 
 
-def done_keys(atlas):
+LOCAL_DIR = os.path.expanduser("~/.dorico-bridge/atlas-local")   # this computer's own copy of its records
+
+
+def records(path, tries=3, wait=2.0):
+    """The records of a results file, or None if it cannot be read: a file on a network volume can stay locked
+    ("Resource temporarily unavailable") after a lost connection until the server lets go of it."""
+    for i in range(tries):
+        try:
+            return list(read_records(path))
+        except OSError:
+            if i + 1 < tries:
+                time.sleep(wait)
+    return None
+
+
+def done_keys(atlas, local=None, unreadable=None):
+    """Keys with a record in any computer's results (and in this computer's local copy). Files that cannot be
+    read are skipped and listed in `unreadable`."""
     keys = set()
-    rd = os.path.join(atlas, "results")
-    for dp, _, fs in os.walk(rd):
-        for f in fs:
-            if f.endswith(".jsonl") and not f.startswith("."):
-                keys |= {r["key"] for r in read_records(os.path.join(dp, f))}
+    dirs = [os.path.join(atlas, "results")] + ([local] if local else [])
+    for rd in dirs:
+        for dp, _, fs in os.walk(rd):
+            for f in fs:
+                if f.endswith(".jsonl") and not f.startswith("."):
+                    recs = records(os.path.join(dp, f))
+                    if recs is None:
+                        if unreadable is not None:
+                            unreadable.append(os.path.join(dp, f))
+                        continue
+                    keys |= {r["key"] for r in recs}
     return keys
 
 
@@ -195,9 +218,13 @@ class Lease:
 class Runner:
     """dorico: an object with open(mac_path), close_all(discard=True), remote(requests) (live.Hammerspoon)."""
 
-    def __init__(self, dorico, atlas, fixtures, work, me=None, log=print, log_file=None, version=""):
+    def __init__(self, dorico, atlas, fixtures, work, me=None, log=print, log_file=None, version="", local=None):
         self.d, self.atlas, self.fixtures, self.work = dorico, atlas, fixtures, work
         self.me, self.log, self.version = me or host(), log, version
+        self.local = local
+        if local:
+            os.makedirs(local, exist_ok=True)
+        self.suffix = ""                    # set when this computer's results file on the share cannot be written
         self.log_file = log_file
         self.lease = Lease(atlas, self.me)
         self.open_fixture, self.score_id, self.on_copy = None, None, 0
@@ -307,9 +334,23 @@ class Runner:
         return rec
 
     def _write(self, rec):
+        """Local copy first (never lost), then the share; a share file that cannot be written (locked after a lost
+        connection) is left alone and the records go to a new file next to it."""
         line = json.dumps(rec, ensure_ascii=False) + "\n"
-        with open(os.path.join(self.atlas, "results", self.me, rec["phase"] + ".jsonl"), "a", encoding="utf-8") as f:
-            f.write(line)
+        if self.local:
+            with open(os.path.join(self.local, rec["phase"] + ".jsonl"), "a", encoding="utf-8") as f:
+                f.write(line)
+        for _ in range(3):
+            p = os.path.join(self.atlas, "results", self.me, rec["phase"] + self.suffix + ".jsonl")
+            try:
+                with open(p, "a", encoding="utf-8") as f:
+                    f.write(line)
+                return True
+            except OSError as e:
+                self.log("cannot write %s (%s); next records go to a new file" % (p, e))
+                self.suffix = "." + time.strftime("%Y%m%d-%H%M%S")
+                time.sleep(2)
+        return False
 
     def _beat(self, **info):
         with open(os.path.join(self.atlas, "heartbeat", self.me + ".json"), "w", encoding="utf-8") as f:
@@ -322,7 +363,10 @@ class Runner:
         queue = [t for t in load_queue(self.atlas, phases) if not only or any(o in t.get("path", "") for o in only)]
         if from_end:
             queue.reverse()
-        done, n, why = done_keys(self.atlas), 0, "queue done"
+        bad = []
+        done, n, why = done_keys(self.atlas, self.local, bad), 0, "queue done"
+        for b in bad:
+            self.log("cannot read %s now (skipped; this computer's own records come from %s)" % (b, self.local))
         todo = [t for t in queue if t["key"] not in done]
         self.log("%d trials, %d left" % (len(queue), len(todo)))
         for t in todo:
@@ -346,7 +390,7 @@ class Runner:
             self._beat(state="running", now=t["key"], done_here=n, left=len(todo) - n)
             self.log("%d/%d %s: %s" % (n, len(todo), t["key"], rec.get("result")))
             if done_keys_every(n):
-                done |= done_keys(self.atlas)                           # the other computer's progress
+                done |= done_keys(self.atlas, self.local)                           # the other computer's progress
         self._beat(state="stopped", why=why, done_here=n)
         try:
             self.d.close_all(discard=True)
@@ -373,8 +417,12 @@ def status(atlas):
             continue
         for f in os.listdir(os.path.join(rd, h)):
             if f.endswith(".jsonl") and not f.startswith("."):
-                for r in read_records(os.path.join(rd, h, f)):
-                    per.setdefault((r.get("phase") or f[:-6], h), {}).setdefault(r["key"], r.get("result"))
+                recs = records(os.path.join(rd, h, f), tries=2, wait=1.0)
+                if recs is None:
+                    lines.append("cannot read %s/%s now (locked on the share?)" % (h, f))
+                    continue
+                for r in recs:
+                    per.setdefault((r.get("phase") or f.split(".")[0], h), {}).setdefault(r["key"], r.get("result"))
     for phase, keys in sorted(by_phase.items()):
         done = set()
         parts = []

@@ -138,6 +138,34 @@ class Atlas(unittest.TestCase):
             self.assertEqual(len(rows), 5)
             self.assertIn("options-engraving: 0/5 done", A.status(atlas))
 
+    def test_locked_results_file_does_not_stop_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            atlas, fx, work, d = self._setup(tmp)
+            local = os.path.join(tmp, "local")
+            r1 = A.Runner(d, atlas, fx, work, me="mac1", log=lambda s: None, log_file=d.log_file, local=local)
+            r1.run(max_trials=2)
+            locked = os.path.join(atlas, "results", "mac1", "options-engraving.jsonl")
+            real_open = open
+
+            def fake_open(path, *a, **k):              # the share file stays locked, as after a lost connection
+                if os.path.abspath(str(path)) == locked:
+                    raise BlockingIOError(35, "Resource temporarily unavailable")
+                return real_open(path, *a, **k)
+            import builtins
+            from dorico_bridge import sweep as S
+            builtins.open, S.open = fake_open, fake_open
+            try:
+                orig_sleep, A.time.sleep = A.time.sleep, lambda s: None
+                r1b = A.Runner(d, atlas, fx, work, me="mac1", log=lambda s: None, log_file=d.log_file, local=local)
+                self.assertEqual(r1b.run(), (3, "queue done"))   # the 2 done before come from the local copy
+                self.assertIn("cannot read mac1/options-engraving.jsonl", A.status(atlas))
+            finally:
+                builtins.open, A.time.sleep = real_open, orig_sleep
+                del S.open
+            files = sorted(os.listdir(os.path.join(atlas, "results", "mac1")))
+            self.assertEqual(len(files), 2)                       # the locked file and a new one
+            self.assertEqual(len(list(A.read_records(os.path.join(local, "options-engraving.jsonl")))), 5)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -767,7 +767,7 @@ def _atlas(a):
                          owner=os.environ.get("DORICO_BRIDGE_AGENT") or "dorico-bridge atlas")
         run = A.Runner(hs, root, os.path.join(spec, "fixtures"), os.path.join(D.DISCOVER_DIR, "atlas-work"),
                        log=lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True), log_file=DORICO_LOG,
-                       version=hs.dorico_version() or "")
+                       version=hs.dorico_version() or "", local=A.LOCAL_DIR)
         n, why = run.run(a.phases.split(",") if a.phases else None, a.from_end,
                          D.parse_until(a.until) if a.until else None, a.max_trials,
                          a.only.split(",") if a.only else None)

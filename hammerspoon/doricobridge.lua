@@ -226,19 +226,10 @@ end
 local function onlyTestProjects(d)
   if not d or not d.el then return false end
   local names = {}
-  for _, e in ipairs(M.findAll(d.el, "AXStaticText", nil, 14, 400)) do
+  for _, e in ipairs(M.findAll(d.el, "AXCell", nil, 16, 400)) do
     local v = (A(e, "AXValue") or A(e, "AXTitle") or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    local low = v:lower()
-    local isBoilerplate = v == ""
-      or low:find("dorico did not close", 1, true)
-      or low:find("auto-saved projects", 1, true)
-      or low:find("recover selected", 1, true)
-      or low == "recover projects" or low == "project" or low == "project name"
-      or low == "date" or low == "last modified" or low == "time" or low == "size"
-      or v:match("^%d[%d%s/:.,%-]+$") ~= nil
-      or v:match("^%d+%.?%d*%s*[KMG]?B$") ~= nil
-      or low:match("^today") ~= nil or low:match("^yesterday") ~= nil
-    if not isBoilerplate then names[#names + 1] = v end
+    local isTime = v == "" or v:match("%d+:%d%d") ~= nil or v:match("^%d[%d%s/:.,%-]+$") ~= nil
+    if not isTime then names[#names + 1] = v end
   end
   if #names == 0 then return false end
   for _, n in ipairs(names) do

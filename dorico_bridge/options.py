@@ -97,7 +97,8 @@ def set_option(d, kind, path, value, target=None):
                              % (path, ", ".join(d.name(c) for c in d.children(n))))
         old = d.val(n)
         val = str(value)
-        if old.startswith("k") and old[1:2].isupper() and not (val.startswith("k") and val[1:2].isupper()):
+        if (old.startswith("k") and (old[1:2].isupper() or old[1:2].isdigit())
+                and not (val.startswith("k") and (val[1:2].isupper() or val[1:2].isdigit()))):
             raise ValueError("%s takes a Dorico enum name such as %s, not %r" % (path, old, val))
         if old in ("true", "false") and val not in ("true", "false"):
             raise ValueError("%s takes true or false" % path)

@@ -27,6 +27,7 @@ CONTROL_ACTIONS = (
     "start_dialogs",
     "start_properties",
     "start_popovers",
+    "start_param_commands",
     "stop_task",
     "restart_dorico",
     "reload_hs",
@@ -564,7 +565,7 @@ def detect_running_task():
     if sys.platform == "win32":
         return None
     try:
-        r = subprocess.run(["pgrep", "-fl", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize|properties|popovers|discover-all)|discover )"],
+        r = subprocess.run(["pgrep", "-fl", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize|properties|popovers|discover-all|param-commands|setup-verify|exam)|discover )"],
                            capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -798,7 +799,7 @@ def _stop_active_tasks(atlas, host_name, wait_sec=25.0):
         if not detect_running_task():
             return True
         time.sleep(0.5)
-    subprocess.run(["pkill", "-f", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize|properties|popovers|discover-all)|discover )"], capture_output=True)
+    subprocess.run(["pkill", "-f", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize|properties|popovers|discover-all|param-commands|setup-verify|exam)|discover )"], capture_output=True)
     return not bool(detect_running_task())
 
 
@@ -898,8 +899,9 @@ def run_control_action(action, www, atlas=None, conf=None, host_name=None, port=
                 )
                 save_last_task(final_args)
                 output = "started dialogs sweep pid=%d (%s)" % (pid, " ".join(final_args))
-        elif action in ("start_properties", "start_popovers"):
-            sub = "properties" if action == "start_properties" else "popovers"
+        elif action in ("start_properties", "start_popovers", "start_param_commands"):
+            sub = {"start_properties": "properties", "start_popovers": "popovers",
+                   "start_param_commands": "param-commands"}[action]
             running = detect_running_task()
             if running and running[:2] == ["atlas", sub]:
                 output = "already running: %s" % " ".join(running)
@@ -1009,7 +1011,7 @@ if (!preg_match('/^[A-Za-z0-9._-]+$/', $host)) {
     exit;
 }
 
-$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'start_night', 'start_dialogs', 'start_properties', 'start_popovers', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
+$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'start_night', 'start_dialogs', 'start_properties', 'start_popovers', 'start_param_commands', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
 $action = isset($_REQUEST['action']) && $_REQUEST['action'] !== '' ? $_REQUEST['action'] : 'screenshot';
 if (!in_array($action, $allowed, true)) {
     http_response_code(400);
@@ -1260,6 +1262,7 @@ function renderHosts(data) {
         '<button class="btn-warn" ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="update" onclick="runControl(this.dataset.host, this.dataset.action)">Update &amp; Continue</button>' +
         '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="start_night" onclick="runControl(this.dataset.host, this.dataset.action)">Start Night (B1-B3)</button>' +
         '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="start_dialogs" onclick="runControl(this.dataset.host, this.dataset.action)">Start Dialogs</button>' +
+        '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="start_param_commands" onclick="runControl(this.dataset.host, this.dataset.action)">Start Params (B7)</button>' +
         '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="restart_task" onclick="runControl(this.dataset.host, this.dataset.action)">Restart task</button>' +
         '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="start_atlas" onclick="runControl(this.dataset.host, this.dataset.action)">Start Atlas</button>' +
         '<button ' + (cmdSt.busy ? 'disabled ' : '') + 'data-host="' + esc(h.host) + '" data-action="stop_task" onclick="runControl(this.dataset.host, this.dataset.action)">Stop task</button>' +

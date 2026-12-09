@@ -862,12 +862,25 @@ def _make_handler(www, host_name, atlas, port, capture_lock):
     return Handler
 
 
+class _HTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def server_bind(self):
+        # Skip HTTPServer's socket.getfqdn("0.0.0.0") lookup, which can block >30s on macOS.
+        import socketserver
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
+
 def watch(www, atlas=None, port=DEFAULT_PORT, interval=15.0, poll_interval=2.0, host_name=None, log=print):
     """Run the cluster dashboard publisher and on-demand screenshot listener."""
     host_name = _safe_name(host_name or A.host())
     install_www(www)
     capture_lock = threading.Lock()
-    server = ThreadingHTTPServer(("0.0.0.0", port), _make_handler(www, host_name, atlas, port, capture_lock))
+    server = _HTTPServer(("0.0.0.0", port), _make_handler(www, host_name, atlas, port, capture_lock))
     srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
     srv_thread.start()
     log("dashboard watching host=%s ip=%s port=%d www=%s atlas=%s" % (host_name, lan_ip(), port, www, atlas or "-"))

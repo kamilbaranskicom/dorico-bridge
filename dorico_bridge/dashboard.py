@@ -964,10 +964,10 @@ def run_control_action(action, www, atlas=None, conf=None, host_name=None, port=
             if detach_watcher_restart and ok:
                 watch_log = os.path.expanduser("~/dashboard-watch.log")
                 cmd_line = (
-                    "sleep 2; pkill -f 'dorico_bridge\\.cli [d]ashboard watch' || true; sleep 1; "
+                    "sleep 2; kill %d 2>/dev/null || true; sleep 1; "
                     "PYTHONPATH=%s PYTHONUNBUFFERED=1 nohup %s -m dorico_bridge.cli dashboard watch "
                     "--www %s --port %d >> %s 2>&1 < /dev/null &"
-                ) % (shlex.quote(repo), shlex.quote(python_bin), shlex.quote(www), int(port), shlex.quote(watch_log))
+                ) % (os.getpid(), shlex.quote(repo), shlex.quote(python_bin), shlex.quote(www), int(port), shlex.quote(watch_log))
                 subprocess.Popen(["/bin/sh", "-c", cmd_line], cwd=repo, start_new_session=True)
                 notes.append("watcher restart scheduled")
             output = "; ".join(notes)

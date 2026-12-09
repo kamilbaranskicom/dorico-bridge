@@ -74,6 +74,8 @@ BUILTIN = [
       ["CUE-1", "CUE-2", "TIME-4"], None, "done with project scripts; not yet ported"),
     C("file.layout.options", "Read and change any Layout Options value per layout (bar numbers, page numbers, "
       "staff spacing, ...)", "file", "verified", "6.2.40", ["LAY-3"], "layout.get_option / set_option"),
+    C("file.options", "Read, search, and change all 5 option domains (Engraving, Layout, Notation, Playback, Note Input)",
+      "file", "implemented", "6.1.10-6.2.40", ["LAY-3"], "options.search_options / get_option / set_option"),
     C("file.layout.page_size", "Page size per layout (presets, points or mm, landscape)", "file", "verified", "6.2.40",
       ["LAY-4"], "layout.set_page_size"),
     C("file.layout.headers", "What page templates print: text frames, tokens, resolved text", "file", "verified",
@@ -150,6 +152,10 @@ BUILTIN = [
     C("learn.discover", "An AI agent (local model, API or command-line agent) proposes format properties; each is "
       "checked on your projects (read-only, sandboxed) and kept in a local report; promote drafts a SPEC.md entry",
       "learn", "implemented", "6.1.10-6.2.40", [], "discover.Discovery / discover.run_check"),
+    C("learn.options_ui", "Search local Dorico UI labels (strings_en.qm) and manual topic links (helpconnections.json)",
+      "learn", "implemented", "6.2.40", [], "options.search_dorico_ui"),
+    C("learn.discover_dialogs", "Inspect Dorico dialog AX controls and probe safe edits across computers (--share)",
+      "learn", "implemented", "6.2.40", [], "dialogs.DialogSweep"),
 ]
 
 

@@ -33,6 +33,9 @@ dorico-bridge command line.
     dorico-bridge layout   PROJECT list | get LAYOUT [OPTION/PATH] | set LAYOUTS OPTION/PATH VALUE --out NEW |
                            page-size LAYOUTS A4|A3|Letter|WxH|WxHmm [--landscape] --out NEW | headers LAYOUT [--flow N] | tokens
                            LAYOUTS: a name, names joined by commas, '*', kPartLayout or kFullScoreLayout
+    dorico-bridge options  PROJECT groups|get|set|search|ui ... [--kind engraving|layout|notation|playback|note-input|all]
+                           [--target NAME|FLOW] [--out NEW] [--json]
+                           read/search/edit all 5 option domains; `ui` searches local Dorico UI strings & help links
                            e.g. set kPartLayout barNumberLayoutOptions/barNumberFrequency kEveryBar --out NEW
     dorico-bridge project-info PROJECT [--flow N] [--set FIELD=VALUE ...] [--out NEW]   Project Info (project or flow N)
     dorico-bridge diff     BEFORE AFTER [--member scorelibrary.dtn]   what changed in the tree
@@ -72,6 +75,8 @@ dorico-bridge command line.
     dorico-bridge discover live --agent NAME [--question TEXT ...] [--questions FILE] [--until HH:MM]
                            [--max-questions N] [--budget 4] [--share DIR]   experiments in a running Dorico
                            (macOS, Hammerspoon): the agent picks commands or file edits on copies of fixtures
+    dorico-bridge discover dialogs [--agent NAME] [--catalogue FILE] [--only ID,...] [--max-dialogs N]
+                           [--inspect-only] [--share DIR]   inspect dialog controls and probe safe edits
     dorico-bridge discover experiment command FIXTURE CMD [CMD ...] | edit FIXTURE EDIT.py    one, by hand
     dorico-bridge discover status | stop                        the current run; stop = finish the current step
     dorico-bridge discover report OUT | promote OUT N | agents [--agents FILE] | sandbox
@@ -165,6 +170,15 @@ def main(argv=None):
     s.add_argument("action", choices=["list", "get", "set", "page-size", "headers", "tokens"]); s.add_argument("args", nargs="*")
     s.add_argument("--out"); s.add_argument("--landscape", action="store_true"); s.add_argument("--flow", type=int, default=1)
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("options")
+    s.add_argument("project", help="path to .dorico project (or '-' for `ui`)")
+    s.add_argument("action", choices=["groups", "get", "set", "search", "ui"])
+    s.add_argument("args", nargs="*")
+    s.add_argument("--kind", default="all", choices=["all", "engraving", "layout", "notation", "playback", "note-input"])
+    s.add_argument("--target", help="layout name(s)/'*' for layout; 1-based flow/'*' for notation")
+    s.add_argument("--out")
+    s.add_argument("--app", help="installed Dorico .app path for `ui`")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("project-info"); s.add_argument("project"); s.add_argument("--flow", type=int)
     s.add_argument("--set", nargs="*", default=[]); s.add_argument("--out")
     s = sub.add_parser("diff"); s.add_argument("before"); s.add_argument("after"); s.add_argument("--member", default="score.dtn")
@@ -194,8 +208,8 @@ def main(argv=None):
     s = sub.add_parser("discover", description="Let an AI agent propose properties of the file format; dorico-bridge "
                        "checks each one on your projects (read-only, sandboxed where the system allows) and keeps "
                        "a local report. Nothing is shared.")
-    s.add_argument("action", choices=["run", "live", "sweep", "describe", "experiment", "status", "stop", "config",
-                                      "check", "prompt", "report", "promote", "agents", "sandbox"])
+    s.add_argument("action", choices=["run", "live", "sweep", "describe", "dialogs", "experiment", "status", "stop",
+                                      "config", "check", "prompt", "report", "promote", "agents", "sandbox"])
     s.add_argument("args", nargs="*", help="check: CHECK.py; report/promote: OUT [N]")
     s.add_argument("--agent"); s.add_argument("--agents", help="agent definitions (default ~/.dorico-bridge/agents.json)")
     s.add_argument("--corpus", nargs="*", default=[], help="folders or .dorico files (the spec's fixtures are added)")
@@ -221,6 +235,8 @@ def main(argv=None):
     s.add_argument("--catalogue", help="sweep: catalogue of commands (default: dorico-bridge's data/sweep-edit.json)")
     s.add_argument("--only", help="sweep: areas or commands, comma-separated (e.g. Edit,NoteEdit)")
     s.add_argument("--max-commands", type=int, help="sweep, describe: stop after N commands")
+    s.add_argument("--max-dialogs", type=int, help="dialogs: stop after N dialogs")
+    s.add_argument("--inspect-only", action="store_true", help="dialogs: inspect controls only (do not probe edits)")
     s.add_argument("--fresh-copies", action="store_true", help="sweep: a fresh copy for every command (slower; "
                    "by default one copy stays open and each command is undone)")
     s.add_argument("--describe", action="store_true", help="sweep: let the agent describe each change at once "
@@ -551,6 +567,43 @@ def main(argv=None):
                 print("%d item(s)" % len(r))
                 for i in r:
                     print("  " + "; ".join("%s=%s" % (k, v) for k, v in i.items() if k not in ("event_ids",)))
+    elif a.cmd == "options":
+        from . import options as OPT
+        act, args = a.action, a.args
+        if act == "ui":
+            q = " ".join(args)
+            res = OPT.search_dorico_ui(q, app_path=a.app)
+            if a.json:
+                print(json.dumps(res, indent=1, ensure_ascii=False))
+            else:
+                print("App: %s  Contexts: %d  Help links: %d" % (res["app"], len(res["contexts"]), len(res["help_links"])))
+                for c in res["contexts"]:
+                    print("[%s] %s" % (c["context"], " | ".join(c["matches"][:8])))
+                for h in res["help_links"]:
+                    print("help %s -> %s" % (h["help_id"], h["url"] or h["path"]))
+        else:
+            d = Doc(a.project)
+            if act == "set":
+                if not a.out or a.out == a.project or len(args) != 2 or a.kind == "all":
+                    raise SystemExit("options PROJECT set PATH VALUE --kind engraving|layout|notation|playback|note-input --out NEW")
+                res = OPT.set_option(d, a.kind, args[0], args[1], target=a.target)
+                d.save(a.out)
+                for lbl, old, new in res:
+                    print("%-24s %s -> %s" % (lbl, old, new))
+                print("-> %s" % a.out)
+            elif act == "groups":
+                kind = "engraving" if a.kind == "all" else a.kind
+                res = OPT.list_groups(d, kind, target=a.target)
+                print(json.dumps(res, indent=1, ensure_ascii=False) if a.json else
+                      "\n".join("%-42s %4d" % (g["group"], g["options"]) for g in res))
+            elif act == "get":
+                kind = "engraving" if a.kind == "all" else a.kind
+                res = OPT.get_option(d, kind, args[0] if args else "", target=a.target)
+                print(json.dumps(res, indent=1, ensure_ascii=False) if (a.json or not isinstance(res, str)) else res)
+            else:
+                res = OPT.search_options(d, " ".join(args), kind=a.kind, target=a.target)
+                print(json.dumps(res, indent=1, ensure_ascii=False) if a.json else
+                      "\n".join("[%s/%s] %s = %s" % (r["kind"], r["target"], r["path"], r["value"]) for r in res))
     elif a.cmd == "layout":
         from . import layout as LY
         d = Doc(a.project)
@@ -731,7 +784,13 @@ def _live(a, D, conf):
     st = D.read_status()
     if st.get("state") in ("running", "paused"):
         raise SystemExit("a run is already going on (%s, %s); `discover stop` ends it" % (st["agent"], st["out"]))
-    qs = X.user_questions([a.questions or os.path.join(os.path.dirname(D.DISCOVER_DIR), "questions.txt")], a.question)
+    share = _share(a, conf)
+    q_paths = [a.questions] if a.questions else [
+        conf.get("questions"),
+        os.path.join(os.path.dirname(D.DISCOVER_DIR), "questions.txt"),
+        os.path.join(share, "questions.txt") if share else None,
+    ]
+    qs = X.user_questions([p for p in q_paths if p], a.question)
     if not a.no_spec_questions:
         qs += X.spec_questions(spec)
     if not qs:
@@ -739,7 +798,7 @@ def _live(a, D, conf):
     out = a.out or os.path.join(D.DISCOVER_DIR, "live-" + time.strftime("%Y%m%d-%H%M"))
     until = a.until or conf.get("until")
     run = X.LiveDiscovery(D.Agent(name, agents[name]), lab, qs, out, budget=a.budget,
-                          share=_share(a, conf), seed=a.seed,
+                          share=share, seed=a.seed,
                           log=lambda line: print(line, flush=True), status=D.STATUS_FILE,
                           keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")),
                           open_report=not a.no_open)
@@ -832,12 +891,36 @@ def _sweep(a, D, conf):
         sys.exit("FAILED: %s" % run.failed)
 
 
+def _dialogs(a, D, conf):
+    from . import dialogs as DLG
+    X, spec, lab = _lab(a, D, conf)
+    agents = D.load_agents(a.agents)
+    name = a.agent or conf.get("agent")
+    agent = D.Agent(name, agents[name]) if name and name in agents else None
+    if name and agent is None and not a.inspect_only:
+        raise SystemExit("--agent: one of %s" % ", ".join(agents))
+    st = D.read_status()
+    if st.get("state") in ("running", "paused"):
+        raise SystemExit("a run is already going on (%s, %s); `discover stop` ends it" % (st["agent"], st["out"]))
+    cat = DLG.load_dialog_catalogue(a.catalogue or DLG.default_dialog_catalogue())
+    out = a.out or os.path.join(D.DISCOVER_DIR, "dialogs-" + time.strftime("%Y%m%d-%H%M"))
+    until = a.until or conf.get("until")
+    run = DLG.DialogSweep(agent, lab, cat, out, share=_share(a, conf),
+                          log=lambda line: print(line, flush=True), status=D.STATUS_FILE, only=a.only,
+                          keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")),
+                          inspect_only=a.inspect_only)
+    run.run(D.parse_until(None if until == "none" else until), a.max_dialogs)
+    print("report: %s" % os.path.join(out, "report.md"))
+    if run.failed:
+        sys.exit("FAILED: %s" % run.failed)
+
+
 def _discover(a):
     from . import discover as D
     conf = D.load_config()
     if a.action == "config":
         changes = {"agent": a.agent, "until": a.until, "spec": a.spec, "sample": a.sample, "share": a.share,
-                   "hs_base": a.hs_base, "hs_module": a.hs_module, "work": a.work,
+                   "questions": a.questions, "hs_base": a.hs_base, "hs_module": a.hs_module, "work": a.work,
                    "keep_awake": None if a.keep_awake is None else a.keep_awake == "on",
                    "corpus": [os.path.abspath(p) for p in a.corpus] if a.corpus else None}
         print(json.dumps(D.save_config(changes), indent=1, ensure_ascii=False))
@@ -851,6 +934,8 @@ def _discover(a):
                                   "refuted %(refuted)d" if st.get("mode") == "live" else
                                   "commands %(commands)d, changed the file %(changed)d, did not run %(not_run)d, "
                                   "crashed Dorico %(crashed)d" if st.get("mode") == "sweep" else
+                                  "dialogs %(dialogs)d, inspected %(inspected)d, probed %(probed)d, "
+                                  "changed the file %(changed)d" if st.get("mode") == "dialogs" else
                                   "tries %(tries)d, answers %(calls)d, hold %(holds)d") % collections.defaultdict(int, st.get("stats") or {})))
         return
     if a.action == "stop":
@@ -858,6 +943,8 @@ def _discover(a):
         return
     if a.action in ("sweep", "describe"):
         return _sweep(a, D, conf)
+    if a.action == "dialogs":
+        return _dialogs(a, D, conf)
     if a.action in ("live", "experiment"):
         return _live(a, D, conf)
     spec = D.find_spec(a.spec or conf.get("spec"))

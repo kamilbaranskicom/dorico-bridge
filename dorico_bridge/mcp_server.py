@@ -334,6 +334,41 @@ def layout_list(path: str) -> str:
 
 
 @mcp.tool()
+def search_options(path: str, query: str, kind: str = "all", target: str = "", limit: int = 100) -> str:
+    """Search Engraving, Layout, Notation, Playback, and Note Input options in score.dtn (kind: all|engraving|layout|notation|playback|note-input)."""
+    from . import options as OPT
+    from .dtn import Doc
+    return json.dumps(OPT.search_options(Doc(path), query, kind=kind, target=target or None, limit=limit), ensure_ascii=False)
+
+
+@mcp.tool()
+def get_options(path: str, kind: str, option_path: str = "", target: str = "") -> str:
+    """Read an option value or group dictionary from Engraving, Layout, Notation, Playback, or Note Input options."""
+    from . import options as OPT
+    from .dtn import Doc
+    return json.dumps(OPT.get_option(Doc(path), kind, option_path, target=target or None), ensure_ascii=False)
+
+
+@mcp.tool()
+def set_project_option(path: str, out_path: str, kind: str, option_path: str, value: str, target: str = "") -> str:
+    """Change any scalar Engraving, Layout, Notation, Playback, or Note Input option and write out_path."""
+    from . import options as OPT
+    from .dtn import Doc
+    _guard(out_path, path)
+    d = Doc(path)
+    res = OPT.set_option(d, kind, option_path, value, target=target or None)
+    d.save(out_path)
+    return json.dumps({"changes": res, "out_path": out_path}, ensure_ascii=False)
+
+
+@mcp.tool()
+def search_dorico_ui(query: str, app_path: str = "", limit: int = 40) -> str:
+    """Search installed Dorico application UI strings and manual help links locally (read-only)."""
+    from . import options as OPT
+    return json.dumps(OPT.search_dorico_ui(query, app_path=app_path or None, limit=limit), ensure_ascii=False)
+
+
+@mcp.tool()
 def layout_get_option(path: str, layout: str, option: str = "") -> str:
     """A Layout Options value or group by path ('' = every option of the layout). Common paths:
     barNumberLayoutOptions/barNumberFrequency (kEverySystem | kEveryBar | kEveryNBars), barNumberLayoutOptions/

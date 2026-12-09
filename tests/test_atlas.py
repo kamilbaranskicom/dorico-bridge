@@ -189,6 +189,14 @@ class Atlas(unittest.TestCase):
                                        host_name="mac1")
             self.assertIn('http-equiv="refresh"', open(live_html, encoding="utf-8").read())
 
+    def test_a_dialog_that_blocks_every_change_stops_the_run_and_records_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            atlas, fx, work, d = self._setup(tmp)
+            d.sticky = {"a.enum", "a.bool", "a.unit"}
+            n, why = A.Runner(d, atlas, fx, work, me="mac1", log=lambda s: None, log_file=d.log_file).run()
+            self.assertEqual((n, why), (0, "Dorico does not apply changes (a dialog open?)"))
+            self.assertEqual(A.done_keys(atlas), set())
+
 
 if __name__ == "__main__":
     unittest.main()

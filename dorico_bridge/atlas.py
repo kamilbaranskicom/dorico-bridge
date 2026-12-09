@@ -14,6 +14,7 @@ Several computers share one queue in a shared folder and can stop and start at a
 A trial is done when any computer has a record for its key. One computer walks the queue from the start, the
 other from the end (--from-end), so they rarely meet; a lease covers the rest.
 """
+import glob
 import hashlib
 import json
 import os
@@ -26,7 +27,8 @@ from . import discover as D
 from .sweep import read_records
 
 LEASE_MIN = 20
-REOPEN_EVERY = 200          # trials on one copy before a fresh copy
+REOPEN_EVERY = 200
+NOT_APPLIED_STOP = 3        # 'not applied' in a row: stop and keep none of them          # trials on one copy before a fresh copy
 KINDS = {"engraving": "kEngraving", "layout": "kLayout", "notation": "kNotation"}
 SKIPPED_TYPES = ("EntityID", "kPositionOnStave", "kPun", "kIntervalDegree", "kOptionalValue")
 # Setting customPlayerOrder through SetOptions crashes Dorico 6.2.40.
@@ -235,6 +237,7 @@ class Runner:
         self.log_file, self.report_dir, self.open_report = log_file, report_dir, open_report
         self.lease = Lease(atlas, self.me)
         self.open_fixture, self.score_id, self.on_copy = None, None, 0
+        self.held = []
         self.recent = []
         for d in ("results", "pdf", "heartbeat"):
             os.makedirs(os.path.join(atlas, d, self.me) if d != "heartbeat" else os.path.join(atlas, d), exist_ok=True)
@@ -276,6 +279,13 @@ class Runner:
         return {o["path"]: o for o in r.get("options", [])}
 
     def export(self, dest, wait=30):
+        # a PDF left from an interrupted run makes Dorico ask "One or more output files already exist" and wait
+        stem = os.path.splitext(getattr(self, "copy_path", "") or "")[0]
+        for old in glob.glob(glob.escape(stem) + " [[]*.pdf") if stem else []:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
         mark = self._mark()
         self.d.remote([{"message": "command", "command": "Print.ExportCurrentLayoutAsPDF"}])
         end, text = time.time() + wait, ""
@@ -287,7 +297,14 @@ class Runner:
         m = re.findall(r"Exporting PDF to (.+\.pdf)", text)
         if not m or not os.path.exists(m[-1]):
             return None, text
-        shutil.move(m[-1], dest)
+        try:
+            shutil.move(m[-1], dest)
+        except OSError:
+            try:
+                os.remove(m[-1])
+            except OSError:
+                pass
+            return None, text
         return dest, text
 
     def ensure_open(self, fixture):
@@ -298,6 +315,7 @@ class Runner:
         if not os.path.exists(src):                                  # chosen for the atlas, on the shared volume
             src = os.path.join(self.atlas, "fixtures", fixture)
         dst = os.path.join(self.work, self.me + "-" + fixture)
+        self.copy_path = dst
         shutil.copyfile(src, dst)
         ok, text = self.d.open(dst)
         if not ok or not str(text).startswith("opened"):
@@ -420,15 +438,33 @@ class Runner:
                 rec = {"key": t["key"], "phase": t["phase"], "host": self.me, "result": "error", "error": repr(e)[:300],
                        "time": time.strftime("%Y-%m-%d %H:%M:%S")}
                 self.open_fixture = None
-            self._write(rec)
-            self.lease.drop(t["key"])
-            done.add(t["key"]); n += 1
+            if str(rec.get("result", "")).startswith("not applied"):
+                # several in a row: Dorico answers kOK but changes nothing (a dialog waiting): keep none of them
+                self.held.append(rec)
+                if len(self.held) >= NOT_APPLIED_STOP:
+                    for h in self.held:
+                        self.lease.drop(h["key"])
+                    self.held = []
+                    why = "Dorico does not apply changes (a dialog open?)"
+                    break
+                continue
+            for h in self.held + [rec]:
+                self._write(h)
+                self.lease.drop(h["key"])
+                done.add(h["key"])
+            n += 1 + len(self.held)
+            self.held = []
             self.recent = ([rec] + self.recent)[:25]
             self._beat(state="running", now=t["key"], done_here=n, left=len(todo) - n)
             self._write_report(current=t["key"], mirror_atlas=(n % 10 == 0))
             self.log("%d/%d %s: %s" % (n, len(todo), t["key"], rec.get("result")))
             if done_keys_every(n):
                 done |= done_keys(self.atlas, self.local)                           # the other computer's progress
+        for h in self.held:                       # one or two at the very end are real answers
+            self._write(h)
+            self.lease.drop(h["key"])
+        n += len(self.held)
+        self.held = []
         self._beat(state="stopped", why=why, done_here=n)
         self._write_report(finished=why)
         try:

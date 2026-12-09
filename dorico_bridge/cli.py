@@ -248,7 +248,8 @@ def main(argv=None):
     s = sub.add_parser("atlas", description="Options atlas: every engraving, layout and notation option set to a few "
                        "values through the Remote Control API, with a PDF of each result. Several computers share "
                        "one queue (stop and start any time).")
-    s.add_argument("action", choices=["queue", "run", "status", "stop", "report", "diff", "labels", "summarize", "night"])
+    s.add_argument("action", choices=["queue", "run", "status", "stop", "report", "diff", "labels", "summarize", "night",
+                                      "properties", "popovers", "discover-all"])
     s.add_argument("--workers", type=int, help="diff: parallel worker processes")
     s.add_argument("--model", default="qwen3:30b-a3b", help="summarize, night: Ollama model name")
     s.add_argument("--batch", type=int, default=8, help="summarize, night: options per LLM batch")
@@ -862,6 +863,30 @@ def _atlas(a):
                     awake.terminate()
                 except OSError:
                     pass
+    elif a.action in ("properties", "popovers", "discover-all"):
+        from . import dashboard as DB
+        from . import popovers as POP
+        from . import properties_atlas as PA
+        from .live import Hammerspoon
+        from .setup import HS_DIR, REPO_DIR
+        spec = D.find_spec(a.spec or conf.get("spec"))
+        if not spec:
+            raise SystemExit("needs a dorico-file-format checkout (--spec) for its fixtures")
+        www = DB.www_dir(conf)
+        log = lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True)
+        hs = Hammerspoon(conf.get("hs_base") or HS_DIR, module=conf.get("hs_module") or
+                         os.path.join(REPO_DIR, "hammerspoon", "doricobridge.lua"),
+                         owner=os.environ.get("DORICO_BRIDGE_AGENT") or "dorico-bridge atlas")
+        fx_dir = os.path.join(spec, "fixtures")
+        work_dir = os.path.join(D.DISCOVER_DIR, "atlas-work")
+        keep = (a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake"))
+        try:
+            if a.action in ("properties", "discover-all"):
+                PA.run_properties_atlas(hs, root, fx_dir, work_dir, www=www, max_props=a.max_trials, keep_awake=keep, log=log)
+            if a.action in ("popovers", "discover-all"):
+                POP.run_popovers_atlas(hs, root, fx_dir, work_dir, www=www, max_entries=a.max_trials, keep_awake=keep, log=log)
+        finally:
+            hs.release()
     else:
         from .live import DORICO_LOG, Hammerspoon
         from .setup import HS_DIR, REPO_DIR

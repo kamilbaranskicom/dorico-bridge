@@ -25,6 +25,8 @@ CONTROL_ACTIONS = (
     "start_atlas",
     "start_night",
     "start_dialogs",
+    "start_properties",
+    "start_popovers",
     "stop_task",
     "restart_dorico",
     "reload_hs",
@@ -562,7 +564,7 @@ def detect_running_task():
     if sys.platform == "win32":
         return None
     try:
-        r = subprocess.run(["pgrep", "-fl", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize)|discover )"],
+        r = subprocess.run(["pgrep", "-fl", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize|properties|popovers|discover-all)|discover )"],
                            capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -796,7 +798,7 @@ def _stop_active_tasks(atlas, host_name, wait_sec=25.0):
         if not detect_running_task():
             return True
         time.sleep(0.5)
-    subprocess.run(["pkill", "-f", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize)|discover )"], capture_output=True)
+    subprocess.run(["pkill", "-f", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize|properties|popovers|discover-all)|discover )"], capture_output=True)
     return not bool(detect_running_task())
 
 
@@ -896,6 +898,19 @@ def run_control_action(action, www, atlas=None, conf=None, host_name=None, port=
                 )
                 save_last_task(final_args)
                 output = "started dialogs sweep pid=%d (%s)" % (pid, " ".join(final_args))
+        elif action in ("start_properties", "start_popovers"):
+            sub = "properties" if action == "start_properties" else "popovers"
+            running = detect_running_task()
+            if running and running[:2] == ["atlas", sub]:
+                output = "already running: %s" % " ".join(running)
+            else:
+                if running:
+                    _stop_active_tasks(atlas, hname, wait_sec=20.0)
+                pid, final_args = _launch_detached_task(
+                    ["atlas", sub], repo, python_bin, atlas_log=os.path.expanduser("~/atlas-%s.log" % sub)
+                )
+                save_last_task(final_args)
+                output = "started %s pid=%d (%s)" % (sub, pid, " ".join(final_args))
         elif action == "restart_task":
             args = detect_running_task() or load_last_task()
             save_last_task(args)
@@ -994,7 +1009,7 @@ if (!preg_match('/^[A-Za-z0-9._-]+$/', $host)) {
     exit;
 }
 
-$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'start_night', 'start_dialogs', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
+$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'start_night', 'start_dialogs', 'start_properties', 'start_popovers', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
 $action = isset($_REQUEST['action']) && $_REQUEST['action'] !== '' ? $_REQUEST['action'] : 'screenshot';
 if (!in_array($action, $allowed, true)) {
     http_response_code(400);

@@ -323,6 +323,23 @@ local function answerFor(d, answers)
   end
 end
 
+-- Dismiss Dorico's first-run Guided Tour overlay ("Finish Tour" button inside a project window, shown once per mode).
+function M.dismissTour()
+  local dapp = M.app()
+  if not dapp then return 0 end
+  local n = 0
+  for _, w in ipairs(A(ax.applicationElement(dapp), "AXWindows") or {}) do
+    if A(w, "AXSubrole") == "AXStandardWindow" then
+      local btn = M.findAll(w, "AXButton", "^Finish Tour$", 10, 600)[1]
+      if btn then
+        M.press(btn)
+        n = n + 1
+      end
+    end
+  end
+  return n
+end
+
 -- Dismiss any dialogs matching M.openAnswers + `answers` (on Dorico or VSTAudioEngine), polling up to `seconds`.
 function M.dismissDialogs(answers, seconds)
   local rules = {}
@@ -345,6 +362,9 @@ function M.dismissDialogs(answers, seconds)
     if not did and hs.timer.secondsSinceEpoch() >= deadline then break end
     M.sleep(did and 0.4 or 0.5)
   until not did and hs.timer.secondsSinceEpoch() >= deadline
+  if M.dismissTour() > 0 then
+    dismissed[#dismissed + 1] = { text = "Guided Tour", buttons = { "Finish Tour" }, pressed = "Finish Tour" }
+  end
   return dismissed
 end
 
@@ -389,6 +409,8 @@ function M.open(path, answers, launch)
       if w and not seen and not pressed then
         M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
         M.placeWindows()
+        local late = M.dismissDialogs(answers, 3)
+        for _, ld in ipairs(late) do M.lastOpenDialogs[#M.lastOpenDialogs + 1] = ld end
         return w, nil, M.lastOpenDialogs
       end
       if seen then                                   -- unknown dialog: still there after 3 s -> ask the caller

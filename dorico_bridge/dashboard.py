@@ -19,11 +19,20 @@ HOST_STALE_SECONDS = 120
 
 def _atomic_write(path, content):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    data = bytes(content) if isinstance(content, (bytes, bytearray)) else content.encode("utf-8")
+    if os.path.isfile(path):
+        # Update existing file in place so SMB/Linux permissions on the inode are preserved.
+        with open(path, "r+b") as f:
+            f.write(data)
+            f.truncate()
+        return
     tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
-    mode = "wb" if isinstance(content, (bytes, bytearray)) else "w"
-    kwargs = {} if isinstance(content, (bytes, bytearray)) else {"encoding": "utf-8"}
-    with open(tmp, mode, **kwargs) as f:
-        f.write(content)
+    with open(tmp, "wb") as f:
+        f.write(data)
+    try:
+        os.chmod(tmp, 0o644)
+    except OSError:
+        pass
     os.replace(tmp, path)
 
 
@@ -811,8 +820,16 @@ def install_www(www):
     """Create the shared www directory structure and static/PHP dashboard files."""
     for sub in ("hosts", "tasks", "screens", "requests"):
         os.makedirs(os.path.join(www, sub), exist_ok=True)
-    _atomic_write(os.path.join(www, "index.html"), _INDEX_HTML)
-    _atomic_write(os.path.join(www, "request.php"), _REQUEST_PHP)
+    for fname, body in (("index.html", _INDEX_HTML), ("request.php", _REQUEST_PHP)):
+        target = os.path.join(www, fname)
+        raw = body.encode("utf-8")
+        try:
+            with open(target, "rb") as f:
+                if f.read() == raw:
+                    continue
+        except OSError:
+            pass
+        _atomic_write(target, raw)
     manifest = os.path.join(www, "manifest.json")
     if not os.path.exists(manifest):
         rebuild_manifest(www)

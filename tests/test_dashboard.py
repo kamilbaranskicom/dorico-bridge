@@ -123,6 +123,29 @@ class TestDashboard(unittest.TestCase):
             self.assertFalse(os.path.exists(stale))
             self.assertIsNone(DB.process_requests(www, host_name="mac-test", runner=fake_run))
 
+    def test_atomic_write_and_install_preserve_inode_and_mode(self):
+        with tempfile.TemporaryDirectory() as td:
+            www = os.path.join(td, "www")
+            DB.install_www(www)
+            idx = os.path.join(www, "index.html")
+            os.chmod(idx, 0o644)
+            st1 = os.stat(idx)
+            DB.install_www(www)
+            st2 = os.stat(idx)
+            self.assertEqual(st1.st_ino, st2.st_ino)
+            self.assertEqual(st1.st_mtime_ns, st2.st_mtime_ns)
+
+            p = os.path.join(www, "tasks", "note.json")
+            DB._atomic_write(p, "0123456789abcdef")
+            os.chmod(p, 0o644)
+            ino_before = os.stat(p).st_ino
+            DB._atomic_write(p, "short")
+            st_after = os.stat(p)
+            self.assertEqual(ino_before, st_after.st_ino)
+            self.assertEqual(st_after.st_mode & 0o777, 0o644)
+            with open(p, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "short")
+
 
 if __name__ == "__main__":
     unittest.main()

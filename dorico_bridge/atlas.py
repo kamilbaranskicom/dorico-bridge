@@ -195,6 +195,8 @@ class Lease:
         os.makedirs(self.dir, exist_ok=True)
 
     def take(self, key):
+        """True if this computer may do the trial. A lease that cannot be read or written (the share not
+        answering) does not stop the run: the trial goes on without it."""
         p = os.path.join(self.dir, key_hash(key))
         try:
             with open(p, encoding="utf-8") as f:
@@ -203,8 +205,11 @@ class Lease:
                 return False
         except OSError:
             pass
-        with open(p, "w", encoding="utf-8") as f:
-            f.write(self.me)
+        try:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(self.me)
+        except OSError:
+            pass
         return True
 
     def drop(self, key):
@@ -358,6 +363,12 @@ class Runner:
         return False
 
     def _beat(self, **info):
+        try:
+            self._beat_write(info)
+        except OSError:
+            pass
+
+    def _beat_write(self, info):
         with open(os.path.join(self.atlas, "heartbeat", self.me + ".json"), "w", encoding="utf-8") as f:
             json.dump(dict(info, host=self.me, time=time.strftime("%Y-%m-%d %H:%M:%S")), f, ensure_ascii=False)
 

@@ -5,6 +5,9 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Opening a project: the VST Audio Engine dialog "Cannot locate Impulse Response File" (REVerence impulse responses
+  missing) is answered with Cancel All, or Cancel, instead of holding the open up; Locate is never pressed. README
+  explains the dialog and how to make it go away (KNOWLEDGE LIVE-40).
 - New `dorico-bridge atlas queue|run|status|stop`: every engraving, layout and notation option set to a few values
   through the Remote Control API (no dialogs), each result exported as a PDF of the current layout and every change
   undone. Several computers share one queue in a shared folder: each writes its own results, one walks from the end

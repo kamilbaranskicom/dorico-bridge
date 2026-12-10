@@ -251,6 +251,8 @@ M.openAnswers = {
   { text = "newer version", button = "OK" },            -- VST plugin patch created by a newer version
   { text = "kontakt", button = "OK" },                  -- Kontakt warning dialog during startup or project load
   { text = "essential component", button = "OK" },      -- missing HALion/playback content at Dorico startup
+  { text = "cannot locate impulse response", button = "Cancel All" }, -- VSTAudioEngine: REVerence impulse responses
+  { text = "cannot locate impulse response", button = "Cancel" },     -- missing (LIVE-40); never "Locate" (file picker)
   { text = "crash reports", button = "Don't Send" },    -- post-crash report prompt on restart
   { text = "audio engine is taking longer", button = "Continue to Wait" },
   { text = "auto-saved projects can be recovered", button = "Discard All", check = onlyTestProjects },

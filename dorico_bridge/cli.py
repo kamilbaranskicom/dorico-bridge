@@ -428,7 +428,7 @@ def main(argv=None):
                 kk = Knowledge(dorico_version=hs.dorico_version())
                 return fn(kk)
             act = {"command": lambda: hs.command(*a.args), "open": lambda: hs.open(a.args[0]),
-                   "close": lambda: hs.close_all(discard=("discard" in a.args)), "save": hs.save,
+                   "close": lambda: hs.close_everything(discard=("discard" in a.args)), "save": hs.save,
                    "export-pdf": hs.export_pdf, "windows": hs.windows,
                    "reserve": lambda: hs.reserve(" ".join(a.args) or "work in Dorico"),
                    "release": lambda: hs.release(force="force" in a.args),

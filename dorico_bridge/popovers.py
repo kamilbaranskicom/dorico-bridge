@@ -61,6 +61,62 @@ POPOVER_CORPUS = [
 ]
 
 
+MULTILINE_KINDS = ("text",)
+
+# Keyboard path with checked focus (the rule from LIVE-40: no keystrokes into Dorico without a verified focus).
+# Typed only when Dorico is in front, no dialog is open and the focus is a text field of a popover in the score
+# window; otherwise Esc and "nofocus: why". After Return the field must be gone, else Esc and "stuck".
+KEYBOARD_LUA = """
+local ax = hs.axuielement
+local function A(e, k) local ok, v = pcall(function() return e:attributeValue(k) end); if ok then return v end end
+local function field()
+  local app = DB.app()
+  local front = hs.application.frontmostApplication()
+  if not (app and front and front:pid() == app:pid()) then return false, "Dorico not in front (" .. (front and front:name() or "?") .. ")" end
+  if #DB.dialogs() > 0 then return false, "a dialog is open" end
+  local f = A(ax.systemWideElement(), "AXFocusedUIElement")
+  if not f then return false, "no focus" end
+  local role = A(f, "AXRole") or ""
+  if role ~= "AXTextField" and role ~= "AXTextArea" then return false, "focus is " .. role end
+  local w = A(f, "AXWindow")
+  if not w or A(w, "AXSubrole") ~= "AXStandardWindow" or not DB.projectName(A(w, "AXTitle")) then
+    return false, "text field outside the score window" end
+  return true
+end
+DB.activate()
+hs.timer.usleep(150000)
+if field() then hs.eventtap.keyStroke({}, "escape"); hs.timer.usleep(200000) end
+do
+  local app = DB.app(); local front = hs.application.frontmostApplication()
+  if not (app and front and front:pid() == app:pid()) then return "nofocus: Dorico not in front" end
+  if #DB.dialogs() > 0 then return "nofocus: a dialog is open" end
+end
+hs.eventtap.keyStroke(%(mods)s, %(key)s)
+local ok, why = false, ""
+for _ = 1, 10 do
+  hs.timer.usleep(100000)
+  ok, why = field()
+  if ok then break end
+end
+if not ok then
+  local app = DB.app(); local front = hs.application.frontmostApplication()
+  if app and front and front:pid() == app:pid() and #DB.dialogs() == 0 then hs.eventtap.keyStroke({}, "escape") end
+  return "nofocus: " .. tostring(why)
+end
+hs.eventtap.keyStrokes(%(text)s)
+hs.timer.usleep(150000)
+%(commit)s
+hs.timer.usleep(350000)
+if field() then
+  hs.eventtap.keyStroke({}, "escape"); hs.timer.usleep(200000)
+  if field() then hs.eventtap.keyStroke({}, "escape") end
+  return "stuck: the popover did not close"
+end
+if #DB.dialogs() > 0 then return "stuck: a dialog opened" end
+return "sent"
+"""
+
+
 def _lua_str(s):
     return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
@@ -79,16 +135,12 @@ def apply_popover(hs, kind, text):
 
     mods, key = SHORTCUTS[kind]
     mod_tbl = "{" + ",".join(_lua_str(m) for m in sorted(mods)) + "}"
-    lua = (
-        "DB.activate()\n"
-        "hs.timer.usleep(120000)\n"
-        "hs.eventtap.keyStroke(%s, %s)\n"
-        "hs.timer.usleep(220000)\n"
-        "hs.eventtap.keyStrokes(%s)\n"
-        "hs.timer.usleep(120000)\n"
-        "hs.eventtap.keyStroke({}, 'return')\n"
-        "hs.timer.usleep(300000)\n"
-        "return 'sent'"
-    ) % (mod_tbl, _lua_str(key), _lua_str(text))
+    # Text (Shift+X) is a multi-line editor: Return is a new line there, Cmd+Return enters the text.
+    commit = "hs.eventtap.keyStroke({'cmd'}, 'return')" if kind in MULTILINE_KINDS else "hs.eventtap.keyStroke({}, 'return')"
+    lua = KEYBOARD_LUA % {"mods": mod_tbl, "key": _lua_str(key), "text": _lua_str(text), "commit": commit}
     ok, msg = hs.run(lua, 25)
-    return {"ok": bool(ok), "via": "keyboard", "detail": str(msg).strip()}
+    detail = str(msg).strip()
+    # Only "sent" is a result. Anything else: nothing was typed into the score (no focus), or the popover did not
+    # close (stuck) — the caller starts again from a fresh copy, because the state of Dorico is not known.
+    return {"ok": bool(ok) and detail == "sent", "via": "keyboard", "detail": detail,
+            "needs_reset": not detail.startswith("sent")}

@@ -540,7 +540,7 @@ def dorico_open(path: str) -> str:
 @mcp.tool()
 def dorico_close_all(discard_changes: bool = False) -> str:
     """Close every open project. Unsaved changes are kept (close cancelled) unless discard_changes=true."""
-    return _hs().close_all(discard=True if discard_changes else [])[1]
+    return _hs().close_everything(discard=bool(discard_changes))[1]
 
 
 @mcp.tool()

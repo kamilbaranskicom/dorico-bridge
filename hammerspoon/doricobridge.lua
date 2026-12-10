@@ -454,6 +454,30 @@ function M.closeAll(discard)
   return false, "could not close all projects"
 end
 
+-- Close the projects with exactly these names, discarding their changes (the bridge's own work copies).
+-- Every other open project stays open, whatever its state (the user's work is never closed or discarded).
+function M.closeNamed(names)
+  local want = {}
+  for _, n in ipairs(names or {}) do want[n] = true end
+  for round = 1, 12 do
+    local p
+    for _, q in ipairs(M.projects()) do if want[q.name] then p = q; break end end
+    if not p then return true end
+    M.activate(); p.w:performAction("AXRaise"); pcall(function() p.w:setAttributeValue("AXMain", true) end); M.sleep(0.7)
+    M.menu({ "File", "Close Project" })
+    for i = 1, 30 do
+      M.sleep(0.5)
+      for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
+        local b = M.find(x, "AXButton", "^Don.t Save$", 5)
+        if b then M.press(b) end
+      end
+      if not A(p.w, "AXTitle") then break end
+    end
+    M.sleep(1)
+  end
+  return false, "could not close the work copies"
+end
+
 -- Save (if `save`) and close ONE open project by name. Never discards changes: if Dorico still asks about
 -- unsaved changes, the close is cancelled and an error returned.
 function M.closeOne(name, save)

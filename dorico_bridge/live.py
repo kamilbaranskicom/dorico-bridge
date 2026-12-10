@@ -24,8 +24,14 @@ import sys
 import struct
 import time
 import uuid
+import re
 
 # ------------------------------------------------------------------ Remote Control API
+
+
+# The bridge's own work copies: experiment copies (exp-YYYYMMDD-...) and atlas copies (<host>-F08-chords,
+# <host>-A3-...). Anything else open in Dorico is treated as the user's work.
+WORK_COPY = re.compile(r"^exp-|-(F\d\d|A\d+)[-_ ]|^(F\d\d|A\d+)-")
 
 class RemoteControl:
     def __init__(self, host="127.0.0.1", port=4560, client_name="dorico-bridge",
@@ -374,9 +380,42 @@ class Hammerspoon:
             self._write_lease(dict(l, opened=sorted(set(l.get("opened", [])) | {name})))
         return ok, text
 
-    def close_all(self, discard=False):
-        arg = "true" if discard is True else "{" + ",".join(_lua(x) for x in (discard or [])) + "}"
+    def user_projects(self):
+        """Open projects that are not the bridge's work copies: the user's own work."""
+        return [p for p in (self.projects() or []) if not WORK_COPY.search(str(p))]
+
+    def wait_no_user_project(self, log=print, poll=60, status=None):
+        """Runs that send commands to Dorico wait here while the user has a project open (commands go to the
+        project in front, which could be the user's). Nothing is closed or changed meanwhile."""
+        said = False
+        while True:
+            mine = self.user_projects()
+            if not mine:
+                return
+            if not said:
+                log("waiting: %s open in Dorico; the run goes on when it is closed" % ", ".join(mine))
+                if status:
+                    status("waiting for the user's project to close: %s" % ", ".join(mine))
+                said = True
+            time.sleep(poll)
+
+    def close_everything(self, discard=False):
+        """Close every open project (explicit user command only: `dorico-bridge live close`, the MCP tool).
+        discard=True drops unsaved changes in all of them."""
+        arg = "true" if discard is True else "{}"
         return self.run("local ok, e = DB.closeAll(%s); return ok and 'closed' or ('ERROR ' .. tostring(e))" % arg, 120)
+
+    def close_all(self, discard=False):
+        """Close the bridge's work copies (exp-*, atlas copies of fixtures) without saving; with a list, only
+        those names. Projects the user has open are NEVER closed (before 10 December 2026 this closed every
+        project, discarding changes when asked)."""
+        names = [p for p in (self.projects() or []) if WORK_COPY.search(str(p))]
+        if discard not in (True, False, None):      # named projects: exactly those, whatever they are
+            names = [p for p in (self.projects() or []) if any(str(d) == p or str(d) in p for d in discard)]
+        if not names:
+            return True, "closed"
+        arg = "{" + ",".join(_lua(x) for x in names) + "}"
+        return self.run("local ok, e = DB.closeNamed(%s); return ok and 'closed' or ('ERROR ' .. tostring(e))" % arg, 120)
 
     def command(self, *cmds, wait=30, via="auto"):
         """

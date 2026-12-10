@@ -5,6 +5,9 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Opening a project: the VST Audio Engine dialog "Cannot locate Impulse Response File" (REVerence impulse responses
+  missing) is answered with Cancel All, or Cancel, instead of holding the open up; Locate is never pressed. README
+  explains the dialog and how to make it go away (KNOWLEDGE LIVE-47).
 - Security: candidate code from agents (`discover check`, `discover_check`, `experiment_edit`) could leave the
   restricted process (`operator.attrgetter("__globals__")` passed the static guard and reached `subprocess`).
   Now the sandbox is the boundary and is required: macOS `sandbox-exec` denies by default (reads only Python,

@@ -151,20 +151,28 @@ DEFAULT_PIPELINE = [
 def _atomic_write(path, content):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     data = bytes(content) if isinstance(content, (bytes, bytearray)) else content.encode("utf-8")
-    if os.path.isfile(path):
-        # Update existing file in place so SMB/Linux permissions on the inode are preserved.
-        with open(path, "r+b") as f:
-            f.write(data)
-            f.truncate()
-        return
-    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
-    with open(tmp, "wb") as f:
-        f.write(data)
-    try:
-        os.chmod(tmp, 0o644)
-    except OSError:
-        pass
-    os.replace(tmp, path)
+    last_err = None
+    for attempt in range(3):
+        try:
+            if os.path.isfile(path) and attempt == 0:
+                # Update existing file in place so SMB/Linux permissions on the inode are preserved.
+                with open(path, "r+b") as f:
+                    f.write(data)
+                    f.truncate()
+                return
+            tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+            with open(tmp, "wb") as f:
+                f.write(data)
+            try:
+                os.chmod(tmp, 0o644)
+            except OSError:
+                pass
+            os.replace(tmp, path)
+            return
+        except OSError as e:
+            last_err = e
+            time.sleep(0.15)
+    raise last_err
 
 
 def _atomic_json(path, data):

@@ -116,23 +116,26 @@ def _publish_summarize_status(www, done, total, started, now_epoch, model, finis
     eta_sec = 0 if rem == 0 else (int(round(rem / (rate / 60.0))) if rate > 0 else None)
     eta_txt = DB._format_duration(eta_sec)
     eta_at = time.strftime("%Y-%m-%d %H:%M", time.localtime(now_epoch + eta_sec)) if eta_sec else ""
-    DB.publish_task(www, "atlas-summarize", {
-        "id": "atlas-summarize",
-        "title": "Block 3: Option Summaries (%s)" % model,
-        "kind": "atlas-summarize",
-        "host": A.host(),
-        "state": "finished" if finished else "running",
-        "total": total,
-        "done": done,
-        "remaining": rem,
-        "pct": pct,
-        "rate_per_min": rate,
-        "eta_seconds": eta_sec,
-        "eta_text": eta_txt,
-        "eta_at": eta_at,
-        "note": "Summarizing options locally via Ollama (%s)" % model,
-        "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
-    })
+    try:
+        DB.publish_task(www, "atlas-summarize", {
+            "id": "atlas-summarize",
+            "title": "Block 3: Option Summaries (%s)" % model,
+            "kind": "atlas-summarize",
+            "host": A.host(),
+            "state": "finished" if finished else "running",
+            "total": total,
+            "done": done,
+            "remaining": rem,
+            "pct": pct,
+            "rate_per_min": rate,
+            "eta_seconds": eta_sec,
+            "eta_text": eta_txt,
+            "eta_at": eta_at,
+            "note": "Summarizing options locally via Ollama (%s)" % model,
+            "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+        })
+    except OSError:
+        pass
     try:
         DB.update_stage(
             www, "block-3-qwen-summaries",

@@ -85,8 +85,8 @@ EXAM_TASKS = [
      "recipe": "live_popover_entry", "params": {"kind": "tempo", "text": "q=120"}},
     {"id": 28, "mode": "live", "fixture": "F10-ensemble.dorico", "title": "Live Setup: create and rename Flow",
      "recipe": "live_new_flow", "params": {"name": "Exam Bridge"}},
-    {"id": 29, "mode": "live", "fixture": "F10-ensemble.dorico", "title": "Live Setup: duplicate and rename Layout",
-     "recipe": "live_duplicate_layout", "params": {"layout_id": 0, "name": "Exam Score"}},
+    {"id": 29, "mode": "live", "fixture": "F10-ensemble.dorico", "title": "Live Setup: create and rename Layout",
+     "recipe": "live_new_layout", "params": {"name": "Exam Score"}},
     {"id": 30, "mode": "live", "fixture": "F08-chords.dorico", "title": "Live PDF export of current layout",
      "recipe": "live_export_pdf", "params": {}},
 ]

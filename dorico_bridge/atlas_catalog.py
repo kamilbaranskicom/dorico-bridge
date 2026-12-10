@@ -109,7 +109,7 @@ def set_option_live(hs, kind, path, value, layout_id=0, flow_id=0):
     if kind not in A.KINDS:
         raise ValueError("kind must be engraving, layout, or notation")
     st = (hs.remote([{"message": "getstatus"}]) or [{}])[0] or {}
-    score_id = st.get("openScoreID", 0)
+    score_id = st.get("activeOpenScoreID", st.get("openScoreID", 0))
     get_req = {"message": "getoptions", "optionsType": A.KINDS[kind]}
     if kind == "layout":
         get_req["layoutID"] = int(layout_id)

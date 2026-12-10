@@ -146,6 +146,16 @@ def add_player_to_all_flows(hs, player_id):
     return _send_one(hs, SEL.cmd_url("Project.Player.AddToAllFlows", PlayerID=player_id))
 
 
+def new_solo_player(hs):
+    _switch_setup(hs)
+    return _send_one(hs, "Project.SoloPlayer.New")
+
+
+def new_section_player(hs):
+    _switch_setup(hs)
+    return _send_one(hs, "Project.SectionPlayer.New")
+
+
 def new_player_group(hs, name=None):
     _switch_setup(hs)
     res = _send_one(hs, "Project.PlayerGroup.New")
@@ -175,10 +185,10 @@ def verify_setup_ops(hs, atlas, fixtures_dir, work_dir, www=None, fixture="F10-e
 
         checks = [
             ("new_flow", lambda: new_flow(hs, name="Verse 2")),
-            ("duplicate_layout", lambda: duplicate_layout(hs, 0, name="Conductor Cue")),
-            ("rename_player", lambda: rename_player(hs, 0, "Lead Vocal", short_name="Voc.")),
-            ("exclude_flows", lambda: exclude_flows(hs, 0, 0)),
-            ("include_flows", lambda: include_flows(hs, 0, 0)),
+            ("new_layout", lambda: new_layout(hs, name="Conductor Cue")),
+            ("rename_layout", lambda: rename_layout(hs, layouts_0[0]["layoutID"] if layouts_0 else 0, "Conductor Score")),
+            ("new_solo_player", lambda: new_solo_player(hs)),
+            ("new_player_group", lambda: new_player_group(hs)),
         ]
         for label, fn in checks:
             r = fn()

@@ -36,6 +36,7 @@ RECIPES = [
     {"name": "live_popover_entry", "mode": "live", "summary": "Enter a marking via Dorico popovers on active selection."},
     {"name": "live_set_option", "mode": "live", "summary": "Set an Engraving/Layout/Notation option via Remote Control API."},
     {"name": "live_new_flow", "mode": "live", "summary": "Create and optionally rename a new flow in Setup mode."},
+    {"name": "live_new_layout", "mode": "live", "summary": "Create and optionally rename a new layout in Setup mode."},
     {"name": "live_duplicate_layout", "mode": "live", "summary": "Duplicate and rename a layout in Setup mode."},
     {"name": "live_rename_player", "mode": "live", "summary": "Rename a player in Setup mode."},
     {"name": "live_export_pdf", "mode": "live", "summary": "Export current layout as PDF via Remote Control API."},
@@ -220,6 +221,9 @@ def run_recipe(name, path=None, out_path=None, params=None, hs=None):
 
     if name == "live_new_flow":
         return SU.new_flow(hs, name=p.get("name", "Exam Flow"))
+
+    if name == "live_new_layout":
+        return SU.new_layout(hs, name=p.get("name", "Exam Layout"))
 
     if name == "live_duplicate_layout":
         return SU.duplicate_layout(hs, int(p.get("layout_id", 0)), name=p.get("name", "Exam Layout"))

@@ -344,6 +344,15 @@ then chooses the button that changes the least, the answer is kept in `~/.dorico
 chose it; edit or delete entries there) and used by later experiments, and the agent is told what Dorico asked,
 since that is Dorico's behaviour too. These learned answers are used only for experiment copies.
 
+**Missing playback content (REVerence)**: if the VST Audio Engine cannot find the REVerence impulse responses, it
+shows "Cannot locate Impulse Response File" (Cancel, Locate, sometimes Cancel All) while a project loads, and
+loading waits for an answer. The bridge answers it with Cancel All, or Cancel where there is no Cancel All, so a
+run is not held up; playback then has no reverb. By hand, click the same; do not click Locate (it opens a file
+picker). The dialog comes back with every project until the content is found again: check that the Steinberg
+content folders (on Windows `C:\ProgramData\Steinberg\Content`, often linked to a sample drive) point to the
+real `.vstsound` files, not to an old folder of `.lnk` shortcuts, or reinstall the content with Steinberg
+Download Assistant. `application.log` names what is missing (`Missing content: ...`). See KNOWLEDGE LIVE-40.
+
 **Screen saver and lock screen**: Dorico does not open projects while macOS shows the screen saver or the lock
 screen. A run then pauses ("waiting: the screen is locked ..." in the log, *paused* in the menu) and goes on when
 you unlock the screen; an experiment that the lock interrupted is run again. To let a run go on while you are

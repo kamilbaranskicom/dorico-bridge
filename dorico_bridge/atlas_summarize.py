@@ -217,7 +217,7 @@ def summarize_atlas(atlas, www=None, model="qwen3:30b-a3b", ollama_url="http://1
                 "stream": False,
                 "format": "json",
                 "think": False,
-                "options": {"temperature": 0.1},
+                "options": {"temperature": 0.1, "num_ctx": 8192},
                 "messages": [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": "Summarize these Dorico options:\n" + prompt},

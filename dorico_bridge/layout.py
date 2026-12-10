@@ -86,7 +86,8 @@ def set_option(d, layout, path, value):
             raise ValueError("%s is a group, not a value; options there: %s" % (path, ", ".join(d.name(c) for c in d.children(n))))
         old = d.val(n)
         value = str(value)
-        if old.startswith("k") and old[1:2].isupper() and not (value.startswith("k") and value[1:2].isupper()):
+        if (old.startswith("k") and (old[1:2].isupper() or old[1:2].isdigit())
+                and not (value.startswith("k") and (value[1:2].isupper() or value[1:2].isdigit()))):
             raise ValueError("%s takes a Dorico enum name such as %s, not %r" % (path, old, value))
         if old in ("true", "false") and value not in ("true", "false"):
             raise ValueError("%s takes true or false" % path)

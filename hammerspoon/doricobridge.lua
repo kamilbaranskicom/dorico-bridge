@@ -18,6 +18,7 @@ local M = {}
 local ax = require("hs.axuielement")
 
 M.bundle = "com.steinberg.dorico6"
+M.audioBundle = "com.steinberg.app.vstaudioengine"
 M.base = nil
 M.script = nil        -- Lua file executed by Dorico via Script > Run Last Script
 M.logfile = os.getenv("HOME") .. "/Library/Application Support/Steinberg/Dorico 6/application.log"
@@ -134,11 +135,16 @@ function M.projectName(title)
   local name = title:match("^Flow %d+ in (.+)$") or title
   return (name:gsub(" %– %d+$", ""))
 end
+local function docName(url)
+  if not url then return nil end
+  local s = url:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
+  return s:match("([^/]+)%.dorico$")
+end
 function M.projects()
   local out = {}
   for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do
     if A(w, "AXSubrole") == "AXStandardWindow" then
-      local name = M.projectName(A(w, "AXTitle"))
+      local name = docName(A(w, "AXDocument")) or M.projectName(A(w, "AXTitle"))
       if name then out[#out + 1] = { w = w, name = name } end
     end
   end
@@ -212,9 +218,42 @@ end
 -- Dialogs Dorico shows while it opens a project, and the answer the bridge gives everywhere. An answer keeps
 -- the project as it is and changes no preference ("Do not show this again" is never ticked). `text`: a plain,
 -- lowercase part of the dialog's text (nil: any dialog with that button).
+-- Fail-closed check for Dorico's auto-save recovery dialog: returns true only when every listed project
+-- name is an automated test/atlas copy (*.local-*, F##-*, A#-*, or containing "atlas").
+local function isTestProjectName(s)
+  return s:find("%.local%-") ~= nil or s:find("^[FA]%d+%-") ~= nil or s:lower():find("atlas", 1, true) ~= nil
+end
+local function onlyTestProjects(d)
+  if not d or not d.el then return false end
+  local names = {}
+  for _, e in ipairs(M.findAll(d.el, "AXCell", nil, 16, 400)) do
+    local raw = A(e, "AXValue") or A(e, "AXTitle")
+    if type(raw) == "string" then
+      local v = raw:gsub("^%s+", ""):gsub("%s+$", "")
+      local isTime = v == "" or v:match("%d+:%d%d") ~= nil or v:match("^%d[%d%s/:.,%-]+$") ~= nil
+      if not isTime then names[#names + 1] = v end
+    end
+  end
+  if #names == 0 then return false end
+  for _, n in ipairs(names) do
+    if not isTestProjectName(n) then return false end
+  end
+  return true
+end
+
 M.openAnswers = {
   { button = "Do Not Activate" },                       -- "Activate playback?"
   { text = "earlier version", button = "OK" },          -- the project was saved by an earlier Dorico
+  { text = "automatically updated", button = "OK" },    -- Dorico 5.x -> 6.x automatic project update notice
+  { text = "missing fonts", button = "OK" },            -- missing fonts on this host (keep project references)
+  { text = "playback template", button = "Continue" },  -- missing third-party playback template (keep project as is)
+  { text = "future application", button = "OK" },       -- VST plugin (e.g. Kontakt) needs a newer version
+  { text = "newer version", button = "OK" },            -- VST plugin patch created by a newer version
+  { text = "kontakt", button = "OK" },                  -- Kontakt warning dialog during startup or project load
+  { text = "essential component", button = "OK" },      -- missing HALion/playback content at Dorico startup
+  { text = "crash reports", button = "Don't Send" },    -- post-crash report prompt on restart
+  { text = "audio engine is taking longer", button = "Continue to Wait" },
+  { text = "auto-saved projects can be recovered", button = "Discard All", check = onlyTestProjects },
 }
 
 local function isGlyph(t) return t == "" or t:find("^[\238\239]") ~= nil end      -- icon-font buttons
@@ -225,6 +264,10 @@ function M.dialogInfo(x)
     local v = A(e, "AXValue") or A(e, "AXTitle") or ""
     if v ~= "" then text[#text + 1] = v end
   end
+  if #text == 0 then
+    local wt = A(x, "AXTitle") or ""
+    if wt ~= "" then text[1] = wt end
+  end
   for _, e in ipairs(M.findAll(x, "AXButton", nil, 8, 400)) do
     local t = A(e, "AXTitle") or A(e, "AXDescription") or ""
     if not isGlyph(t) then buttons[#buttons + 1] = t end
@@ -232,14 +275,41 @@ function M.dialogInfo(x)
   return { text = table.concat(text, " "), buttons = buttons, el = x }
 end
 
--- the dialogs on screen (not project windows, the Hub or "Flow" windows): dialog windows and sheets
+local DIALOG_BUTTONS = { OK = true, Continue = true, ["Continue to Wait"] = true, Ignore = true, Skip = true, Close = true, Cancel = true }
+local function hasDialogButton(info)
+  if #info.buttons == 0 or #info.buttons > 6 then return false end
+  for _, b in ipairs(info.buttons) do if DIALOG_BUTTONS[b] then return true end end
+  return false
+end
+
+-- the dialogs on screen (not project windows, the Hub or "Flow" windows): Dorico and VSTAudioEngine dialogs/sheets
 function M.dialogs()
   local out = {}
-  for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
-    local sub, title = A(x, "AXSubrole"), A(x, "AXTitle") or ""
-    if sub ~= "AXStandardWindow" and not title:find("^Flow ") then out[#out + 1] = M.dialogInfo(x) end
-    for _, k in ipairs(A(x, "AXChildren") or {}) do
-      if A(k, "AXRole") == "AXSheet" then out[#out + 1] = M.dialogInfo(k) end
+  local dapp = M.app()
+  if dapp then
+    for _, x in ipairs(A(ax.applicationElement(dapp), "AXWindows") or {}) do
+      local sub, title = A(x, "AXSubrole"), A(x, "AXTitle") or ""
+      if sub ~= "AXStandardWindow" and not title:find("^Flow ") then out[#out + 1] = M.dialogInfo(x) end
+      for _, k in ipairs(A(x, "AXChildren") or {}) do
+        if A(k, "AXRole") == "AXSheet" then out[#out + 1] = M.dialogInfo(k) end
+      end
+    end
+  end
+  local aapp = hs.application.get(M.audioBundle)
+  if aapp then
+    for _, x in ipairs(A(ax.applicationElement(aapp), "AXWindows") or {}) do
+      local sub = A(x, "AXSubrole")
+      if sub ~= "AXStandardWindow" then
+        local info = M.dialogInfo(x); info.app = M.audioBundle; out[#out + 1] = info
+      else
+        local info = M.dialogInfo(x)
+        if hasDialogButton(info) then info.app = M.audioBundle; out[#out + 1] = info end
+      end
+      for _, k in ipairs(A(x, "AXChildren") or {}) do
+        if A(k, "AXRole") == "AXSheet" then
+          local info = M.dialogInfo(k); info.app = M.audioBundle; out[#out + 1] = info
+        end
+      end
     end
   end
   return out
@@ -248,10 +318,55 @@ end
 local function answerFor(d, answers)
   local low = d.text:lower()
   for _, r in ipairs(answers) do
-    if not r.text or low:find(r.text:lower(), 1, true) then
+    if (not r.text or low:find(r.text:lower(), 1, true)) and (not r.check or r.check(d)) then
       for _, b in ipairs(d.buttons) do if b == r.button then return r end end
     end
   end
+end
+
+-- Dismiss Dorico's first-run Guided Tour overlay ("Finish Tour" button inside a project window, shown once per mode).
+function M.dismissTour()
+  local dapp = M.app()
+  if not dapp then return 0 end
+  local n = 0
+  for _, w in ipairs(A(ax.applicationElement(dapp), "AXWindows") or {}) do
+    if A(w, "AXSubrole") == "AXStandardWindow" then
+      local btn = M.findAll(w, "AXButton", "^Finish Tour$", 10, 600)[1]
+      if btn then
+        M.press(btn)
+        n = n + 1
+      end
+    end
+  end
+  return n
+end
+
+-- Dismiss any dialogs matching M.openAnswers + `answers` (on Dorico or VSTAudioEngine), polling up to `seconds`.
+function M.dismissDialogs(answers, seconds)
+  local rules = {}
+  for _, r in ipairs(M.openAnswers) do rules[#rules + 1] = r end
+  for _, r in ipairs(answers or {}) do rules[#rules + 1] = r end
+  local dismissed, deadline = {}, hs.timer.secondsSinceEpoch() + (seconds or 0)
+  repeat
+    local did = false
+    for _, d in ipairs(M.dialogs()) do
+      local onlyCancel = #d.buttons == 0 or (#d.buttons == 1 and d.buttons[1] == "Cancel")
+      if not onlyCancel then
+        local r = answerFor(d, rules)
+        if r then
+          M.press(M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
+          dismissed[#dismissed + 1] = { text = d.text, buttons = d.buttons, pressed = r.button, app = d.app }
+          did = true
+        end
+      end
+    end
+    if not did and hs.timer.secondsSinceEpoch() >= deadline then break end
+    M.sleep(did and 0.4 or 0.5)
+  until not did and hs.timer.secondsSinceEpoch() >= deadline
+  if M.dismissTour() > 0 then
+    dismissed[#dismissed + 1] = { text = "Guided Tour", buttons = { "Finish Tour" }, pressed = "Finish Tour" }
+  end
+  return dismissed
 end
 
 -- Open a .dorico file and answer the dialogs Dorico shows on the way: M.openAnswers, then `answers` (the
@@ -271,28 +386,32 @@ function M.open(path, answers, launch)
       if p.name:find("^" .. pat .. "$") then return p.w end
     end
   end
+  M.dismissDialogs(answers, 0)
   if launch ~= false and not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
   local unknown, since = nil, 0
   for i = 1, 180 do
     M.sleep(1)
     if M.app() then
-      local seen
+      local seen, pressed = nil, false
       for _, d in ipairs(M.dialogs()) do
         local onlyCancel = #d.buttons == 0 or (#d.buttons == 1 and d.buttons[1] == "Cancel")
         if not onlyCancel then
           local r = answerFor(d, rules)
           if r then
             M.press(M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
-            M.lastOpenDialogs[#M.lastOpenDialogs + 1] = { text = d.text, buttons = d.buttons, pressed = r.button }
+            M.lastOpenDialogs[#M.lastOpenDialogs + 1] = { text = d.text, buttons = d.buttons, pressed = r.button, app = d.app }
+            pressed = true
           else
             seen = d
           end
         end
       end
       local w = win()
-      if w then
+      if w and not seen and not pressed then
         M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
         M.placeWindows()
+        local late = M.dismissDialogs(answers, 3)
+        for _, ld in ipairs(late) do M.lastOpenDialogs[#M.lastOpenDialogs + 1] = ld end
         return w, nil, M.lastOpenDialogs
       end
       if seen then                                   -- unknown dialog: still there after 3 s -> ask the caller
@@ -527,6 +646,19 @@ function M.setControl(w, id, value)
     return false, "no option '" .. tostring(value) .. "' in " .. id .. " (options: " .. table.concat(seen, ", ") .. ")"
   elseif role == "AXCheckBox" or role == "AXRadioButton" then
     local want = (value == true or value == 1 or value == "1" or value == "on" or value == "true") and 1 or 0
+    if A(e, "AXValue") ~= want and role == "AXRadioButton" then e:performAction("AXPress"); M.sleep(0.3) end
+    if A(e, "AXValue") ~= want then
+      -- Check boxes: space on the focused box first (a real toggle with Qt's signal; AXPress only changes the
+      -- look on some boxes), AXPress below as the fallback.
+      -- Some Qt check boxes change their look on AXPress but do not emit the signal (Export Audio: "Export
+      -- players as separate files" leaves the player list disabled), or ignore AXPress (the players in that
+      -- list). Space on the focused box behaves like a click. Keys go only when focus is verifiably on it.
+      pcall(function() e:setAttributeValue("AXFocused", true) end); M.sleep(0.25)
+      local foc = ax.systemWideElement():attributeValue("AXFocusedUIElement")
+      if foc and A(foc, "AXIdentifier") == A(e, "AXIdentifier") and A(foc, "AXRole") == role then
+        hs.eventtap.keyStroke({}, "space", 20000); M.sleep(0.35)
+      end
+    end
     if A(e, "AXValue") ~= want then e:performAction("AXPress"); M.sleep(0.3) end
     if A(e, "AXValue") ~= want then return false, id .. " did not change (radio group? set the other button)" end
     return true
@@ -547,26 +679,22 @@ function M.setControl(w, id, value)
   end
 end
 
--- Open a dialog from the menu, apply settings in order, press `confirm` (default "OK"; false = leave
--- open, "Cancel" = inspect only), and wait for the command it triggers in application.log.
--- settings: list of {controlId, value}. Returns a table (encode with hs.json).
-function M.dialog(menuPath, title, settings, confirm, waitCommand, timeout)
-  M.activate()
-  local pos = logsize()
-  if not M.findWindow(title, 1) then
-    if not M.selectMenu(menuPath) then return { ok = false, error = "menu item not found: " .. table.concat(menuPath, " > ") } end
-  end
-  local w = M.findWindow(title)
-  if not w then return { ok = false, error = "dialog '" .. title .. "' did not open" } end
+local function applyAndConfirm(w, title, settings, confirm, waitCommand, timeout, pos)
   local report = {}
   for _, s in ipairs(settings or {}) do
     local ok, err = M.setControl(w, s[1], s[2])
     report[#report + 1] = { id = s[1], value = s[2], ok = ok, error = err }
-    if not ok then pressTitled(w, "Cancel"); return { ok = false, error = err, report = report } end
+    if not ok then
+      if not pressTitled(w, "Cancel") then hs.eventtap.keyStroke({}, "escape", 20000) end
+      return { ok = false, title = title, error = err, report = report }
+    end
   end
   local state = M.dialogState(w)
-  if confirm == false then return { ok = true, state = state, report = report, left_open = true } end
-  pressTitled(w, confirm or "OK")
+  if confirm == false then return { ok = true, title = title, state = state, report = report, left_open = true } end
+  if not pressTitled(w, confirm or "OK") then
+    hs.eventtap.keyStroke({}, "escape", 20000)
+    return { ok = false, title = title, error = "confirm button not found: " .. tostring(confirm or "OK"), report = report }
+  end
   local cmds = {}
   local t_end = hs.timer.secondsSinceEpoch() + (timeout or 150)
   while hs.timer.secondsSinceEpoch() < t_end do
@@ -579,7 +707,57 @@ function M.dialog(menuPath, title, settings, confirm, waitCommand, timeout)
     M.sleep(0.25)
   end
   local stopped = M.stopIfPlaying(pos)
-  return { ok = true, state = state, report = report, commands = cmds, errors = M.logErrors(M.logSince(pos)), stopped_playback = stopped }
+  return { ok = true, title = title, state = state, report = report, commands = cmds, errors = M.logErrors(M.logSince(pos)), stopped_playback = stopped }
+end
+
+-- Find the frontmost open dialog or sheet (polling up to `waitSeconds`), returning (el, title).
+function M.findDialog(waitSeconds)
+  local tries = math.max(1, math.floor((waitSeconds or 5) / 0.25))
+  for _ = 1, tries do
+    local ds = M.dialogs()
+    if #ds > 0 then
+      local el = ds[1].el
+      return el, A(el, "AXTitle") or ""
+    end
+    M.sleep(0.25)
+  end
+end
+
+-- Open a dialog from the menu, apply settings in order, press `confirm` (default "OK"; false = leave
+-- open, "Cancel" = inspect only), and wait for the command it triggers in application.log.
+-- settings: list of {controlId, value}. Returns a table (encode with hs.json).
+function M.dialog(menuPath, title, settings, confirm, waitCommand, timeout)
+  M.activate()
+  local pos = logsize()
+  if not M.findWindow(title, 1) then
+    if not M.selectMenu(menuPath) then return { ok = false, error = "menu item not found: " .. table.concat(menuPath, " > ") } end
+  end
+  local w = M.findWindow(title)
+  if not w then return { ok = false, error = "dialog '" .. title .. "' did not open" } end
+  return applyAndConfirm(w, title, settings, confirm, waitCommand, timeout, pos)
+end
+
+-- Inspect whatever dialog is already open (e.g. triggered via Remote Control command or menu), then close it.
+function M.inspectOpenDialog(waitSeconds, closeButton)
+  M.activate()
+  local w, title = M.findDialog(waitSeconds or 5)
+  if not w then return { ok = false, error = "no dialog opened" } end
+  local st = M.dialogState(w, true)
+  local btn = closeButton or "Cancel"
+  if not pressTitled(w, btn) and not pressTitled(w, "Close") then
+    hs.eventtap.keyStroke({}, "escape", 20000)
+  end
+  M.sleep(0.25)
+  return { ok = true, title = title, controls = st }
+end
+
+-- Drive a dialog that is already open: apply settings, confirm, wait for command execution in log.
+function M.driveOpenDialog(settings, confirm, waitCommand, timeout)
+  M.activate()
+  local pos = logsize()
+  local w, title = M.findDialog(5)
+  if not w then return { ok = false, error = "no dialog open" } end
+  return applyAndConfirm(w, title, settings, confirm, waitCommand, timeout, pos)
 end
 
 -- Open a dialog, describe every control (with the options of each menu button), then cancel.

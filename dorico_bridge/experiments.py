@@ -885,9 +885,9 @@ class LiveDiscovery:
     share: an optional folder that several computers write to (each its own subfolder), so that one does not
     repeat what another already concluded."""
     def __init__(self, agent, lab, questions, out, budget=4, share=None, seed=None, log=None, status=None,
-                 keep_awake=False):
+                 keep_awake=False, open_report=False):
         self.agent, self.lab, self.out, self.budget, self.share = agent, lab, out, budget, share
-        self.keep_awake = keep_awake
+        self.keep_awake, self.open_report = keep_awake, open_report
         if getattr(lab, "on_dialog", "x") is None:
             lab.on_dialog = self.choose_dialog_answer
         self.questions = list(questions)
@@ -1027,6 +1027,9 @@ class LiveDiscovery:
                                                     " (%d interrupted, resumed first)" % len(resumed) if resumed else "",
                                                     n_skip, n_settled, n_skip - n_settled))
         self.status("running", "%d questions to ask" % len(todo))
+        self.report()
+        if self.open_report:
+            D.open_in_browser(os.path.join(self.out, "report.html"))
         self._out_of_questions = ("no questions left: each of the %d was asked now or before (settled, or tried "
                                   "twice by %s); add questions to ~/.dorico-bridge/questions.txt (or --question), "
                                   "or use another agent" % (len(self.questions), self.agent.made_with))
@@ -1291,4 +1294,9 @@ def write_live_report(out, stats=None, finished=None, share=None, current=None, 
     for name, body in (("report.md", text), ("report.html", html)):
         with open(os.path.join(out, name), "w", encoding="utf-8") as f:
             f.write(body)
+    try:
+        from . import dashboard as DB
+        DB.publish_discover_report("live", share=share, stats=stats, finished=finished, note=note, current=current)
+    except Exception:
+        pass
     return os.path.join(out, "report.md")

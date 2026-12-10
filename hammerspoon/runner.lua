@@ -126,12 +126,12 @@ end
 
 -- what each kind of run is called, and its log
 local MODES = { run = "file-format discover", live = "experiments in Dorico", sweep = "command sweep in Dorico",
-  describe = "description of sweep results" }
-local function dLogOf(st) return st and st.out and (st.out .. "/" .. (st.mode == "live" and "live" or st.mode == "sweep" and "sweep" or "discover") .. ".log") end
+  dialogs = "dialog sweep in Dorico", describe = "description of sweep results" }
+local function dLogOf(st) return st and st.out and (st.out .. "/" .. (st.mode == "live" and "live" or st.mode == "sweep" and "sweep" or st.mode == "dialogs" and "dialogs" or "discover") .. ".log") end
 
 local function dStart(agent, mode)
   mode = (mode == true and "live") or mode or "run"
-  local live = mode == "live" or mode == "sweep"
+  local live = mode == "live" or mode == "sweep" or mode == "dialogs"
   local c = dConf()
   if not c.python then
     dNotify("set it up once in Terminal: dorico-bridge discover config --corpus FOLDER")
@@ -176,6 +176,7 @@ end
 local function dCounts(st)
   local s = st.stats or {}
   if st.mode == "sweep" then return s.commands or 0, "commands", s.changed or 0, "changed the file" end
+  if st.mode == "dialogs" then return s.dialogs or 0, "dialogs", s.changed or 0, "changed the file" end
   if st.mode == "live" then return s.tries or 0, "questions", s.holds or 0, "confirmed" end
   return s.tries or 0, "tries", s.holds or 0, "hold"
 end
@@ -255,26 +256,30 @@ local function dMenu()
           n2, l2, st.updated or "?"), disabled = true }
       end
     end
-    local start, live, sweep, describe = {}, {}, {}, {}
+    local start, live, sweep, dialogs, describe = {}, {}, {}, {}, {}
     for _, n in ipairs(dAgents()) do
       start[#start + 1] = { title = n, fn = function() dStart(n, "run") end }
       live[#live + 1] = { title = n, fn = function() dStart(n, "live") end }
       sweep[#sweep + 1] = { title = n, fn = function() dStart(n, "sweep") end }
+      dialogs[#dialogs + 1] = { title = n, fn = function() dStart(n, "dialogs") end }
       describe[#describe + 1] = { title = n, fn = function() dStart(n, "describe") end }
     end
     if #start == 0 then
       start = { { title = "No agents: copy examples/agents.json to ~/.dorico-bridge/", disabled = true } }
-      live, sweep, describe = start, start, start
+      live, sweep, dialogs, describe = start, start, start, start
     end
     items[#items + 1] = { title = "Start with agent (file format)", menu = start }
     items[#items + 1] = { title = "Experiments in Dorico with agent", menu = live }
     items[#items + 1] = { title = "Sweep Dorico commands (fast; the agent answers dialogs)", menu = sweep }
+    items[#items + 1] = { title = "Inspect & probe Dorico dialogs with agent", menu = dialogs }
     items[#items + 1] = { title = "Describe sweep results with agent (no Dorico)", menu = describe }
   end
   if st and st.out then
     items[#items + 1] = { title = "Open the report", fn = function()      -- HTML: .md may belong to any app
-      local html = st.out .. "/report.html"
-      hs.execute("open " .. sq(hs.fs.attributes(html) and html or (st.out .. "/report.md"))) end }
+      local html, md = st.out .. "/report.html", st.out .. "/report.md"
+      local p = hs.fs.attributes(html) and html or (hs.fs.attributes(md) and md)
+      if p then hs.execute("open " .. sq(p))
+      else hs.alert.show("dorico-bridge: report not written yet", 2) end end }
     items[#items + 1] = { title = "Open the results folder", fn = function() hs.execute("open " .. sq(st.out)) end }
     items[#items + 1] = { title = "Open the log", fn = function()
       hs.execute("open -a TextEdit " .. sq(dLogOf(st))) end }
@@ -318,6 +323,61 @@ DORICO_BRIDGE_DISCOVER_TIMER = hs.timer.doEvery(10, function()
   end
 end)
 
+local dashTask, dashCmdTask, dashStarted = nil, nil, 0
+
+local function dashWww()
+  local c = dConf()
+  if c.www and c.www ~= "" then return c.www end
+  if c.share and c.share ~= "" then
+    return c.share:gsub("/+$", ""):gsub("/[^/]+$", "") .. "/www"
+  end
+  return nil
+end
+
+local function runDashboardCli(args, label)
+  local c = dConf()
+  if not (c.python and c.pythonpath) then
+    hs.alert.show("dorico-bridge: python path missing in discover.json", 3)
+    return false
+  end
+  local env = {}
+  for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
+  -- the dashboard lives in dorico-lab (discover.json "labpath"), which uses this dorico-bridge
+  env.PYTHONPATH = (c.labpath and (c.labpath .. ":") or "") .. c.pythonpath
+  env.PATH = c.path or env.PATH
+  env.PYTHONUNBUFFERED = "1"
+  if label then hs.alert.show("dorico-bridge: " .. label .. "...", 2) end
+  local fullArgs = { "-m", c.labpath and "dorico_lab.cli" or "dorico_bridge.cli", "dashboard" }
+  for _, a in ipairs(args) do fullArgs[#fullArgs + 1] = a end
+  local t = hs.task.new(c.python, function(code, stdOut, stdErr)
+    dashCmdTask = nil
+    if code ~= 0 then
+      print("dorico-bridge dashboard cmd failed (" .. tostring(code) .. "): " .. tostring(stdErr))
+    end
+    if label then
+      if code == 0 then hs.alert.show("dorico-bridge: " .. label .. " done", 3)
+      else hs.alert.show("dorico-bridge: " .. label .. " failed (" .. tostring(code) .. ")", 4) end
+    end
+  end, fullArgs)
+  if not t then return false end
+  t:setEnvironment(env)
+  dashCmdTask = t
+  if not t:start() then
+    dashCmdTask = nil
+    return false
+  end
+  return true
+end
+
+local function dashControl(action, label)
+  local www = dashWww()
+  if not www then
+    hs.alert.show("dorico-bridge: shared www folder not configured", 3)
+    return
+  end
+  runDashboardCli({ "control", action, "--www", www }, label)
+end
+
 if DORICO_BRIDGE_MENU then DORICO_BRIDGE_MENU:delete() end
 DORICO_BRIDGE_MENU = hs.menubar.new()
 if DORICO_BRIDGE_MENU then
@@ -334,6 +394,17 @@ if DORICO_BRIDGE_MENU then
           if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
           hs.alert.show(DORICO_BRIDGE_PAUSED and "dorico-bridge: paused" or "dorico-bridge: resumed", 1.5)
         end },
+      { title = "-" },
+      { title = "Update & Continue (git pull)", fn = function() dashControl("update", "Update & Continue") end },
+      { title = "Cluster & Remote", menu = {
+        { title = "Open Dashboard (192.168.50.3/dorico/)", fn = function() hs.execute("open http://192.168.50.3/dorico/") end },
+        { title = "Update & Continue (git pull)", fn = function() dashControl("update", "Update & Continue") end },
+        { title = "Restart active task", fn = function() dashControl("restart_task", "Restart task") end },
+        { title = "Start Atlas", fn = function() dashControl("start_atlas", "Start Atlas") end },
+        { title = "Stop active task", fn = function() dashControl("stop_task", "Stop task") end },
+        { title = "Restart Dorico", fn = function() dashControl("restart_dorico", "Restart Dorico") end },
+        { title = "Reload Hammerspoon", fn = function() hs.reload() end },
+      } },
       { title = "-" },
       { title = (function()
           local st = dStatus()
@@ -426,6 +497,65 @@ do
     end
   end
 end
+
+local dashHost = (hs.execute("uname -n", false) or ""):gsub("%s+$", "")
+if dashHost == "" then dashHost = hs.host.localizedName() or "host" end
+local dashBusy = false
+
+local function pollDashboard()
+  local reloadReq = base .. "/_reload.req"
+  if hs.fs.attributes(reloadReq) then
+    os.remove(reloadReq)
+    hs.reload()
+    return
+  end
+  if dashBusy and (hs.timer.secondsSinceEpoch() - dashStarted) > 120 then
+    if dashTask and dashTask:isRunning() then dashTask:terminate() end
+    dashTask, dashBusy = nil, false
+  end
+  if dashBusy then return end
+  local www = dashWww()
+  if not www then return end
+  local c = dConf()
+  if not (c.python and c.pythonpath) then return end
+
+  local req = www .. "/requests/" .. dashHost .. ".req"
+  if hs.fs.attributes(req) then
+    os.remove(req)
+    dashBusy = true
+    local env = {}
+    for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
+    env.PYTHONPATH = (c.labpath and (c.labpath .. ":") or "") .. c.pythonpath
+    env.PATH = c.path or env.PATH
+    local t = hs.task.new(c.python, function(code, _, err)
+      if code ~= 0 then print("dorico-bridge dashboard screenshot failed (" .. tostring(code) .. "): " .. tostring(err)) end
+      dashTask, dashBusy = nil, false
+    end, {
+      "-m", c.labpath and "dorico_lab.cli" or "dorico_bridge.cli", "dashboard", "screenshot", "--www", www
+    })
+    if t then
+      t:setEnvironment(env)
+      dashTask, dashStarted = t, hs.timer.secondsSinceEpoch()
+      if not t:start() then dashTask, dashBusy = nil, false end
+    else
+      dashBusy = false
+    end
+    return
+  end
+
+  local cmdFile = www .. "/requests/" .. dashHost .. ".cmd.json"
+  local attr = hs.fs.attributes(cmdFile)
+  if attr and attr.modification and (os.time() - attr.modification) >= 8 then
+    local payload = hs.json.read(cmdFile)
+    os.remove(cmdFile)
+    if payload and type(payload.action) == "string" and payload.action ~= "" then
+      runDashboardCli({ "control", payload.action, "--www", www }, payload.action)
+    end
+  end
+end
+
+if DORICO_BRIDGE_DASH_TIMER then DORICO_BRIDGE_DASH_TIMER:stop() end
+DORICO_BRIDGE_DASH_TIMER = hs.timer.doEvery(3, pollDashboard)
 
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end
 DORICO_BRIDGE_TIMER = hs.timer.doEvery(1, tick)

@@ -483,6 +483,17 @@ class Hammerspoon:
         return self.call("DB.dialog(%s, %s, %s, %s, %s, %d)" % (_lua_list(menu), _lua(title), sets, conf, wait, timeout),
                          timeout + 30)
 
+    def inspect_open_dialog(self, wait_seconds=5, close="Cancel"):
+        """Inspect the currently open dialog's controls and options, then close it."""
+        return self.call("DB.inspectOpenDialog(%s, %s)" % (float(wait_seconds), _lua(close)), 120)
+
+    def drive_open_dialog(self, settings, confirm="OK", wait_command=None, timeout=150):
+        """Apply [(control_id, value), ...] to the currently open dialog, confirm, and wait for its command."""
+        sets = "{" + ",".join("{%s,%s}" % (_lua(k), _lua_value(v)) for k, v in settings) + "}"
+        conf = "false" if confirm is None else _lua(confirm)
+        wait = _lua(wait_command) if wait_command else "nil"
+        return self.call("DB.driveOpenDialog(%s, %s, %s, %d)" % (sets, conf, wait, timeout), timeout + 30)
+
     def log_mark(self):
         """Current size of application.log; pass to commands_since() later."""
         if self.direct():

@@ -5,6 +5,10 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- The options atlas runners, the cluster dashboard and the Ollama jobs moved to a separate (private) package,
+  dorico-lab; `dorico-bridge atlas` and `dorico-bridge dashboard` now say where they went. What stays: `select`,
+  `setup_ops`, `popovers.apply_popover`, `properties_atlas.set_property`, `atlas_catalog`, `recipes`, the new
+  `options_api` (Remote API option syntax, from the atlas) and `status` (a progress hook, silent by default).
 - New `dorico-bridge atlas queue|run|status|stop`: every engraving, layout and notation option set to a few values
   through the Remote Control API (no dialogs), each result exported as a PDF of the current layout and every change
   undone. Several computers share one queue in a shared folder: each writes its own results, one walks from the end
@@ -12,6 +16,12 @@ a minor version may change command-line options or MCP tool arguments.
   options whose path contains a text.
 - Remote Control API: `optionschanged` and `librarychanged` that Dorico pushes after a command are no longer taken
   for the reply to the next request.
+- New `dorico-bridge options` (and MCP tools `search_options`, `get_options`, `set_project_option`,
+  `search_dorico_ui`): read, search, and edit all five option domains (`engraving`, `layout`, `notation`,
+  `playback`, `note-input`) in `score.dtn`, and look up UI strings / manual links from a local Dorico install.
+- New `dorico-bridge discover dialogs`: inspects Dorico dialogs' accessibility controls (opened via Remote Control
+  commands or menus) and, for safe editing dialogs, lets an agent propose settings to probe what writes to the
+  file; supports `--share` per-host subfolders just like `discover sweep`.
 - Sweep report: lines of a `sweep.jsonl` that are not a whole record (a torn line or NUL bytes in a file another
   computer is appending to on a network volume) are skipped instead of stopping the sweep with a JSON error.
 - `--share`: every computer writes to its own subfolder, also when it describes results measured on another

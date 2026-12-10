@@ -214,8 +214,11 @@ class Failures(unittest.TestCase):
     """A run that cannot work stops at once and says why; it does not mark questions as tried."""
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self._old_discover_dir = X.D.DISCOVER_DIR
+        X.D.DISCOVER_DIR = os.path.join(self.tmp, "discover")
 
     def tearDown(self):
+        X.D.DISCOVER_DIR = self._old_discover_dir
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _run(self, agent, dorico):
@@ -270,8 +273,11 @@ class Questions(unittest.TestCase):
     """Which questions a run asks, what it says when none are left, and the report while it runs."""
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self._old_discover_dir = X.D.DISCOVER_DIR
+        X.D.DISCOVER_DIR = os.path.join(self.tmp, "discover")
 
     def tearDown(self):
+        X.D.DISCOVER_DIR = self._old_discover_dir
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _record(self, out, question, result, agent):
@@ -318,8 +324,11 @@ class Dialogs(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self._old_discover_dir = X.D.DISCOVER_DIR
+        X.D.DISCOVER_DIR = os.path.join(self.tmp, "discover")
 
     def tearDown(self):
+        X.D.DISCOVER_DIR = self._old_discover_dir
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     @unittest.skipUnless(os.path.isdir(FX), "needs dorico-file-format next to this checkout")

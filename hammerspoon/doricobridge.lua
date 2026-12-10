@@ -646,6 +646,19 @@ function M.setControl(w, id, value)
     return false, "no option '" .. tostring(value) .. "' in " .. id .. " (options: " .. table.concat(seen, ", ") .. ")"
   elseif role == "AXCheckBox" or role == "AXRadioButton" then
     local want = (value == true or value == 1 or value == "1" or value == "on" or value == "true") and 1 or 0
+    if A(e, "AXValue") ~= want and role == "AXRadioButton" then e:performAction("AXPress"); M.sleep(0.3) end
+    if A(e, "AXValue") ~= want then
+      -- Check boxes: space on the focused box first (a real toggle with Qt's signal; AXPress only changes the
+      -- look on some boxes), AXPress below as the fallback.
+      -- Some Qt check boxes change their look on AXPress but do not emit the signal (Export Audio: "Export
+      -- players as separate files" leaves the player list disabled), or ignore AXPress (the players in that
+      -- list). Space on the focused box behaves like a click. Keys go only when focus is verifiably on it.
+      pcall(function() e:setAttributeValue("AXFocused", true) end); M.sleep(0.25)
+      local foc = ax.systemWideElement():attributeValue("AXFocusedUIElement")
+      if foc and A(foc, "AXIdentifier") == A(e, "AXIdentifier") and A(foc, "AXRole") == role then
+        hs.eventtap.keyStroke({}, "space", 20000); M.sleep(0.35)
+      end
+    end
     if A(e, "AXValue") ~= want then e:performAction("AXPress"); M.sleep(0.3) end
     if A(e, "AXValue") ~= want then return false, id .. " did not change (radio group? set the other button)" end
     return true

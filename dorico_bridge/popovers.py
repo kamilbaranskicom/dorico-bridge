@@ -106,6 +106,9 @@ def _load_done_keys(path):
     return done
 
 
+STAGE_ID = ["block-6-popovers-atlas"]       # block 11 (large corpus) reports under its own stage
+
+
 def _publish_status(www, done, total, changed, started, current="", finished=False):
     if not www or not os.path.isdir(www):
         return
@@ -136,7 +139,7 @@ def _publish_status(www, done, total, changed, started, current="", finished=Fal
     })
     try:
         DB.update_stage(
-            www, "block-6-popovers-atlas",
+            www, STAGE_ID[0],
             status="done" if finished else "running",
             progress="%d / %d (%d changed)" % (done, total, changed),
             rate="%.1f entries/min" % rate if rate else "",
@@ -186,6 +189,7 @@ def run_popovers_atlas(hs, atlas, fixtures_dir, work_dir, www=None, fixture="F08
     out_jsonl = os.path.join(pop_dir, A.host() + ".jsonl")
     done_keys = _load_done_keys(out_jsonl) | _all_done_keys(pop_dir)
     entries = list(corpus or POPOVER_CORPUS)
+    STAGE_ID[0] = "block-11-popover-grammar" if corpus else "block-6-popovers-atlas"
     if from_end:
         entries.reverse()
     if max_entries is not None:

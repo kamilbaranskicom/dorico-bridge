@@ -429,6 +429,28 @@ def save_pipeline(www, stages):
     return path
 
 
+PHASE2_STAGES = [
+    ("block-11-popover-grammar", "Block 11: Popover grammar at scale (Ollama corpus, tried in Dorico)", "Mac #1 + Mac #2", True),
+    ("block-12-param-commands-values", "Block 12: Commands with real parameter values (Ollama proposals, Dorico check)", "Mac #1 + Mac #2", True),
+    ("block-13-properties-all", "Block 13: Properties atlas on all fixtures and contexts", "Mac #1 + Mac #2", True),
+    ("block-14-visual", "Block 14: PDF + image diff for popovers and properties", "Mac #1 + Mac #2", True),
+    ("block-15-summaries", "Block 15: Ollama descriptions + Claude errata sample", "Mac #2 (Ollama)", False),
+    ("block-16-live-exam", "Block 16: Live exam (30 tasks from real arranging work)", "Mac #1", True),
+]
+
+
+def ensure_phase2_stages(www):
+    """Blocks 11-16 appear on the dashboard (planned) before their runners first report."""
+    stages = load_pipeline(www)
+    have = {s.get("id") for s in stages}
+    for sid, title, owner, dorico in PHASE2_STAGES:
+        if sid not in have:
+            stages.append({"id": sid, "title": title, "owner": owner, "needs_dorico": dorico, "auto_next": False,
+                           "status": "planned", "progress": "", "eta": "", "note": ""})
+    _atomic_json(os.path.join(www, "pipeline.json"), stages)
+    return stages
+
+
 def update_stage(www, stage_id, status=None, note=None, progress=None, eta=None, rate=None, auto_next=None):
     """Update a single stage in <www>/pipeline.json and refresh manifest.json."""
     stages = load_pipeline(www)

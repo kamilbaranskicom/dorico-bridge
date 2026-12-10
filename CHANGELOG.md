@@ -5,6 +5,9 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- "Ready for testing": one switch per computer (`dorico-bridge ready on|off|status`, the Hammerspoon menu,
+  `~/.dorico-bridge/ready.json`) that says whether a test queue may use Dorico there now; off when not set. The
+  menu bar shows 🧪 while it is on, and the menu shows what a queue runs there (`queue-now.json`).
 - Experiments close options windows a command opens (Engrave > Chord Symbol Options stayed open in front of the
   next tests): a dialog with no buttons found is looked at again after 1.5 s and closed if it is still there
   (Cancel, Close, the window's close button, else Escape), and `Lab.after_command(late=1.0)` looks once more for

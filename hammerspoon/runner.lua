@@ -5,7 +5,8 @@
 -- Every second it runs the oldest jobs/*.lua once, moves it to jobs/done/ and writes out/<name>.txt.
 -- Anyone who can write into jobs/ can run code on this Mac: keep the folder private.
 --
--- Menu bar: "🎼" waiting, "🎼●" working in Dorico (do not touch keyboard or mouse), "🎼⏸" paused.
+-- Menu bar: "🎼" waiting, "🎼●" working in Dorico (do not touch keyboard or mouse), "🎼⏸" paused, "🧪" ready for
+-- testing (a test queue may use Dorico here; switched in the menu).
 -- Click for a menu: pause/resume, the screen for the Dorico windows the bridge opens, and Discover (an AI
 -- agent maps the file format on your projects; "🔎" in the menu bar while it runs; see discover.py).
 -- While paused, jobs wait in the queue; the current one finishes first.
@@ -29,11 +30,23 @@ local discoverOn = false                 -- a discover run is going on (checked 
 local discoverText, discoverNow = "", "" -- its progress for the menu bar title ("123/652") and what it checks now
 local lastState, lastWithout = "idle", false
 
+-- "Ready for testing" (dorico_bridge/ready.py): may a test queue use Dorico on this computer now? The menu bar
+-- shows 🧪 while it is on. A scheduler writes what it runs here to queue-now.json (shown in the menu).
+local bridgeHome = os.getenv("HOME") .. "/.dorico-bridge"
+local readyPath, queueNowPath = bridgeHome .. "/ready.json", bridgeHome .. "/queue-now.json"
+local function readyOn()
+  local t = hs.json.read(readyPath)
+  return t ~= nil and t.ready == true
+end
+local function setReady(flag)
+  hs.json.write({ ready = flag, since = os.date("%Y-%m-%d %H:%M:%S"), by = "menu" }, readyPath, true, true)
+end
+
 local function show(state, withoutDorico)
   lastState, lastWithout = state, withoutDorico
   write("_state", state .. "\n")
   if not DORICO_BRIDGE_MENU then return end
-  local mark = discoverOn and ("🔎" .. discoverText) or ""
+  local mark = (readyOn() and "🧪" or "") .. (discoverOn and ("🔎" .. discoverText) or "")
   if state == "busy" and withoutDorico then
     DORICO_BRIDGE_MENU:setTitle("🎼○" .. mark)
     DORICO_BRIDGE_MENU:setTooltip("dorico-bridge: running a job that does not use Dorico")
@@ -389,6 +402,19 @@ if DORICO_BRIDGE_MENU then
           or "Dorico is not reserved by an agent", disabled = true },
       l and { title = "Release the reservation", fn = function()
           os.remove(leasePath); hs.alert.show("dorico-bridge: reservation released", 1.5) end } or { title = "-" },
+      { title = "Ready for testing (a test queue may use Dorico here)", checked = readyOn(), fn = function()
+          local on = not readyOn()
+          setReady(on)
+          if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
+          hs.alert.show(on and "dorico-bridge: ready for testing" or
+            "dorico-bridge: not ready for testing (the running test stops after its current step)", 2)
+        end },
+      (function()
+        local q = hs.json.read(queueNowPath)
+        if not q or not q.title then return { title = "Test queue: nothing runs here", disabled = true } end
+        return { title = "Now: " .. q.title .. (q.owner and (" (" .. q.owner .. ")") or "") ..
+          (q.progress and q.progress ~= "" and (" - " .. q.progress) or ""), disabled = true }
+      end)(),
       { title = DORICO_BRIDGE_PAUSED and "Resume the bridge" or "Pause (no new jobs start)", fn = function()
           DORICO_BRIDGE_PAUSED = not DORICO_BRIDGE_PAUSED
           if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
@@ -502,7 +528,10 @@ local dashHost = (hs.execute("uname -n", false) or ""):gsub("%s+$", "")
 if dashHost == "" then dashHost = hs.host.localizedName() or "host" end
 local dashBusy = false
 
+local lastReady = nil
 local function pollDashboard()
+  local r = readyOn()                       -- switched from the dashboard or the CLI: redraw the 🧪 mark
+  if r ~= lastReady then lastReady = r; show(lastState, lastWithout) end
   local reloadReq = base .. "/_reload.req"
   if hs.fs.attributes(reloadReq) then
     os.remove(reloadReq)

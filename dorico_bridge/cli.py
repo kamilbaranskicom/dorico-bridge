@@ -4,6 +4,7 @@ dorico-bridge command line.
   Install:
     dorico-bridge setup [--check] [--mcp DIR]     what is ready / missing; creates folders and the Hammerspoon hook
     dorico-bridge update [--check]                newer version from GitHub
+    dorico-bridge ready [on|off|status]           "Ready for testing": may a test queue use Dorico here now?
 
   File (no Dorico needed):
     dorico-bridge info     PROJECT [--flow N] [--json]
@@ -196,6 +197,9 @@ def main(argv=None):
     s = sub.add_parser("setup"); s.add_argument("--check", action="store_true"); s.add_argument("--mcp")
     s.add_argument("--hs-dir", help="Hammerspoon job folder (default ~/.dorico-bridge/hs)")
     s = sub.add_parser("update"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("ready", description="Ready for testing: may automated runs (a test queue) use Dorico on "
+                       "this computer now? Also in the Hammerspoon menu.")
+    s.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
     s = sub.add_parser("anonymize"); s.add_argument("src"); s.add_argument("dst"); s.add_argument("--title", default="Untitled Project")
     s = sub.add_parser("private-terms"); s.add_argument("action", choices=["add", "list", "path"]); s.add_argument("projects", nargs="*")
     s = sub.add_parser("entities", description="Library entities: list, what they need, copy between projects, "
@@ -649,6 +653,18 @@ def main(argv=None):
                              agent_instructions=a.agent_instructions, made_with=a.made_with)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else C.format_report(r))
         sys.exit(0 if r["ok"] else 1)
+    elif a.cmd == "ready":
+        from . import discover as D
+        from . import ready as R
+        if a.state in ("on", "off"):
+            R.set_ready(a.state == "on", by="cli")
+        st, conf = R.state(), D.load_config() or {}
+        print("ready for testing: %s (since %s, by %s)%s" % (
+            "yes" if st["ready"] else "no", st["since"] or "-", st["by"] or "-",
+            "; but allow_tests is false in discover.json" if conf.get("allow_tests") is False else ""))
+        nw = R.now()
+        if nw:
+            print("now: %s (%s) %s" % (nw.get("title", "?"), nw.get("owner", ""), nw.get("progress", "")))
     elif a.cmd == "setup":
         from . import setup as S
         rows = S.setup(a.check, a.hs_dir or S.HS_DIR, a.mcp)

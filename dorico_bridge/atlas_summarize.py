@@ -18,6 +18,25 @@ SYSTEM_PROMPT = (
 )
 
 
+def _resolve_model(model, ollama_url):
+    tags_url = re.sub(r"/api/chat/?$", "/api/tags", ollama_url)
+    try:
+        with urllib.request.urlopen(tags_url, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        names = [m.get("name") for m in (data.get("models") or []) if m.get("name")]
+    except Exception:  # noqa: BLE001
+        return model
+    if model in names:
+        return model
+    for cand in ("qwen3:30b-a3b", "qwen3:30b"):
+        if cand in names:
+            return cand
+    for n in names:
+        if n.startswith("qwen3"):
+            return n
+    return model
+
+
 def _ollama_chat(payload, url="http://127.0.0.1:11434/api/chat", timeout=180):
     req = urllib.request.Request(
         url,
@@ -168,6 +187,8 @@ def summarize_atlas(atlas, www=None, model="qwen3:30b-a3b", ollama_url="http://1
     done_paths = _load_existing_paths(sum_dir)
     todo = [o for o in all_opts if o["path"] not in done_paths]
 
+    if transport is None:
+        model = _resolve_model(model, ollama_url)
     total = len(all_opts)
     done_count = len(done_paths)
     log("atlas summarize: %d options total (%d already summarized, %d left%s) via %s" % (

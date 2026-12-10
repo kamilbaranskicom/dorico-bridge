@@ -248,7 +248,7 @@ def main(argv=None):
     s = sub.add_parser("atlas", description="Options atlas: every engraving, layout and notation option set to a few "
                        "values through the Remote Control API, with a PDF of each result. Several computers share "
                        "one queue (stop and start any time).")
-    s.add_argument("action", choices=["queue", "run", "status", "stop", "report", "diff", "labels", "summarize", "night",
+    s.add_argument("action", choices=["queue", "run", "status", "stop", "report", "diff", "labels", "summarize", "enrich", "night",
                                       "properties", "popovers", "discover-all", "param-commands", "setup-verify", "exam"])
     s.add_argument("--workers", type=int, help="diff: parallel worker processes")
     s.add_argument("--model", default="qwen3:30b-a3b", help="summarize, night: Ollama model name")
@@ -835,10 +835,11 @@ def _atlas(a):
         os.makedirs(os.path.join(root, "stop"), exist_ok=True)
         open(os.path.join(root, "stop", A.host()), "w").close()
         print("this computer stops after its current trial")
-    elif a.action in ("diff", "labels", "summarize", "night"):
+    elif a.action in ("diff", "labels", "summarize", "enrich", "night"):
         import subprocess
         import sys
         from . import atlas_diff as AD
+        from . import atlas_enrich as AE
         from . import atlas_labels as AL
         from . import atlas_summarize as AS
         from . import dashboard as DB
@@ -857,6 +858,8 @@ def _atlas(a):
                 AL.build_labels(root, www=www, log=log)
             if a.action in ("summarize", "night"):
                 AS.summarize_atlas(root, www=www, model=a.model, batch_size=a.batch, from_end=bool(a.from_end), log=log)
+            if a.action == "enrich":
+                AE.enrich_atlas(root, www=www, model=a.model, batch_size=a.batch, from_end=bool(a.from_end), log=log)
         finally:
             if awake is not None:
                 try:

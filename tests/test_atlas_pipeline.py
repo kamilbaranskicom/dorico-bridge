@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dorico_bridge import atlas as A  # noqa: E402
 from dorico_bridge import atlas_diff as AD  # noqa: E402
+from dorico_bridge import atlas_enrich as AE  # noqa: E402
 from dorico_bridge import atlas_labels as AL  # noqa: E402
 from dorico_bridge import atlas_summarize as AS  # noqa: E402
 from dorico_bridge import dashboard as DB  # noqa: E402
@@ -133,6 +134,31 @@ class TestAtlasPipeline(unittest.TestCase):
             b3 = [s for s in manifest["pipeline"] if s["id"] == "block-3-qwen-summaries"][0]
             self.assertEqual(b2["status"], "done")
             self.assertEqual(b3["status"], "done")
+
+            # Block 10 bilingual enrichment across properties, popovers, and options (forward + from-end)
+            os.makedirs(os.path.join(atlas, "properties"), exist_ok=True)
+            os.makedirs(os.path.join(atlas, "popovers"), exist_ok=True)
+            with open(os.path.join(atlas, "properties", "summary.json"), "w", encoding="utf-8") as f:
+                json.dump({"items": {"kEventMuted": {"displayName": "Suppress playback", "contexts": ["write:notes"], "changed": 1}}}, f)
+            with open(os.path.join(atlas, "popovers", "summary.json"), "w", encoding="utf-8") as f:
+                json.dump({"by_kind": {"dynamic": {"trials": 2, "changed": 2, "accepted": ["f", "p"]}}}, f)
+
+            ecalls = []
+
+            def fake_enrich(payload):
+                ecalls.append(payload)
+                req_items = json.loads(payload["messages"][1]["content"].split("\n", 1)[1])
+                out = [{"key": it["key"], "what_it_changes": "Changes " + it["key"],
+                        "when_to_use": "Use in score.", "aliases_en": ["en alias"], "aliases_pl": ["pl alias"]}
+                       for it in req_items]
+                return {"message": {"content": json.dumps({"items": out})}}
+
+            e1 = AE.enrich_atlas(atlas, www=www, batch_size=2, log=lambda s: None, transport=fake_enrich)
+            self.assertEqual(e1["enriched"], 5)
+            e2 = AE.enrich_atlas(atlas, www=www, batch_size=2, from_end=True, log=lambda s: None, transport=fake_enrich)
+            self.assertEqual(e2["enriched"], 5)
+            self.assertEqual(len(ecalls), 3)
+            self.assertTrue(os.path.isfile(os.path.join(atlas, "enriched", "index.json")))
 
 
 if __name__ == "__main__":

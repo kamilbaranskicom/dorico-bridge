@@ -29,6 +29,8 @@ CONTROL_ACTIONS = (
     "start_popovers",
     "start_param_commands",
     "start_summarize_rev",
+    "start_enrich",
+    "start_enrich_rev",
     "stop_task",
     "restart_dorico",
     "reload_hs",
@@ -574,7 +576,7 @@ def detect_running_task():
     if sys.platform == "win32":
         return None
     try:
-        r = subprocess.run(["pgrep", "-fl", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize|properties|popovers|discover-all|param-commands|setup-verify|exam)|discover )"],
+        r = subprocess.run(["pgrep", "-fl", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize|enrich|properties|popovers|discover-all|param-commands|setup-verify|exam)|discover )"],
                            capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -623,16 +625,17 @@ def publish_host(www, host_name=None, atlas=None, port=DEFAULT_PORT, extra=None)
     if running_args:
         save_last_task(running_args)
     atlas_done = bool(atlas_task) and atlas_task.get("total", 0) > 0 and atlas_task.get("remaining", 1) == 0
-    if atlas_done and not running_args:
+    if atlas_done:
         atlas_active = False
-        mode = "idle"
-        state = "idle"
-        now = "idle"
-    night_active = bool(running_args and len(running_args) >= 2 and running_args[0] == "atlas" and running_args[1] in ("night", "diff", "labels", "summarize"))
+        if not running_args:
+            mode = "idle"
+            state = "idle"
+            now = "idle"
+    night_active = bool(running_args and len(running_args) >= 2 and running_args[0] == "atlas" and running_args[1] in ("night", "diff", "labels", "summarize", "enrich"))
     if night_active and not atlas_active:
         mode = " ".join(running_args[:2])
         state = "running"
-        for tid in ("atlas-summarize", "atlas-diff"):
+        for tid in ("atlas-enrich", "atlas-summarize", "atlas-diff"):
             tdata = _read_json(os.path.join(www, "tasks", tid + ".json")) or {}
             if tdata.get("state") == "running":
                 now = tdata.get("note") or now or tid
@@ -814,7 +817,7 @@ def _stop_active_tasks(atlas, host_name, wait_sec=25.0):
         if not detect_running_task():
             return True
         time.sleep(0.5)
-    subprocess.run(["pkill", "-f", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize|properties|popovers|discover-all|param-commands|setup-verify|exam)|discover )"], capture_output=True)
+    subprocess.run(["pkill", "-f", r"dorico_bridge\.cli (atlas (run|night|diff|labels|summarize|enrich|properties|popovers|discover-all|param-commands|setup-verify|exam)|discover )"], capture_output=True)
     return not bool(detect_running_task())
 
 
@@ -914,6 +917,18 @@ def run_control_action(action, www, atlas=None, conf=None, host_name=None, port=
                 )
                 save_last_task(final_args)
                 output = "started dialogs sweep pid=%d (%s)" % (pid, " ".join(final_args))
+        elif action in ("start_enrich", "start_enrich_rev"):
+            running = detect_running_task()
+            if running and running[:2] == ["atlas", "enrich"]:
+                output = "already running: %s" % " ".join(running)
+            else:
+                if running:
+                    _stop_active_tasks(atlas, hname, wait_sec=20.0)
+                cmd_args = ["atlas", "enrich", "--batch", "10"] + (["--from-end"] if action == "start_enrich_rev" else [])
+                log_name = "~/atlas-enrich-rev.log" if action == "start_enrich_rev" else "~/atlas-enrich.log"
+                pid, final_args = _launch_detached_task(cmd_args, repo, python_bin, atlas_log=os.path.expanduser(log_name))
+                save_last_task(final_args)
+                output = "started %s pid=%d (%s)" % (action, pid, " ".join(final_args))
         elif action == "start_summarize_rev":
             running = detect_running_task()
             if running and running[:2] == ["atlas", "summarize"]:
@@ -1038,7 +1053,7 @@ if (!preg_match('/^[A-Za-z0-9._-]+$/', $host)) {
     exit;
 }
 
-$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'start_night', 'start_dialogs', 'start_properties', 'start_popovers', 'start_param_commands', 'start_summarize_rev', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
+$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'start_night', 'start_dialogs', 'start_properties', 'start_popovers', 'start_param_commands', 'start_summarize_rev', 'start_enrich', 'start_enrich_rev', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
 $action = isset($_REQUEST['action']) && $_REQUEST['action'] !== '' ? $_REQUEST['action'] : 'screenshot';
 if (!in_array($action, $allowed, true)) {
     http_response_code(400);

@@ -54,6 +54,27 @@ def find_option(query, atlas_dir=None, phase=None, limit=15):
             except OSError:
                 pass
 
+    enriched = {}
+    enr_dir = os.path.join(root, "enriched")
+    if os.path.isdir(enr_dir):
+        for fname in sorted(os.listdir(enr_dir)):
+            if not fname.startswith("items") or not fname.endswith(".jsonl") or fname.startswith("."):
+                continue
+            try:
+                with open(os.path.join(enr_dir, fname), encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        s = line.strip().strip("\x00")
+                        if not s:
+                            continue
+                        try:
+                            rec = json.loads(s)
+                        except ValueError:
+                            continue
+                        if isinstance(rec, dict) and rec.get("key"):
+                            enriched[rec["key"]] = rec
+            except OSError:
+                pass
+
     phases = ("engraving", "layout", "notation") if not phase else (phase.replace("options-", ""),)
     hits = []
     for ph in phases:
@@ -66,12 +87,15 @@ def find_option(query, atlas_dir=None, phase=None, limit=15):
             lb = labels.get(path) or {}
             df = diff_opts.get(path) or {}
             sm = summaries.get(path) or {}
+            en = enriched.get("option:" + path) or {}
             hay = " ".join([
                 path,
                 lb.get("label") or "",
                 sm.get("what_it_changes") or "",
                 sm.get("when_to_use") or "",
                 " ".join(sm.get("keywords") or []),
+                " ".join(en.get("aliases_en") or []),
+                " ".join(en.get("aliases_pl") or []),
             ]).lower()
             score = 0.0
             if q and q in path.lower():

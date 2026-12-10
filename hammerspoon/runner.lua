@@ -342,11 +342,12 @@ local function runDashboardCli(args, label)
   end
   local env = {}
   for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
-  env.PYTHONPATH = c.pythonpath
+  -- the dashboard lives in dorico-lab (discover.json "labpath"), which uses this dorico-bridge
+  env.PYTHONPATH = (c.labpath and (c.labpath .. ":") or "") .. c.pythonpath
   env.PATH = c.path or env.PATH
   env.PYTHONUNBUFFERED = "1"
   if label then hs.alert.show("dorico-bridge: " .. label .. "...", 2) end
-  local fullArgs = { "-m", "dorico_bridge.cli", "dashboard" }
+  local fullArgs = { "-m", c.labpath and "dorico_lab.cli" or "dorico_bridge.cli", "dashboard" }
   for _, a in ipairs(args) do fullArgs[#fullArgs + 1] = a end
   local t = hs.task.new(c.python, function(code, stdOut, stdErr)
     dashCmdTask = nil
@@ -524,13 +525,13 @@ local function pollDashboard()
     dashBusy = true
     local env = {}
     for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
-    env.PYTHONPATH = c.pythonpath
+    env.PYTHONPATH = (c.labpath and (c.labpath .. ":") or "") .. c.pythonpath
     env.PATH = c.path or env.PATH
     local t = hs.task.new(c.python, function(code, _, err)
       if code ~= 0 then print("dorico-bridge dashboard screenshot failed (" .. tostring(code) .. "): " .. tostring(err)) end
       dashTask, dashBusy = nil, false
     end, {
-      "-m", "dorico_bridge.cli", "dashboard", "screenshot", "--www", www
+      "-m", c.labpath and "dorico_lab.cli" or "dorico_bridge.cli", "dashboard", "screenshot", "--www", www
     })
     if t then
       t:setEnvironment(env)

@@ -5,6 +5,10 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- The options atlas runners, the cluster dashboard and the Ollama jobs moved to a separate (private) package,
+  dorico-lab; `dorico-bridge atlas` and `dorico-bridge dashboard` now say where they went. What stays: `select`,
+  `setup_ops`, `popovers.apply_popover`, `properties_atlas.set_property`, `atlas_catalog`, `recipes`, the new
+  `options_api` (Remote API option syntax, from the atlas) and `status` (a progress hook, silent by default).
 - New `dorico-bridge atlas queue|run|status|stop`: every engraving, layout and notation option set to a few values
   through the Remote Control API (no dialogs), each result exported as a PDF of the current layout and every change
   undone. Several computers share one queue in a shared folder: each writes its own results, one walks from the end

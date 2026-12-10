@@ -245,40 +245,8 @@ def main(argv=None):
     s.add_argument("--hs-module", help="live: path of hammerspoon/doricobridge.lua")
     s.add_argument("--work", help="live: folder for the experiment copies (Dorico must see it)")
     s.add_argument("--no-open", action="store_true", help="live, sweep: do not open report.html in the browser")
-    s = sub.add_parser("atlas", description="Options atlas: every engraving, layout and notation option set to a few "
-                       "values through the Remote Control API, with a PDF of each result. Several computers share "
-                       "one queue (stop and start any time).")
-    s.add_argument("action", choices=["queue", "run", "status", "stop", "report", "diff", "labels", "summarize", "enrich", "night",
-                                      "properties", "popovers", "discover-all", "param-commands", "setup-verify", "exam",
-                                      "popover-corpus"])
-    s.add_argument("--corpus", help="popovers: corpus file (default: the built-in list; ATLAS/popovers/corpus.jsonl "
-                   "after `atlas popover-corpus`)")
-    s.add_argument("--per-kind", type=int, default=120, help="popover-corpus: entries per popover")
-    s.add_argument("--ollama-url", default="http://127.0.0.1:11434/api/chat", help="popover-corpus: Ollama chat URL")
-    s.add_argument("--workers", type=int, help="diff: parallel worker processes")
-    s.add_argument("--model", default="qwen3:30b-a3b", help="summarize, night: Ollama model name")
-    s.add_argument("--batch", type=int, default=8, help="summarize, night: options per LLM batch")
-    s.add_argument("--atlas", help="atlas folder (default: 'atlas' next to the shared folder of discover.json)")
-    s.add_argument("--api", help="queue: folder with engraving.json, layout.json, notation.json (getoptions dumps; "
-                   "default ATLAS/api)")
-    s.add_argument("--fixture", action="append", help="queue: fixture (repeatable): a name in "
-                   "dorico-file-format's fixtures or in ATLAS/fixtures (default F08-chords.dorico)")
-    s.add_argument("--phases", help="run: phases, comma-separated (default all)")
-    s.add_argument("--from-end", action="store_true", help="run: walk the queue from the end (the second computer)")
-    s.add_argument("--until", help="run: HH:MM or ISO time"); s.add_argument("--max-trials", type=int)
-    s.add_argument("--only", help="run: only options whose path contains one of these, comma-separated")
-    s.add_argument("--spec", help="dorico-file-format checkout (fixtures)")
-    s.add_argument("--no-open", action="store_true", help="run, report: do not open report.html in the browser")
-    s.add_argument("--keep-awake", choices=("on", "off"), default=None,
-                   help="run, macOS: no screen saver and no lock while the run goes on (default from discover.json)")
-    s = sub.add_parser("dashboard", description="Cluster web dashboard: publish host/task status and handle "
-                       "on-demand multi-monitor screenshots.")
-    s.add_argument("action", choices=["init", "update", "watch", "screenshot", "control", "stage"])
-    s.add_argument("args", nargs="*", help="control: ACTION; stage: STAGE_ID STATUS [NOTE]")
-    s.add_argument("--www", help="dashboard folder (default: 'www' next to share/atlas in discover.json)")
-    s.add_argument("--atlas", help="atlas folder to summarize (default from discover.json)")
-    s.add_argument("--port", type=int, default=18765, help="watch: HTTP listener port for direct screenshot calls")
-    s.add_argument("--interval", type=float, default=15.0, help="watch: status publish interval in seconds")
+    for _moved in ("atlas", "dashboard"):
+        sub.add_parser(_moved, help="moved to dorico-lab (python -m dorico_lab.cli %s ...)" % _moved, add_help=False)
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn", "export-pdfs"):
         s = sub.add_parser(name)
@@ -712,10 +680,8 @@ def main(argv=None):
         _entities(a)
     elif a.cmd == "discover":
         _discover(a)
-    elif a.cmd == "atlas":
-        _atlas(a)
-    elif a.cmd == "dashboard":
-        _dashboard(a)
+    elif a.cmd in ("atlas", "dashboard"):
+        raise SystemExit("`%s` moved to dorico-lab: python -m dorico_lab.cli %s ..." % (a.cmd, a.cmd))
     elif a.cmd == "caps":
         from .catalog import catalog
         from .knowledge import Knowledge
@@ -816,129 +782,6 @@ def _live(a, D, conf):
     if run.failed:
         sys.exit("FAILED: %s" % run.failed)
 
-
-
-def _atlas(a):
-    from . import atlas as A
-    from . import discover as D
-    conf = D.load_config()
-    root = A.atlas_dir(conf, a.atlas)
-    if not root or not os.path.isdir(os.path.dirname(root.rstrip("/"))):
-        raise SystemExit("no atlas folder: give --atlas or set share in discover.json (is the volume mounted?)")
-    if a.action == "queue":
-        for phase, (n, skipped) in A.make_queue(a.api or os.path.join(root, "api"), a.fixture or ["F08-chords.dorico"],
-                                                 os.path.join(root, "queue")).items():
-            print("%s: %d trials (%d options not tried: entity ids and the like)" % (phase, n, skipped))
-    elif a.action == "status":
-        print(A.status(root))
-    elif a.action == "report":
-        html_path = A.write_report(root, out_dir=os.path.join(D.DISCOVER_DIR, "atlas-report"))
-        print(html_path)
-        if not a.no_open:
-            D.open_in_browser(html_path)
-    elif a.action == "stop":
-        os.makedirs(os.path.join(root, "stop"), exist_ok=True)
-        open(os.path.join(root, "stop", A.host()), "w").close()
-        print("this computer stops after its current trial")
-    elif a.action in ("diff", "labels", "summarize", "enrich", "night"):
-        import subprocess
-        import sys
-        from . import atlas_diff as AD
-        from . import atlas_enrich as AE
-        from . import atlas_labels as AL
-        from . import atlas_summarize as AS
-        from . import dashboard as DB
-        www = DB.www_dir(conf)
-        log = lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True)
-        awake = None
-        if a.action == "night" and sys.platform == "darwin":
-            try:
-                awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
-            except OSError:
-                awake = None
-        try:
-            if a.action in ("diff", "night"):
-                AD.diff_atlas(root, www=www, workers=a.workers, log=log)
-            if a.action in ("labels", "night"):
-                AL.build_labels(root, www=www, log=log)
-            if a.action in ("summarize", "night"):
-                AS.summarize_atlas(root, www=www, model=a.model, batch_size=a.batch, from_end=bool(a.from_end), log=log)
-            if a.action == "enrich":
-                AE.enrich_atlas(root, www=www, model=a.model, batch_size=a.batch, from_end=bool(a.from_end), log=log)
-        finally:
-            if awake is not None:
-                try:
-                    awake.terminate()
-                except OSError:
-                    pass
-    elif a.action == "popover-corpus":
-        from . import popover_corpus as PC
-        from . import popovers as POP
-        n = PC.generate(root, per_kind=a.per_kind, model=a.model, url=a.ollama_url, seeds=POP.POPOVER_CORPUS,
-                        log=lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True))
-        print("corpus %s: %s" % (PC.corpus_path(root), n))
-    elif a.action in ("properties", "popovers", "discover-all", "param-commands", "setup-verify", "exam"):
-        from . import dashboard as DB
-        from . import exam as EX
-        from . import param_commands as PC
-        from . import popovers as POP
-        from . import properties_atlas as PA
-        from . import setup_ops as SU
-        from .live import Hammerspoon
-        from .setup import HS_DIR, REPO_DIR
-        spec = D.find_spec(a.spec or conf.get("spec"))
-        if not spec:
-            raise SystemExit("needs a dorico-file-format checkout (--spec) for its fixtures")
-        www = DB.www_dir(conf)
-        log = lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True)
-        fx_dir = os.path.join(spec, "fixtures")
-        work_dir = os.path.join(D.DISCOVER_DIR, "atlas-work")
-        keep = (a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake"))
-        hs = Hammerspoon(conf.get("hs_base") or HS_DIR, module=conf.get("hs_module") or
-                         os.path.join(REPO_DIR, "hammerspoon", "doricobridge.lua"),
-                         owner=os.environ.get("DORICO_BRIDGE_AGENT") or "dorico-bridge atlas")
-        try:
-            if a.action in ("properties", "discover-all"):
-                PA.run_properties_atlas(hs, root, fx_dir, work_dir, www=www, max_props=a.max_trials, keep_awake=keep, log=log)
-            if a.action in ("popovers", "discover-all"):
-                POP.run_popovers_atlas(hs, root, fx_dir, work_dir, www=www, max_entries=a.max_trials, keep_awake=keep, log=log,
-                                      corpus=_popover_corpus(a, root), from_end=a.from_end)
-            if a.action == "param-commands":
-                PC.run_param_commands_atlas(hs, root, fx_dir, work_dir, www=www, from_end=a.from_end,
-                                            max_commands=a.max_trials, keep_awake=keep, log=log)
-            if a.action == "setup-verify":
-                SU.verify_setup_ops(hs, root, fx_dir, work_dir, www=www, log=log)
-            if a.action == "exam":
-                EX.run_exam(root, fx_dir, work_dir, hs=hs, www=www, log=log)
-        finally:
-            hs.release()
-    else:
-        from .live import DORICO_LOG, Hammerspoon
-        from .setup import HS_DIR, REPO_DIR
-        spec = D.find_spec(a.spec or conf.get("spec"))
-        if not spec:
-            raise SystemExit("needs a dorico-file-format checkout (--spec) for its fixtures")
-        try:
-            os.remove(os.path.join(root, "stop", A.host()))
-        except OSError:
-            pass
-        hs = Hammerspoon(conf.get("hs_base") or HS_DIR, module=conf.get("hs_module") or
-                         os.path.join(REPO_DIR, "hammerspoon", "doricobridge.lua"),
-                         owner=os.environ.get("DORICO_BRIDGE_AGENT") or "dorico-bridge atlas")
-        run = A.Runner(hs, root, os.path.join(spec, "fixtures"), os.path.join(D.DISCOVER_DIR, "atlas-work"),
-                       log=lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True), log_file=DORICO_LOG,
-                       version=hs.dorico_version() or "", local=A.LOCAL_DIR,
-                       report_dir=os.path.join(D.DISCOVER_DIR, "atlas-report"), open_report=not a.no_open,
-                       keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")))
-        n, why = run.run(a.phases.split(",") if a.phases else None, a.from_end,
-                         D.parse_until(a.until) if a.until else None, a.max_trials,
-                         a.only.split(",") if a.only else None)
-        print("%d trials here; %s" % (n, why))
-
-def _popover_corpus(a, root):
-    from . import popover_corpus as PC
-    path = a.corpus or (PC.corpus_path(root) if os.path.exists(PC.corpus_path(root)) else None)
-    return PC.load_corpus(path) if path else None
 
 
 def _share(a, conf):
@@ -1097,48 +940,6 @@ def _discover(a):
         print("report: %s" % os.path.join(out, "report.md"))
         if d.failed:
             sys.exit("FAILED: %s" % d.failed)
-
-
-def _dashboard(a):
-    from . import atlas as A
-    from . import dashboard as DB
-    from . import discover as D
-    conf = D.load_config()
-    www = DB.www_dir(conf, a.www)
-    if not www:
-        raise SystemExit("no dashboard folder: give --www or set share/atlas in discover.json")
-    atlas = A.atlas_dir(conf, a.atlas)
-    if a.action == "init":
-        print(DB.install_www(www))
-        if atlas and os.path.isdir(atlas):
-            DB.publish_atlas(atlas, www)
-        DB.publish_host(www, atlas=atlas, port=a.port)
-    elif a.action == "update":
-        DB.install_www(www)
-        if atlas and os.path.isdir(atlas):
-            DB.publish_atlas(atlas, www)
-        print(DB.publish_host(www, atlas=atlas, port=a.port))
-    elif a.action == "screenshot":
-        meta = DB.capture_screens(www)
-        DB.rebuild_manifest(www)
-        print(json.dumps(meta, indent=1, ensure_ascii=False))
-        if not meta.get("ok"):
-            sys.exit(1)
-    elif a.action == "control":
-        if not a.args:
-            raise SystemExit("dashboard control ACTION (%s)" % ", ".join(DB.CONTROL_ACTIONS))
-        res = DB.run_control_action(a.args[0], www, atlas=atlas, conf=conf, port=a.port)
-        print(json.dumps(res, indent=1, ensure_ascii=False))
-        if not res.get("ok"):
-            sys.exit(1)
-    elif a.action == "stage":
-        if len(a.args) < 2:
-            raise SystemExit("dashboard stage STAGE_ID STATUS [NOTE]")
-        note = " ".join(a.args[2:]) if len(a.args) > 2 else None
-        stages = DB.update_stage(www, a.args[0], status=a.args[1], note=note)
-        print(json.dumps(stages, indent=1, ensure_ascii=False))
-    else:
-        DB.watch(www, atlas=atlas, port=a.port, interval=a.interval)
 
 
 def _hs(a):

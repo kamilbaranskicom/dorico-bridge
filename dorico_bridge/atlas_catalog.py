@@ -4,8 +4,8 @@ import json
 import os
 import re
 
-from . import atlas as A
-from . import dashboard as DB
+from . import options_api as A
+from . import status as DB
 from . import discover as D
 
 

@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import dashboard as DB
+from . import status as DB
 from . import experiments as X
 from . import select as SEL
 from . import sweep as S

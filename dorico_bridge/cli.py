@@ -249,7 +249,12 @@ def main(argv=None):
                        "values through the Remote Control API, with a PDF of each result. Several computers share "
                        "one queue (stop and start any time).")
     s.add_argument("action", choices=["queue", "run", "status", "stop", "report", "diff", "labels", "summarize", "enrich", "night",
-                                      "properties", "popovers", "discover-all", "param-commands", "setup-verify", "exam"])
+                                      "properties", "popovers", "discover-all", "param-commands", "setup-verify", "exam",
+                                      "popover-corpus"])
+    s.add_argument("--corpus", help="popovers: corpus file (default: the built-in list; ATLAS/popovers/corpus.jsonl "
+                   "after `atlas popover-corpus`)")
+    s.add_argument("--per-kind", type=int, default=120, help="popover-corpus: entries per popover")
+    s.add_argument("--ollama-url", default="http://127.0.0.1:11434/api/chat", help="popover-corpus: Ollama chat URL")
     s.add_argument("--workers", type=int, help="diff: parallel worker processes")
     s.add_argument("--model", default="qwen3:30b-a3b", help="summarize, night: Ollama model name")
     s.add_argument("--batch", type=int, default=8, help="summarize, night: options per LLM batch")
@@ -866,6 +871,12 @@ def _atlas(a):
                     awake.terminate()
                 except OSError:
                     pass
+    elif a.action == "popover-corpus":
+        from . import popover_corpus as PC
+        from . import popovers as POP
+        n = PC.generate(root, per_kind=a.per_kind, model=a.model, url=a.ollama_url, seeds=POP.POPOVER_CORPUS,
+                        log=lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True))
+        print("corpus %s: %s" % (PC.corpus_path(root), n))
     elif a.action in ("properties", "popovers", "discover-all", "param-commands", "setup-verify", "exam"):
         from . import dashboard as DB
         from . import exam as EX
@@ -890,7 +901,8 @@ def _atlas(a):
             if a.action in ("properties", "discover-all"):
                 PA.run_properties_atlas(hs, root, fx_dir, work_dir, www=www, max_props=a.max_trials, keep_awake=keep, log=log)
             if a.action in ("popovers", "discover-all"):
-                POP.run_popovers_atlas(hs, root, fx_dir, work_dir, www=www, max_entries=a.max_trials, keep_awake=keep, log=log)
+                POP.run_popovers_atlas(hs, root, fx_dir, work_dir, www=www, max_entries=a.max_trials, keep_awake=keep, log=log,
+                                      corpus=_popover_corpus(a, root), from_end=a.from_end)
             if a.action == "param-commands":
                 PC.run_param_commands_atlas(hs, root, fx_dir, work_dir, www=www, from_end=a.from_end,
                                             max_commands=a.max_trials, keep_awake=keep, log=log)
@@ -922,6 +934,12 @@ def _atlas(a):
                          D.parse_until(a.until) if a.until else None, a.max_trials,
                          a.only.split(",") if a.only else None)
         print("%d trials here; %s" % (n, why))
+
+def _popover_corpus(a, root):
+    from . import popover_corpus as PC
+    path = a.corpus or (PC.corpus_path(root) if os.path.exists(PC.corpus_path(root)) else None)
+    return PC.load_corpus(path) if path else None
+
 
 def _share(a, conf):
     """The shared folder, which must exist: a network volume that is not mounted would otherwise be

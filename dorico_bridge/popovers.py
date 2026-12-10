@@ -166,14 +166,28 @@ def build_popovers_summary(pop_dir):
     return {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "total": total, "changed": changed, "by_kind": by_kind}
 
 
+def _all_done_keys(pop_dir):
+    """Keys done by any computer (each writes <host>.jsonl in the popovers folder)."""
+    done = set()
+    for f in os.listdir(pop_dir) if os.path.isdir(pop_dir) else []:
+        if f.endswith(".jsonl") and not f.startswith(".") and f != "corpus.jsonl":
+            try:
+                done |= _load_done_keys(os.path.join(pop_dir, f))
+            except OSError:
+                pass
+    return done
+
+
 def run_popovers_atlas(hs, atlas, fixtures_dir, work_dir, www=None, fixture="F08-chords.dorico",
-                       corpus=None, max_entries=None, keep_awake=True, log=print):
+                       corpus=None, max_entries=None, keep_awake=True, log=print, from_end=False):
     """Test POPOVER_CORPUS entries on a clean project copy, diff score.dtn, and undo cleanly."""
     pop_dir = os.path.join(atlas, "popovers")
     os.makedirs(pop_dir, exist_ok=True)
     out_jsonl = os.path.join(pop_dir, A.host() + ".jsonl")
-    done_keys = _load_done_keys(out_jsonl)
+    done_keys = _load_done_keys(out_jsonl) | _all_done_keys(pop_dir)
     entries = list(corpus or POPOVER_CORPUS)
+    if from_end:
+        entries.reverse()
     if max_entries is not None:
         entries = entries[:max_entries]
 
@@ -199,6 +213,8 @@ def run_popovers_atlas(hs, atlas, fixtures_dir, work_dir, www=None, fixture="F08
 
         for kind, text in entries:
             key = "popover|%s|%s|%s" % (kind, text, fixture)
+            if done_count and done_count % 25 == 0:
+                done_keys |= _all_done_keys(pop_dir)              # the other computer's progress
             if key in done_keys:
                 done_count += 1
                 continue

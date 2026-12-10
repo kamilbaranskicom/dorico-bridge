@@ -379,13 +379,22 @@ class Lab:
             return {"text": "did not close correctly", "button": "Discard All"}
         return None
 
-    def after_command(self):
-        """One job: is Dorico still running, and Escape any dialog a command opened. Returns (alive, closed)."""
+    def after_command(self, late=0.0):
+        """One job: is Dorico still running, and Escape any dialog a command opened. Returns (alive, closed).
+        late: seconds to look once more when nothing was open (some windows open a moment after the command is in
+        Dorico's log; Chord Symbol Options stayed open in front of the next tests, 10 December 2026)."""
         try:
             r = self.hs.call(AFTER_COMMAND, 30)
             if isinstance(r, dict) and "alive" in r:
                 self.closed_dialogs = list(r.get("names") or [])
-                return bool(r["alive"]), int(r.get("n") or 0)
+                alive, n = bool(r["alive"]), int(r.get("n") or 0)
+                if alive and not n and late:
+                    time.sleep(late)
+                    if self.hs.call("#DB.dialogs()", 20):
+                        r = self.hs.call(AFTER_COMMAND, 30) or {}
+                        self.closed_dialogs = list(r.get("names") or [])
+                        n = int(r.get("n") or 0)
+                return alive, n
         except Exception:  # noqa: BLE001
             pass
         alive = self.dorico_running()
@@ -488,7 +497,7 @@ class Lab:
             mark = self.hs.log_mark()
             ok, text = self.hs.command(*cmds, wait=30, via="remote")
             res["dorico"] = text.strip()[:600]
-            alive, n = self.after_command()
+            alive, n = self.after_command(late=1.0)
             if not alive:
                 res.update(ok=True, crashed=True, diff={})
                 return res
@@ -576,16 +585,25 @@ def user_questions(paths=(), texts=()):
 # found by their role (DB.dialogs: AXDialog windows and sheets), not by title: a dialog's title can look like
 # a project's (e.g. "Insert Bar Number Change"). A dialog with only Cancel is Dorico working: left alone.
 # A command that opens a dialog does not finish (and Dorico queues every later command) until it is closed.
+# Close the dialogs a command opened: Cancel or Close, else the window's close button, else Escape. A dialog with
+# only Cancel is Dorico working (a progress window) and stays. A dialog with no buttons found may be a progress
+# window too, or a large options window (Engrave > Chord Symbol Options: M.dialogInfo stops at 400 elements before
+# reaching its buttons, 10 December 2026): it is looked at again after 1.5 s and closed if it is still there.
 AFTER_COMMAND = (
-    "(function() if not DB.app() then return {alive = false, n = 0} end; local n, names = 0, {}; "
+    "(function() if not DB.app() then return {alive = false, n = 0} end; local n, names, later = 0, {}, false; "
+    "local function close(d) "
+    "  local c = DB.find(d.el, 'AXButton', '^Cancel$', 10) or DB.find(d.el, 'AXButton', '^Close$', 10); "
+    "  local x = d.el:attributeValue('AXCloseButton'); "
+    "  if c then c:performAction('AXPress') elseif x then x:performAction('AXPress') "
+    "  else hs.eventtap.keyStroke({}, 'escape', 0, DB.app()) end; "
+    "  n = n + 1; names[#names + 1] = (d.text or ''):sub(1, 120) "
+    "end; "
     "for _, d in ipairs(DB.dialogs()) do "
-    "  local progress = #d.buttons == 0 or (#d.buttons == 1 and d.buttons[1] == 'Cancel'); "
-    "  if not progress then "
-    "    local c = DB.find(d.el, 'AXButton', '^Cancel$', 10) or DB.find(d.el, 'AXButton', '^Close$', 10); "
-    "    if c then c:performAction('AXPress') else hs.eventtap.keyStroke({}, 'escape', 0, DB.app()) end; "
-    "    n = n + 1; names[#names + 1] = (d.text or ''):sub(1, 120) "
-    "  end "
-    "end; if n > 0 then DB.sleep(0.8) end; return {alive = true, n = n, names = names} end)()")
+    "  if #d.buttons == 0 then later = true "
+    "  elseif not (#d.buttons == 1 and d.buttons[1] == 'Cancel') then close(d) end "
+    "end; "
+    "if later then DB.sleep(1.5); for _, d in ipairs(DB.dialogs()) do if #d.buttons == 0 then close(d) end end end; "
+    "if n > 0 then DB.sleep(0.8) end; return {alive = true, n = n, names = names} end)()")
 
 _BENCH_IGNORE = re.compile(r"/idGenerators/|/info/|/lastSaved")
 
@@ -711,7 +729,7 @@ class Bench:
             res["dorico"] = "NOT CONFIRMED (refused: kCommandNotAllowed)"
         else:
             res["dorico"] = "NOT CONFIRMED (remote)"
-        alive, n = self.lab.after_command()
+        alive, n = self.lab.after_command(late=1.0)
         if not alive:
             self.name = None                                   # the copy is gone with Dorico
             res.update(ok=True, crashed=True)

@@ -5,6 +5,10 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Experiments close options windows a command opens (Engrave > Chord Symbol Options stayed open in front of the
+  next tests): a dialog with no buttons found is looked at again after 1.5 s and closed if it is still there
+  (Cancel, Close, the window's close button, else Escape), and `Lab.after_command(late=1.0)` looks once more for
+  windows that open a moment after the command is in Dorico's log.
 - The options atlas runners, the cluster dashboard and the Ollama jobs moved to a separate (private) package,
   dorico-lab; `dorico-bridge atlas` and `dorico-bridge dashboard` now say where they went. What stays: `select`,
   `setup_ops`, `popovers.apply_popover`, `properties_atlas.set_property`, `atlas_catalog`, `recipes`, the new

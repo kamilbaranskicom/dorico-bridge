@@ -34,22 +34,25 @@ def find_option(query, atlas_dir=None, phase=None, limit=15):
     labels = (DB._read_json(os.path.join(root, "labels.json")) or {}).get("labels") or {}
     diff_opts = (DB._read_json(os.path.join(root, "diff", "summary.json")) or {}).get("options") or {}
     summaries = {}
-    sum_path = os.path.join(root, "summaries", "options.jsonl")
-    if os.path.isfile(sum_path):
-        try:
-            with open(sum_path, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    s = line.strip().strip("\x00")
-                    if not s:
-                        continue
-                    try:
-                        rec = json.loads(s)
-                    except ValueError:
-                        continue
-                    if isinstance(rec, dict) and rec.get("path"):
-                        summaries[rec["path"]] = rec
-        except OSError:
-            pass
+    sum_dir = os.path.join(root, "summaries")
+    if os.path.isdir(sum_dir):
+        for fname in sorted(os.listdir(sum_dir)):
+            if not fname.startswith("options") or not fname.endswith(".jsonl") or fname.startswith("."):
+                continue
+            try:
+                with open(os.path.join(sum_dir, fname), encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        s = line.strip().strip("\x00")
+                        if not s:
+                            continue
+                        try:
+                            rec = json.loads(s)
+                        except ValueError:
+                            continue
+                        if isinstance(rec, dict) and rec.get("path"):
+                            summaries[rec["path"]] = rec
+            except OSError:
+                pass
 
     phases = ("engraving", "layout", "notation") if not phase else (phase.replace("options-", ""),)
     hits = []

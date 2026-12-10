@@ -50,24 +50,33 @@ def _extract_items(text):
     return []
 
 
-def _load_existing_paths(out_jsonl):
+def _load_existing_paths(path_or_dir):
     done = set()
-    if not os.path.isfile(out_jsonl):
+    sum_dir = path_or_dir if os.path.isdir(path_or_dir) else os.path.dirname(os.path.abspath(path_or_dir))
+    if not os.path.isdir(sum_dir):
         return done
     try:
-        with open(out_jsonl, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                s = line.strip().strip("\x00")
-                if not s:
-                    continue
-                try:
-                    rec = json.loads(s)
-                except ValueError:
-                    continue
-                if isinstance(rec, dict) and rec.get("path"):
-                    done.add(rec["path"])
+        names = sorted(os.listdir(sum_dir))
     except OSError:
-        pass
+        return done
+    for fname in names:
+        if not fname.startswith("options") or not fname.endswith(".jsonl") or fname.startswith("."):
+            continue
+        p = os.path.join(sum_dir, fname)
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    s = line.strip().strip("\x00")
+                    if not s:
+                        continue
+                    try:
+                        rec = json.loads(s)
+                    except ValueError:
+                        continue
+                    if isinstance(rec, dict) and rec.get("path"):
+                        done.add(rec["path"])
+        except OSError:
+            pass
     return done
 
 
@@ -106,13 +115,14 @@ def _load_all_options(atlas):
     return items
 
 
-def _publish_summarize_status(www, done, total, started, now_epoch, model, finished=False):
+def _publish_summarize_status(www, done, total, started, now_epoch, model, finished=False, session_done=None):
     if not www or not os.path.isdir(www):
         return
     pct = round(100.0 * done / total, 1) if total else 100.0
     rem = max(0, total - done)
     elapsed = max(1.0, time.monotonic() - started)
-    rate = round(done / (elapsed / 60.0), 1) if (done > 0 and elapsed >= 5.0) else 0.0
+    SD = done if session_done is None else session_done
+    rate = round(SD / (elapsed / 60.0), 1) if (SD > 0 and elapsed >= 5.0) else 0.0
     eta_sec = 0 if rem == 0 else (int(round(rem / (rate / 60.0))) if rate > 0 else None)
     eta_txt = DB._format_duration(eta_sec)
     eta_at = time.strftime("%Y-%m-%d %H:%M", time.localtime(now_epoch + eta_sec)) if eta_sec else ""
@@ -149,32 +159,37 @@ def _publish_summarize_status(www, done, total, started, now_epoch, model, finis
 
 
 def summarize_atlas(atlas, www=None, model="qwen3:30b-a3b", ollama_url="http://127.0.0.1:11434/api/chat",
-                    batch_size=8, log=print, transport=None):
-    """Summarize every option in <atlas>/api/*.json using local Ollama and write <atlas>/summaries/options.jsonl."""
+                    batch_size=8, from_end=False, log=print, transport=None):
+    """Summarize every option in <atlas>/api/*.json using local Ollama and write <atlas>/summaries/options*.jsonl."""
     sum_dir = os.path.join(atlas, "summaries")
     os.makedirs(sum_dir, exist_ok=True)
-    out_jsonl = os.path.join(sum_dir, "options.jsonl")
+    out_jsonl = os.path.join(sum_dir, "options-%s.jsonl" % DB._safe_name(A.host())) if from_end else os.path.join(sum_dir, "options.jsonl")
     all_opts = _load_all_options(atlas)
-    done_paths = _load_existing_paths(out_jsonl)
+    done_paths = _load_existing_paths(sum_dir)
     todo = [o for o in all_opts if o["path"] not in done_paths]
 
     total = len(all_opts)
     done_count = len(done_paths)
-    log("atlas summarize: %d options total (%d already summarized, %d left) via %s" % (
-        total, done_count, len(todo), model))
+    log("atlas summarize: %d options total (%d already summarized, %d left%s) via %s" % (
+        total, done_count, len(todo), ", from-end" if from_end else "", model))
 
     call = transport or (lambda payload: _ollama_chat(payload, url=ollama_url))
     started = time.monotonic()
-    _publish_summarize_status(www, done_count, total, started, int(time.time()), model, finished=not todo)
+    session_done = 0
+    _publish_summarize_status(www, done_count, total, started, int(time.time()), model, finished=not todo, session_done=0)
 
     # Group sequentially by (phase, category) in chunks of batch_size.
     groups = {}
     for o in todo:
         groups.setdefault((o["phase"], o["category"]), []).append(o)
 
-    for (_phase, _cat), group_items in sorted(groups.items()):
+    ordered_groups = list(reversed(sorted(groups.items()))) if from_end else sorted(groups.items())
+    for (_phase, _cat), group_items in ordered_groups:
         for i in range(0, len(group_items), batch_size):
-            batch = group_items[i:i + batch_size]
+            done_paths = _load_existing_paths(sum_dir)
+            batch = [o for o in group_items[i:i + batch_size] if o["path"] not in done_paths]
+            if not batch:
+                continue
             prompt = json.dumps(batch, ensure_ascii=False, indent=1)
             payload = {
                 "model": model,
@@ -214,9 +229,12 @@ def summarize_atlas(atlas, www=None, model="qwen3:30b-a3b", ollama_url="http://1
                         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
                     }
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                    done_count += 1
-            _publish_summarize_status(www, done_count, total, started, int(time.time()), model)
+                    done_paths.add(orig["path"])
+                    session_done += 1
+            done_count = len(_load_existing_paths(sum_dir) | done_paths)
+            _publish_summarize_status(www, done_count, total, started, int(time.time()), model, session_done=session_done)
 
-    _publish_summarize_status(www, done_count, total, started, int(time.time()), model, finished=True)
+    done_count = len(_load_existing_paths(sum_dir))
+    _publish_summarize_status(www, done_count, total, started, int(time.time()), model, finished=True, session_done=session_done)
     log("atlas summarize done: %d/%d" % (done_count, total))
     return {"total": total, "summarized": done_count, "out": out_jsonl}

@@ -28,6 +28,7 @@ CONTROL_ACTIONS = (
     "start_properties",
     "start_popovers",
     "start_param_commands",
+    "start_summarize_rev",
     "stop_task",
     "restart_dorico",
     "reload_hs",
@@ -907,6 +908,18 @@ def run_control_action(action, www, atlas=None, conf=None, host_name=None, port=
                 )
                 save_last_task(final_args)
                 output = "started dialogs sweep pid=%d (%s)" % (pid, " ".join(final_args))
+        elif action == "start_summarize_rev":
+            running = detect_running_task()
+            if running and running[:2] == ["atlas", "summarize"]:
+                output = "already running: %s" % " ".join(running)
+            else:
+                if running:
+                    _stop_active_tasks(atlas, hname, wait_sec=20.0)
+                pid, final_args = _launch_detached_task(
+                    ["atlas", "summarize", "--from-end"], repo, python_bin, atlas_log=os.path.expanduser("~/atlas-summarize-rev.log")
+                )
+                save_last_task(final_args)
+                output = "started summarize (--from-end) pid=%d (%s)" % (pid, " ".join(final_args))
         elif action in ("start_properties", "start_popovers", "start_param_commands"):
             sub = {"start_properties": "properties", "start_popovers": "popovers",
                    "start_param_commands": "param-commands"}[action]
@@ -1019,7 +1032,7 @@ if (!preg_match('/^[A-Za-z0-9._-]+$/', $host)) {
     exit;
 }
 
-$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'start_night', 'start_dialogs', 'start_properties', 'start_popovers', 'start_param_commands', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
+$allowed = array('screenshot', 'update', 'restart_task', 'start_atlas', 'start_night', 'start_dialogs', 'start_properties', 'start_popovers', 'start_param_commands', 'start_summarize_rev', 'stop_task', 'restart_dorico', 'reload_hs', 'reboot');
 $action = isset($_REQUEST['action']) && $_REQUEST['action'] !== '' ? $_REQUEST['action'] : 'screenshot';
 if (!in_array($action, $allowed, true)) {
     http_response_code(400);

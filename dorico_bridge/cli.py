@@ -856,7 +856,7 @@ def _atlas(a):
             if a.action in ("labels", "night"):
                 AL.build_labels(root, www=www, log=log)
             if a.action in ("summarize", "night"):
-                AS.summarize_atlas(root, www=www, model=a.model, batch_size=a.batch, log=log)
+                AS.summarize_atlas(root, www=www, model=a.model, batch_size=a.batch, from_end=bool(a.from_end), log=log)
         finally:
             if awake is not None:
                 try:

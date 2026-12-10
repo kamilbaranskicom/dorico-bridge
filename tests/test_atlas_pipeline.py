@@ -108,10 +108,24 @@ class TestAtlasPipeline(unittest.TestCase):
             self.assertEqual(s1["summarized"], 2)
             self.assertEqual(len(calls), 2)
 
-            # Second call should skip all already-summarized paths cleanly.
-            s2 = AS.summarize_atlas(atlas, www=www, batch_size=1, log=lambda s: None, transport=fake_transport)
+            # Second call with from_end=True should skip all already-summarized paths cleanly (0 new calls).
+            s2 = AS.summarize_atlas(atlas, www=www, batch_size=1, from_end=True, log=lambda s: None, transport=fake_transport)
             self.assertEqual(s2["summarized"], 2)
             self.assertEqual(len(calls), 2)
+
+            # Removing one option from primary shard and running from_end=True writes only the missing one to host shard.
+            with open(os.path.join(atlas, "api", "engraving.json"), "w", encoding="utf-8") as f:
+                json.dump({"options": [
+                    {"path": "chordSymbolEngravingOptions.openFifthAppearance", "valueType": "kEnum",
+                     "currentValue": "k5", "enumValues": ["k5", "kOmit3"]},
+                    {"path": "restsEngravingOptions.combineMultipleRests", "valueType": "kBool",
+                     "currentValue": "true"},
+                    {"path": "barlineOptions.extraTest", "valueType": "kBool", "currentValue": "false"},
+                ]}, f)
+            s3 = AS.summarize_atlas(atlas, www=www, batch_size=1, from_end=True, log=lambda s: None, transport=fake_transport)
+            self.assertEqual(s3["summarized"], 3)
+            self.assertEqual(len(calls), 3)
+            self.assertTrue(os.path.isfile(s3["out"]) and os.path.basename(s3["out"]).startswith("options-"))
 
             with open(os.path.join(www, "manifest.json"), encoding="utf-8") as f:
                 manifest = json.load(f)

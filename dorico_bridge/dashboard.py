@@ -622,6 +622,12 @@ def publish_host(www, host_name=None, atlas=None, port=DEFAULT_PORT, extra=None)
     running_args = detect_running_task()
     if running_args:
         save_last_task(running_args)
+    atlas_done = bool(atlas_task) and atlas_task.get("total", 0) > 0 and atlas_task.get("remaining", 1) == 0
+    if atlas_done and not running_args:
+        atlas_active = False
+        mode = "idle"
+        state = "idle"
+        now = "idle"
     night_active = bool(running_args and len(running_args) >= 2 and running_args[0] == "atlas" and running_args[1] in ("night", "diff", "labels", "summarize"))
     if night_active and not atlas_active:
         mode = " ".join(running_args[:2])
@@ -641,7 +647,7 @@ def publish_host(www, host_name=None, atlas=None, port=DEFAULT_PORT, extra=None)
         "mode": mode,
         "now": now,
         "done_here": hb.get("done_here", 0),
-        "left": hb.get("left", 0),
+        "left": 0 if atlas_done else hb.get("left", 0),
         "rate_per_min": host_rate,
         "why": hb.get("why") or "",
         "atlas_time": hb.get("time") or "",
@@ -1366,7 +1372,9 @@ function renderPipeline(data) {
   }
   const rows = stages.map(s => {
     const cls = badgeClass({ state: s.status });
-    const modeTag = s.auto_next ? '<span class="badge running">Auto</span>' : '<span class="badge idle">Manual / Needs code</span>';
+    const modeTag = (s.status === "done")
+      ? '<span class="badge done">Completed</span>'
+      : (s.auto_next ? '<span class="badge running">Auto</span>' : '<span class="badge idle">Manual / Needs code</span>');
     return '<tr>' +
       '<td><b>' + esc(s.title) + '</b><div style="font-size:12px;color:var(--muted)">' + esc(s.note || "") + '</div></td>' +
       '<td>' + esc(s.owner || "-") + '</td>' +

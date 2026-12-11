@@ -331,3 +331,44 @@ def export_pdfs(hs, source_local, dest_local, dest_mac, layouts=None):
     if layouts:                                       # Dorico names files "<project> [NN <layout>].pdf"
         pdfs = [f for f in pdfs if any(f[:-4].endswith(" %s]" % l) or f[:-4].endswith("[%s]" % l) for l in layouts)]
     return {"ok": ok and text.startswith("done"), "pdfs": pdfs, "dest": dest_local, "log": text.strip()[:300]}
+
+
+def roundtrip(hs, plan, fixture_local, work_local, work_mac=None, report_problems=True):
+    """
+    Does Dorico keep a file edit? Apply `plan` offline to a copy of `fixture_local` in `work_local`, open the
+    copy in Dorico, save it, close it and read the saved file back. Items still as planned are accepted by Dorico;
+    the others (and edits Dorico could not open) go to the problem list. Requires no other project open.
+    Returns {"ok", "applied", "kept", "lost", "out", "log"}.
+    """
+    from . import apply as AP
+    if hs.projects():
+        return {"ok": False, "error": "close the open project first (%s)" % ", ".join(hs.projects())}
+    os.makedirs(work_local, exist_ok=True)
+    base = os.path.splitext(os.path.basename(fixture_local))[0]
+    src = os.path.join(work_local, "rt-%s_k00.dorico" % base)
+    shutil.copy(fixture_local, src)
+    res = AP.apply(plan, src, report_problems=False)
+    if not res["out"]:
+        return {"ok": False, "error": "nothing to apply", "failed": res["failed"]}
+    name = os.path.basename(res["out"])
+    mac = (work_mac.rstrip("/") + "/" + name) if work_mac else res["out"]
+    ok, text = hs.open(mac)
+    if not ok or "ERROR" in text:
+        if report_problems:
+            from . import problems
+            problems.report_failures(fixture_local, [dict(i, error="Dorico could not open the edited copy: %s"
+                                                          % text[:200]) for i in res["changed"]], source="parity")
+        return {"ok": False, "error": "Dorico could not open the copy: %s" % text, "applied": res["changed"]}
+    hs.save()
+    hs.close_all(discard=[])
+    from .model import Project
+    after = AP.plan_diff(plan, Project(res["out"], flow_index=int(AP.load_plan(plan).get("flow", 1)) - 1))
+    lost = [i for i in after if not i["ok"] and i["kind"] not in ("chords", "step")
+            and (i["kind"], i["target"]) in {(c["kind"], c["target"]) for c in res["changed"]}]
+    kept = [c for c in res["changed"] if (c["kind"], c["target"]) not in {(l["kind"], l["target"]) for l in lost}]
+    if report_problems and lost:
+        from . import problems
+        problems.report_failures(fixture_local, [dict(i, error="Dorico did not keep the file edit after open + save")
+                                                 for i in lost], source="parity")
+    return {"ok": not lost, "applied": res["changed"], "kept": kept, "lost": lost, "out": res["out"],
+            "log": text.strip()[:300]}

@@ -8,7 +8,8 @@ list so the cluster can find out why). Running it again changes nothing when the
 
 Plan keys (all optional):
   "flow": 1
-  "marks":          {"25": "VERSE 1", "41": "PRE 1"}           rehearsal-mark suffix at displayed bars
+  "marks":          {"25": "VERSE 1", "41": "PRE 1"}           rehearsal marks (added if missing) and suffixes
+  "barlines":       {"25": "double", "33": "thick"}             barline at the start of displayed bars
   "breaks":         {"Piano": [5, 9, 45], "Flute 1": {"system": [9], "frame": [61]}}
   "layout_options": {"Piano": {"barNumberLayoutOptions/barNumberFrequency": "kEveryBar"}}   ('*' = every layout)
   "options":        {"engraving": {"path": "value"}, "notation": {...}}
@@ -70,11 +71,14 @@ def plan_diff(plan, p):
         items.append({"kind": kind, "target": target, "want": want, "have": have,
                       "ok": (str(want) == str(have)) if ok is None else ok})
 
-    marks = {b.label: b.mark for b in p.bars if b.mark is not None}
+    marks = ED.rehearsal_marks(p)
     for bar, name in (plan.get("marks") or {}).items():
         have = marks.get(str(bar))
-        add("mark", str(bar), name, None if have is None else _suffix(have),
-            ok=have is not None and _suffix(have) == name)
+        add("mark", str(bar), name, have, ok=have is not None and have == name)
+    bls = ED.barlines(p)
+    for bar, kind in (plan.get("barlines") or {}).items():
+        want = ED.BARLINES.get(str(kind).lower(), kind)
+        add("barline", str(bar), want, bls.get(str(bar)))
     for lay, spec in (plan.get("breaks") or {}).items():
         spec = {"system": spec} if isinstance(spec, list) else spec
         have = breaks_of(p, lay)
@@ -116,8 +120,12 @@ def plan_diff(plan, p):
 def _apply_item(p, it, plan):
     d, k = p.doc, it["kind"]
     if k == "mark":
-        if not ED.set_rehearsal_mark_suffix(p, it["target"], it["want"]):
-            raise KeyError("no rehearsal mark at bar %s (create it first: popover Shift+A / live)" % it["target"])
+        if it["have"] is None:
+            ED.add_rehearsal_mark(p, it["target"], it["want"])
+        elif not ED.set_rehearsal_mark_suffix(p, it["target"], it["want"]):
+            raise KeyError("no rehearsal mark at bar %s" % it["target"])
+    elif k == "barline":
+        ED.set_barline(p, it["target"], it["want"])
     elif k == "break":
         lay, bar = it["target"].rsplit(" @ ", 1)
         ED.add_system_breaks(p, lay, [bar], kind="kFrameBreak" if it["want"] == "frame" else "kSystemBreak")

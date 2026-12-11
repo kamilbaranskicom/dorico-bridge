@@ -11,6 +11,7 @@ verified way; check the result as the verb says.
 | Verb | Task | Offline | Live | Check |
 |---|---|---|---|---|
 | `bar_numbers` | Bar number frequency and interval in a layout | `recipe.bar_numbers` (implemented) | `recipe.live_set_option` (implemented) | read the layout option back; PDF shows the numbers |
+| `barlines.set` | Barline type at bars (double before sections, thick mid-phrase, final, repeats) | `file.barlines.set` (implemented) | `live.command` (verified) | file: barlines() in the saved copy; Dorico round trip |
 | `breaks.system` | System or frame (page) breaks before given bars in one layout | `file.breaks.add` (verified) | — | file: `layout list`/breaks in the saved copy; page: export PDF and check the first bar of every system |
 | `chords.erase_background` | Erase background behind all chord symbols (global or one layout) | `file.chords.erase_background` (verified) | `live.chords.erase_background` (verified) | file: chord symbol properties in the copy |
 | `chords.simplify` | Simpler chord symbols for chosen players (C13(#11) -> C7) | `file.chords.simplify_for` (implemented) | — | file: chord symbols per player in the copy |
@@ -43,6 +44,7 @@ verified way; check the result as the verb says.
 | `project_info` | Project Info of the project and its flows (title, composer, arranger...) | `file.project_info` (verified) | — | file: project-info read back |
 | `property.set` | Set a property (Properties panel) on all items of one kind, globally or in one layout | — | `live.set_property` (verified) | file: the property in the saved copy |
 | `ranges.check` | Notes outside instrument ranges, with ranked fixes | `file.ranges.check` (verified) | — | read only |
+| `rehearsal.add` | Add rehearsal marks at bars (with a suffix such as ': VERSE 1') | `file.rehearsal.add` (implemented) | `live.command` (verified) | file: rehearsal_marks() in the saved copy; Dorico round trip |
 | `rehearsal.suffix` | Rename a rehearsal mark (custom suffix, e.g. ': CHORUS 1') | `file.rehearsal.suffix` (verified) | `live.command` (verified) | file: mark suffix in the copy |
 | `transpose.score` | Transpose a whole project by an interval | — | `live.transpose_score` (verified) | every note checked in the saved copy; ranges checked |
 
@@ -51,6 +53,7 @@ verified way; check the result as the verb says.
 | Id | Layer | Status | Tested | What |
 |---|---|---|---|---|
 | `file.apply` | file | implemented | 6.2.40 | Bring a project to a planned state (marks, breaks, layout/engraving/notation options, page size, Project Info, chord settings): only what differs, saved as the next version and read back; what still differs is reported (and sent to the problem list) |
+| `file.barlines.set` | file | implemented | 6.2.40 | Barline type at the start of a displayed bar (double, thick, final, repeat...): reuses the bar's division or copies the element in force with a hidden time signature |
 | `file.bars` | file | verified | 6.2.31-6.2.40 | Displayed bar labels incl. bar-number changes and subordinate numbers (0a) |
 | `file.breaks.add` | file | verified | 6.2.31-6.2.40 | System/frame breaks at displayed bars in one layout (incl. wait_for_next / kWaitForSystemBreak) |
 | `file.check` | file | verified | 6.1.10-6.2.40 | Parse + byte-identical round trip of both .dtn members |
@@ -81,6 +84,7 @@ verified way; check the result as the verb says.
 | `file.project_info` | file | verified | 6.2.40 | Read and set Project Info of the project and of each flow |
 | `file.ranges.check` | file | verified | 6.2.40 | Notes outside standard/advanced instrument ranges, with ranked fixes (octave, swap within section, reassign, octave for single notes) |
 | `file.ranges.compare` | file | verified | 6.2.40 | Range problems for several candidate transpositions |
+| `file.rehearsal.add` | file | implemented | 6.2.40 | Add a rehearsal mark at a displayed bar (Dorico numbers it), with an optional suffix |
 | `file.rehearsal.suffix` | file | verified | 6.2.31 | Set a rehearsal mark's custom suffix |
 | `file.summary` | file | verified | 6.1.10-6.2.40 | Players, instruments, ranges, bars, time signatures, rehearsal marks |
 | `file.tree.dump` | file | verified | 6.1.10-6.2.40 | Raw tree of score.dtn / scorelibrary.dtn |
@@ -125,6 +129,7 @@ verified way; check the result as the verb says.
 | `live.open` | live | verified | 6.2.40 | Open a project (answers 'older version' and activation prompts) |
 | `live.remote_api` | live | verified | 6.2.40 | Dorico Remote Control API: status, flows, layouts, library, commands |
 | `live.reservation` | live | verified | 6.2.40 | Reserve Dorico for one agent; others get BUSY with who/what/when; finish saves and closes what the agent opened |
+| `live.roundtrip` | live | implemented | 6.2.40 | Check file edits with Dorico: apply a plan to a fixture copy, open it in Dorico, save, read back; items Dorico kept are accepted, the rest go to the problem list |
 | `live.save` | live | verified | 6.2.40 | File > Save |
 | `live.set_property` | live | verified | 6.2.40 | Set a property on all items of one kind (Filter.*), globally or locally in one layout |
 | `live.transpose` | live | verified | 6.2.40 | Write > Transpose by an interval (m3, P5, ...) on the selection or everything |

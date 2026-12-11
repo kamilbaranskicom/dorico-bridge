@@ -5,6 +5,11 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- File edits: add rehearsal marks (`edit.add_rehearsal_mark`, MARK-1) and set barline types at bars
+  (`edit.set_barline`: reuses the bar's division, or copies the element in force with a hidden time signature,
+  BAR-1); readers `rehearsal_marks`, `barlines`. `apply` plans take `"marks"` (added if missing) and `"barlines"`.
+- `roundtrip PLAN FIXTURE --work DIR` (`workflows.roundtrip`, `tools/roundtrip_job.py` for the test queue): apply a
+  plan to a fixture copy, open and save it in Dorico, read it back; edits Dorico did not keep go to the problem list.
 - Hammerspoon menu: "Find a tool for a task…" asks what to do and opens the `find` answer as a text file
   (`~/.dorico-bridge/find-last.txt`). Needs a Hammerspoon reload.
 - `apply PLAN.json PROJECT` (MCP `apply_plan`): make a project match a plan (rehearsal-mark suffixes, system and

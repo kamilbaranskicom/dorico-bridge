@@ -75,6 +75,12 @@ BUILTIN = [
       "file", "implemented", "6.2.40", ["CHORD-1", "CHORD-3"], "edit.chords_for_instruments",
       "structure learned from a demonstration ('input to one instrument only')"),
     C("file.rehearsal.suffix", "Set a rehearsal mark's custom suffix", "file", "verified", "6.2.31", ["MARK-1"], "edit.set_rehearsal_mark_suffix"),
+    C("file.rehearsal.add", "Add a rehearsal mark at a displayed bar (Dorico numbers it), with an optional suffix",
+      "file", "implemented", "6.2.40", ["MARK-1"], "edit.add_rehearsal_mark",
+      "round trip through Dorico (open, save, read back): workflows.roundtrip"),
+    C("file.barlines.set", "Barline type at the start of a displayed bar (double, thick, final, repeat...): reuses the "
+      "bar's division or copies the element in force with a hidden time signature", "file", "implemented", "6.2.40",
+      ["BAR-1"], "edit.set_barline / barlines", "round trip through Dorico: workflows.roundtrip"),
     C("file.chords.visibility", "Chord-symbol visibility per player", "file", "verified", "6.2.31", ["PLY-2"], "edit.set_chord_symbols"),
     C("file.cues.add", "Cue regions (e.g. click track) in every part, octave and stem direction", "file", "recipe", "6.2.31-6.2.40",
       ["CUE-1", "CUE-2", "TIME-4"], None, "done with project scripts; not yet ported"),
@@ -116,6 +122,9 @@ BUILTIN = [
       "differs is reported (and sent to the problem list)", "file", "implemented", "6.2.40",
       ["MARK-1", "BRK-1", "LAY-3", "LAY-4", "INFO-1", "CHORD-2", "PLY-2"], "apply.apply"),
     # ------------------------------------------------------------------ live
+    C("live.roundtrip", "Check file edits with Dorico: apply a plan to a fixture copy, open it in Dorico, save, read "
+      "back; items Dorico kept are accepted, the rest go to the problem list", "live", "implemented", "6.2.40", [],
+      "workflows.roundtrip"),
     C("live.open", "Open a project (answers 'older version' and activation prompts)", "live", "verified", "6.2.40", [], "live.Hammerspoon.open"),
     C("live.close_all", "Close projects (optionally discarding changes)", "live", "verified", "6.2.40", [], "live.Hammerspoon.close_all"),
     C("live.save", "File > Save", "live", "verified", "6.2.40", [], "live.Hammerspoon.save"),

@@ -16,6 +16,7 @@ PLAN = {
     "page_size": {"Violin": "A4 landscape"},
     "project_info": {"composer": "Test Composer"},
     "marks": {"2": "VERSE 1"},
+    "barlines": {"2": "double", "3": "thick"},
     "steps": [{"verb": "export.pdf", "note": "check the layout"}],
 }
 
@@ -36,9 +37,8 @@ class Apply(unittest.TestCase):
         res = AP.apply(PLAN, self.src, report_problems=False)
         self.assertEqual(res["out"], os.path.join(self.tmp, "Song_k08.dorico"))
         kinds = sorted({i["kind"] for i in res["changed"]})
-        self.assertEqual(kinds, ["break", "layout_option", "page_size", "project_info"])
-        # no rehearsal mark at bar 2 in the fixture: reported, not invented
-        self.assertEqual([i["kind"] for i in res["failed"]], ["mark"])
+        self.assertEqual(kinds, ["barline", "break", "layout_option", "mark", "page_size", "project_info"])
+        self.assertEqual(res["failed"], [])
         self.assertEqual(res["manual"][0]["verb"], "export.pdf")
         again = AP.apply(PLAN, res["out"], report_problems=False)
         self.assertIsNone(again["out"])
@@ -56,3 +56,59 @@ class Apply(unittest.TestCase):
     def test_next_version(self):
         self.assertEqual(AP.next_version("/a/X_k09.dorico"), "/a/X_k10.dorico")
         self.assertEqual(AP.next_version("/a/X.dorico"), "/a/X_k01.dorico")
+
+
+@unittest.skipUnless(os.path.isfile(F10), "needs dorico-file-format fixtures")
+class MarksAndBarlines(unittest.TestCase):
+    def test_add_mark_and_barlines_then_change(self):
+        from dorico_bridge import edit as ED
+        from dorico_bridge.model import Project
+        tmp = tempfile.mkdtemp()
+        try:
+            out = os.path.join(tmp, "a.dorico")
+            p = Project(F10)
+            self.assertTrue(ED.add_rehearsal_mark(p, "2", "INTRO"))
+            self.assertFalse(ED.add_rehearsal_mark(p, "2", "INTRO"))
+            self.assertEqual(ED.set_barline(p, "2", "double"), "added")
+            self.assertEqual(ED.set_barline(p, "2", "thick"), "changed")
+            p.doc.save(out)
+            q = Project(out)
+            self.assertEqual(ED.rehearsal_marks(q), {"2": "INTRO"})
+            self.assertEqual(ED.barlines(q), {"2": "kThick"})
+            self.assertEqual([b.time_signature for b in q.bars], [b.time_signature for b in Project(F10).bars])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class _FakeDorico:
+    """Opens and saves without changing anything: the round trip must report every edit as kept."""
+    def __init__(self):
+        self.opened = []
+
+    def projects(self):
+        return []
+
+    def open(self, path):
+        self.opened.append(path)
+        return True, "done"
+
+    def save(self):
+        return True, "done"
+
+    def close_all(self, discard=None):
+        return True, "done"
+
+
+@unittest.skipUnless(os.path.isfile(F10), "needs dorico-file-format fixtures")
+class Roundtrip(unittest.TestCase):
+    def test_roundtrip_reports_kept(self):
+        from dorico_bridge.workflows import roundtrip
+        tmp = tempfile.mkdtemp()
+        try:
+            hs = _FakeDorico()
+            r = roundtrip(hs, {"marks": {"2": "A"}, "barlines": {"3": "double"}}, F10, tmp, report_problems=False)
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(len(r["kept"]), 2)
+            self.assertEqual(hs.opened, [r["out"]])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

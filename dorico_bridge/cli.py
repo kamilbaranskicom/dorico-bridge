@@ -44,6 +44,7 @@ dorico-bridge command line.
                            [--markdown] [--plugins]
     dorico-bridge apply    PLAN.json PROJECT [--out OUT] [--dry-run] [--json]
                            change only what differs from the plan, save the next version, read it back
+    dorico-bridge roundtrip PLAN.json FIXTURE --work DIR   does Dorico keep the file edits? (open, save, read back)
     dorico-bridge find     TEXT... [--state closed|open-saved|open-unsaved|user-working] [--json]
                            what can do this task, offline and live, and which way to take (start here)
 
@@ -272,7 +273,7 @@ def main(argv=None):
                    help="the project's state in Dorico (decides offline or live)")
     s.add_argument("--limit", type=int, default=8); s.add_argument("--no-atlas", action="store_true")
     s.add_argument("--json", action="store_true")
-    for name in ("live", "transpose-score", "learn", "export-pdfs"):
+    for name in ("live", "transpose-score", "learn", "export-pdfs", "roundtrip"):
         s = sub.add_parser(name)
         s.add_argument("--base"); s.add_argument("--mac-base"); s.add_argument("--module"); s.add_argument("--dorico-script")
         s.add_argument("--owner", help="who you are, for reservations (default: $DORICO_BRIDGE_AGENT or program@host)")
@@ -281,6 +282,9 @@ def main(argv=None):
             s.add_argument("action"); s.add_argument("args", nargs="*")
         elif name == "export-pdfs":
             s.add_argument("project"); s.add_argument("dest"); s.add_argument("--dest-mac"); s.add_argument("--layouts")
+        elif name == "roundtrip":
+            s.add_argument("plan"); s.add_argument("fixture"); s.add_argument("--work", required=True)
+            s.add_argument("--work-mac", help="the work folder as the Mac sees it (default: the same path)")
         elif name == "learn":
             s.add_argument("phase", choices=["begin", "end", "list"]); s.add_argument("args", nargs="*")
             s.add_argument("--mac-path"); s.add_argument("--describe", default="")
@@ -655,6 +659,11 @@ def main(argv=None):
             print("-> %s" % a.out)
         else:
             print(json.dumps(LY.project_info(d), indent=1, ensure_ascii=False))
+    elif a.cmd == "roundtrip":
+        from .workflows import roundtrip
+        r = roundtrip(_hs(a), a.plan, a.fixture, a.work, a.work_mac)
+        print(json.dumps(r, indent=1, ensure_ascii=False, default=str))
+        sys.exit(0 if r.get("ok") else 1)
     elif a.cmd == "export-pdfs":
         from .workflows import export_pdfs
         r = export_pdfs(_hs(a), a.project, a.dest, a.dest_mac or a.dest, a.layouts.split(",") if a.layouts else None)

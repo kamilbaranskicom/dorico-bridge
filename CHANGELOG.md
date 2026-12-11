@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Runner keeps dorico-lab's `dashboard watch` running (checked every minute; started when missing, e.g. after a
+  reboot or after it restarted itself with new code). `"watch": false` in discover.json turns this off.
 - Runner: `<bridge folder>/reload-request` makes Hammerspoon reload between jobs (dorico-lab's updater writes it
   after pulling new `hammerspoon/` files).
 - Hammerspoon Console says what the bridge does in Dorico: every job (name, owner, result, time) and every call

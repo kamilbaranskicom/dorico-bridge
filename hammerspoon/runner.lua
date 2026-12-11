@@ -642,6 +642,25 @@ local function pollDashboard()
   end
 end
 
+-- Keep dorico-lab's `dashboard watch` (test-queue scheduler, updater) running on this computer: started when it is
+-- not there (after a reboot, a crash, or when a new version restarted itself). discover.json "watch": false = off.
+local function ensureWatcher()
+  local c = dConf()
+  if c.watch == false or not (c.labpath and c.python and c.pythonpath) then return end
+  local www = dashWww()
+  if not www then return end
+  local out = hs.execute("/usr/bin/pgrep -f 'dorico_lab.cli dashboard watch'")
+  if out and out:match("%d") then return end
+  local cmd = string.format("cd %q && PYTHONPATH=%q PATH=%q PYTHONUNBUFFERED=1 nohup %q -m dorico_lab.cli dashboard watch "
+    .. "--www %q >> %q 2>&1 < /dev/null &", c.labpath, c.labpath .. ":" .. c.pythonpath,
+    c.path or os.getenv("PATH") or "/usr/bin:/bin", c.python, www, dDir .. "/dashboard-watch.log")
+  hs.execute(cmd)
+  print(os.date("%H:%M:%S") .. " dorico-bridge: started dorico-lab dashboard watch (test queue, updater)")
+end
+if DORICO_BRIDGE_WATCH_TIMER then DORICO_BRIDGE_WATCH_TIMER:stop() end
+DORICO_BRIDGE_WATCH_TIMER = hs.timer.doEvery(60, ensureWatcher)
+hs.timer.doAfter(5, ensureWatcher)
+
 if DORICO_BRIDGE_DASH_TIMER then DORICO_BRIDGE_DASH_TIMER:stop() end
 DORICO_BRIDGE_DASH_TIMER = hs.timer.doEvery(3, pollDashboard)
 

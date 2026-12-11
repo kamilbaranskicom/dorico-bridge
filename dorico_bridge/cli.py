@@ -255,8 +255,6 @@ def main(argv=None):
     s.add_argument("--hs-module", help="live: path of hammerspoon/doricobridge.lua")
     s.add_argument("--work", help="live: folder for the experiment copies (Dorico must see it)")
     s.add_argument("--no-open", action="store_true", help="live, sweep: do not open report.html in the browser")
-    for _moved in ("atlas", "dashboard"):
-        sub.add_parser(_moved, help="moved to dorico-lab (python -m dorico_lab.cli %s ...)" % _moved, add_help=False)
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
     s.add_argument("--scope", choices=["public", "private"]); s.add_argument("--markdown", action="store_true",
                    help="CAPABILITIES.md: verbs with their offline/live ways, then all capabilities")
@@ -725,8 +723,6 @@ def main(argv=None):
         _entities(a)
     elif a.cmd == "discover":
         _discover(a)
-    elif a.cmd in ("atlas", "dashboard"):
-        raise SystemExit("`%s` moved to dorico-lab: python -m dorico_lab.cli %s ..." % (a.cmd, a.cmd))
     elif a.cmd == "apply":
         from . import apply as AP
         res = AP.apply(a.plan, a.project, out=a.out, dry_run=a.dry_run)

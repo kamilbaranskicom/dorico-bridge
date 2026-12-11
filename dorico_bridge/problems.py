@@ -4,7 +4,7 @@ Problems: things the bridge could not do or check, written where a test cluster 
 When `apply` reads a saved file back and an item is still not as planned, the item becomes a problem record
 (question, how to tell it is solved, what it needs). Records go to <share>/../problems/inbox/<host>.jsonl when a
 share is configured in ~/.dorico-bridge/discover.json ("share" or "problems"), otherwise to
-~/.dorico-bridge/problems.jsonl. dorico-lab turns them into jobs. Project paths are kept local: only the
+~/.dorico-bridge/problems.jsonl. A test-queue tool can turn them into jobs. Project paths are kept local: only the
 project's file name goes into a shared record.
 """
 import json

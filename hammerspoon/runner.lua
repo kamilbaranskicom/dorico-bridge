@@ -437,41 +437,45 @@ if DORICO_BRIDGE_MENU then
   DORICO_BRIDGE_MENU:setMenu(function()
     local c = cfg()
     local l = lease()
+    local dc = dConf()
+    local lab, dashUrl = dc.labpath ~= nil, dc.dashboard_url
     local items = {
       { title = l and ("Reserved by " .. l.owner .. ": " .. (l.task or "?") .. " (since " .. (l.since or "?") .. ")")
           or "Dorico is not reserved by an agent", disabled = true },
       l and { title = "Release the reservation", fn = function()
           os.remove(leasePath); hs.alert.show("dorico-bridge: reservation released", 1.5) end } or { title = "-" },
       { title = "Find a tool for a task…", fn = findTool },
-      { title = "Ready for testing (a test queue may use Dorico here)", checked = readyOn(), fn = function()
+      -- test-queue and cluster entries only where a lab is set up (discover.json "labpath", e.g. dorico-lab)
+      lab and { title = "Ready for testing (a test queue may use Dorico here)", checked = readyOn(), fn = function()
           local on = not readyOn()
           setReady(on)
           if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
           hs.alert.show(on and "dorico-bridge: ready for testing" or
             "dorico-bridge: not ready for testing (the running test stops after its current step)", 2)
-        end },
-      (function()
+        end } or false,
+      lab and (function()
         local q = readJson(queueNowPath)
         if not q or not q.title then return { title = "Test queue: nothing runs here", disabled = true } end
         return { title = "Now: " .. q.title .. (q.owner and (" (" .. q.owner .. ")") or "") ..
           (q.progress and q.progress ~= "" and (" - " .. q.progress) or ""), disabled = true }
-      end)(),
+      end)() or false,
       { title = DORICO_BRIDGE_PAUSED and "Resume the bridge" or "Pause (no new jobs start)", fn = function()
           DORICO_BRIDGE_PAUSED = not DORICO_BRIDGE_PAUSED
           if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
           hs.alert.show(DORICO_BRIDGE_PAUSED and "dorico-bridge: paused" or "dorico-bridge: resumed", 1.5)
         end },
       { title = "-" },
-      { title = "Update & Continue (git pull)", fn = function() dashControl("update", "Update & Continue") end },
-      { title = "Cluster & Remote", menu = {
-        { title = "Open Dashboard (192.168.50.3/dorico/)", fn = function() hs.execute("open http://192.168.50.3/dorico/") end },
+      lab and { title = "Update & Continue (git pull)", fn = function() dashControl("update", "Update & Continue") end } or false,
+      lab and { title = "Cluster & Remote", menu = {
+        dashUrl and { title = "Open Dashboard (" .. dashUrl .. ")", fn = function() hs.urlevent.openURL(dashUrl) end }
+          or { title = "Dashboard: set \"dashboard_url\" in discover.json", disabled = true },
         { title = "Update & Continue (git pull)", fn = function() dashControl("update", "Update & Continue") end },
         { title = "Restart active task", fn = function() dashControl("restart_task", "Restart task") end },
         { title = "Start Atlas", fn = function() dashControl("start_atlas", "Start Atlas") end },
         { title = "Stop active task", fn = function() dashControl("stop_task", "Stop task") end },
         { title = "Restart Dorico", fn = function() dashControl("restart_dorico", "Restart Dorico") end },
-        { title = "Reload Hammerspoon", fn = function() hs.reload() end },
-      } },
+      } } or false,
+      { title = "Reload Hammerspoon", fn = function() hs.reload() end },
       { title = "-" },
       { title = (function()
           local st = dStatus()
@@ -495,7 +499,9 @@ if DORICO_BRIDGE_MENU then
       items[#items + 1] = { title = "   " .. n, checked = c.screen_uuid == u,
         fn = function() setCfg({ screen_uuid = u, screen_name = n }); hs.alert.show("Dorico windows: " .. n, 1.5, scr) end }
     end
-    return items
+    local shown = {}
+    for i = 1, #items do if items[i] then shown[#shown + 1] = items[i] end end
+    return shown
   end)
 end
 

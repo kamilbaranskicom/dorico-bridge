@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `file.rehearsal.add` and `file.barlines.set` are `verified`: the first `roundtrip` (F10, test queue) showed Dorico
+  keeps new rehearsal marks and double/thick/final barlines written offline after open + save.
 - `roundtrip` works in a new subfolder of `--work` per run (a second run stopped on the first run's `_k01` copy).
 - `roundtrip` waits (up to 90 s) while the Hammerspoon runner is busy instead of failing with TIMEOUT on its first
   call; this happened every time the job preempted another queue job.

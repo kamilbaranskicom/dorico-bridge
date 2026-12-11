@@ -156,8 +156,8 @@ dorico-bridge roundtrip data/plans/roundtrip-marks-barlines.json fixture.dorico 
 
 It applies the plan to a copy, opens and saves the copy in Dorico (macOS with Hammerspoon; no other project may be
 open), reads the saved file back and lists what Dorico kept and what it dropped. A capability moves from
-`implemented` to `verified` only after such a check. Adding new rehearsal marks and barlines offline is
-`implemented`: the bridge writes them and reads them back; the Dorico round trip is still pending.
+`implemented` to `verified` only after such a check. New rehearsal marks and barline types written offline passed
+it (fixture F10, 11.12.2026: Dorico kept 2 marks and the double, thick and final barlines).
 
 **Problem list.** What `apply` or `roundtrip` could not do goes to a problem list instead of being retried blindly:
 `~/.dorico-bridge/problems.jsonl`, or `<share>/../problems/inbox/<host>.jsonl` when `share` (or `problems`) is set in

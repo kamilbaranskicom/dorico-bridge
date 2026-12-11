@@ -5,6 +5,10 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Hammerspoon Console says what the bridge does in Dorico: every job (name, owner, result, time) and every call
+  that drives Dorico (commands, Lua, menus, open/save/close, dialogs and their controls, layouts, PDF export).
+  `DORICO_BRIDGE_QUIET = true` in init.lua turns it off. Missing JSON files (ready.json while Ready is off,
+  queue-now.json, ...) are no longer read, so LuaSkin stops logging "Error reading JSON from file" every second.
 - File edits: add rehearsal marks (`edit.add_rehearsal_mark`, MARK-1) and set barline types at bars
   (`edit.set_barline`: reuses the bar's division, or copies the element in force with a hidden time signature,
   BAR-1); readers `rehearsal_marks`, `barlines`. `apply` plans take `"marks"` (added if missing) and `"barlines"`.

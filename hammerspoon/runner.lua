@@ -34,8 +34,13 @@ local lastState, lastWithout = "idle", false
 -- shows 🧪 while it is on. A scheduler writes what it runs here to queue-now.json (shown in the menu).
 local bridgeHome = os.getenv("HOME") .. "/.dorico-bridge"
 local readyPath, queueNowPath = bridgeHome .. "/ready.json", bridgeHome .. "/queue-now.json"
+-- hs.json.read logs an error for every missing file (ready.json is absent while Ready is off): check first
+local function readJson(path)
+  if not hs.fs.attributes(path) then return nil end
+  return hs.json.read(path)
+end
 local function readyOn()
-  local t = hs.json.read(readyPath)
+  local t = readJson(readyPath)
   return t ~= nil and t.ready == true
 end
 local function setReady(flag)
@@ -68,7 +73,7 @@ end
 -- bridge opens (read by doricobridge.lua). Chosen in the menu below.
 local leasePath = out .. "/_lease.json"
 local function lease()
-  local t = hs.json.read(leasePath)
+  local t = readJson(leasePath)
   if t and t.owner and (tonumber(t.expires) or 0) > os.time() then return t end
 end
 local function busyText(l)
@@ -78,7 +83,7 @@ local function busyText(l)
 end
 
 local cfgPath = base .. "/config.json"
-local function cfg() return hs.json.read(cfgPath) or {} end
+local function cfg() return readJson(cfgPath) or {} end
 local function setCfg(t) hs.json.write(t, cfgPath, true, true) end
 
 
@@ -95,13 +100,13 @@ local function alive(pid)
   return pid and os.execute("kill -0 " .. math.floor(tonumber(pid) or 0) .. " 2>/dev/null") == true
 end
 local function dStatus()
-  local st = hs.json.read(dStatusPath)
+  local st = readJson(dStatusPath)
   if st and (st.state == "running" or st.state == "paused") and not alive(st.pid) then
     st.state, st.note = "failed", "the process ended without finishing (killed or crashed); see menu-run.log"
   end
   return st
 end
-local function dConf() return hs.json.read(dConfPath) or {} end
+local function dConf() return readJson(dConfPath) or {} end
 local function sq(p) return "'" .. p:gsub("'", "'\\''") .. "'" end
 local function dSetConf(changes)
   local c = dConf()
@@ -110,7 +115,7 @@ local function dSetConf(changes)
   hs.json.write(c, dConfPath, true, true)
 end
 local function dAgents()
-  local a = hs.json.read(dAgentsPath) or {}
+  local a = readJson(dAgentsPath) or {}
   local out, names = a.agents or a, {}
   for k in pairs(out) do if k:sub(1, 1) ~= "_" then names[#names + 1] = k end end
   table.sort(names)
@@ -446,7 +451,7 @@ if DORICO_BRIDGE_MENU then
             "dorico-bridge: not ready for testing (the running test stops after its current step)", 2)
         end },
       (function()
-        local q = hs.json.read(queueNowPath)
+        local q = readJson(queueNowPath)
         if not q or not q.title then return { title = "Test queue: nothing runs here", disabled = true } end
         return { title = "Now: " .. q.title .. (q.owner and (" (" .. q.owner .. ")") or "") ..
           (q.progress and q.progress ~= "" and (" - " .. q.progress) or ""), disabled = true }
@@ -510,7 +515,16 @@ local function run1(n)
     return
   end
   write("_running", n .. "\n")                     -- if Hammerspoon stops now, the job is not run twice
+  if not DORICO_BRIDGE_QUIET then
+    print(os.date("%H:%M:%S") .. " ▶ job " .. name .. " from " .. tostring(owner or "?") ..
+      (withoutDorico and " (no Dorico)" or ""))
+  end
   local ok, res = xpcall(function() return dofile(path) end, debug.traceback)
+  if not DORICO_BRIDGE_QUIET then
+    local r = tostring(res):gsub("%s+", " ")
+    print(os.date("%H:%M:%S") .. string.format(" ◀ %s %s (%.1f s) %s", name, ok and "OK" or "ERROR",
+      hs.timer.secondsSinceEpoch() - t0, #r > 160 and (r:sub(1, 160) .. "…") or r))
+  end
   os.rename(path, jobs .. "/done/" .. n)
   os.remove(out .. "/_running.txt")
   write(name, (ok and "OK" or "ERROR") .. string.format(" (%.1f s)\n", hs.timer.secondsSinceEpoch() - t0) .. tostring(res) .. "\n")
@@ -611,7 +625,7 @@ local function pollDashboard()
   local cmdFile = www .. "/requests/" .. dashHost .. ".cmd.json"
   local attr = hs.fs.attributes(cmdFile)
   if attr and attr.modification and (os.time() - attr.modification) >= 8 then
-    local payload = hs.json.read(cmdFile)
+    local payload = readJson(cmdFile)
     os.remove(cmdFile)
     if payload and type(payload.action) == "string" and payload.action ~= "" then
       runDashboardCli({ "control", payload.action, "--www", www }, payload.action)

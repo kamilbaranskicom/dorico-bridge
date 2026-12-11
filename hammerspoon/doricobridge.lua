@@ -905,4 +905,29 @@ function M.transpose(from, to, selectAll)
   return M.dialog({ "Write", "Transpose..." }, "Transpose", settings, "OK", "Edit.TransposeSelection")
 end
 
+-- Console log of what the bridge does in Dorico (Hammerspoon > Console). Off with DORICO_BRIDGE_QUIET = true.
+local function short(v, n)
+  local t = type(v) == "table" and hs.inspect(v, { depth = 2, newline = " ", indent = "" }) or tostring(v)
+  t = t:gsub("%s+", " ")
+  return #t > (n or 160) and (t:sub(1, n or 160) .. "…") or t
+end
+function M.say(what, ...)
+  if DORICO_BRIDGE_QUIET then return end
+  local parts = {}
+  for i = 1, select("#", ...) do parts[#parts + 1] = short(select(i, ...)) end
+  print(os.date("%H:%M:%S") .. " 🎼 " .. what .. (#parts > 0 and (": " .. table.concat(parts, " · ")) or ""))
+end
+for _, name in ipairs({ "cmd", "doricoLua", "menu", "open", "save", "closeAll", "closeNamed", "closeOne", "dialog",
+                        "setControl", "switchLayout", "exportPdf", "transpose", "newProject", "selectMenu" }) do
+  local f = M[name]
+  if type(f) == "function" then
+    M[name] = function(...)
+      if name == "setControl" then M.say(name, select(2, ...), select(3, ...))   -- skip the window object
+      elseif name == "doricoLua" then M.say(name, (select(1, ...) or ""):sub(1, 120))
+      else M.say(name, ...) end
+      return f(...)
+    end
+  end
+end
+
 return M

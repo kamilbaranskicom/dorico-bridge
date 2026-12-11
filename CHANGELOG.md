@@ -5,6 +5,10 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Popovers: `apply_popover` replaces the text a popover already shows (Cmd+A, then typing; the chord popover on a
+  chord showed "C" and "C7sus4" became "CC7sus4") and checks the field before Return; a Create* value Dorico does
+  not take is answered kOK but leaves an empty popover open: it is now escaped and reported as `rejected`;
+  `NoteInput.CreateBarLine` takes `Definition` (e.g. `||`), not `Value`.
 - "Ready for testing": one switch per computer (`dorico-bridge ready on|off|status`, the Hammerspoon menu,
   `~/.dorico-bridge/ready.json`) that says whether a test queue may use Dorico there now; off when not set. The
   menu bar shows 🧪 while it is on, and the menu shows what a queue runs there (`queue-now.json`).

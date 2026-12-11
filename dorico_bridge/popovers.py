@@ -16,7 +16,7 @@ DIRECT_COMMANDS = {
     "meter": ("NoteInput.CreateTimeSignature", "Definition"),
     "key": ("NoteInput.CreateKeySignature", "Definition"),
     "clef": ("NoteInput.CreateClef", "Definition"),
-    "barline": ("NoteInput.CreateBarLine", "Value"),
+    "barline": ("NoteInput.CreateBarLine", "Definition"),   # not Value: that creates nothing (11.12.2026)
     "grace": ("NoteInput.CreateGraceNote", "Definition"),
 }
 
@@ -103,8 +103,22 @@ if not ok then
   if app and front and front:pid() == app:pid() and #DB.dialogs() == 0 then hs.eventtap.keyStroke({}, "escape") end
   return "nofocus: " .. tostring(why)
 end
+-- A popover opened on an existing item shows its text (the chord popover on a chord: "C"); typing would add to it
+-- ("CG7sus4", 11.12.2026). Cmd+A selects the whole field on the Mac (Shift+Home does not), typing replaces it.
+-- Backspace is never used: in an empty popover it deletes the item and moves on to the previous one.
+hs.eventtap.keyStroke({"cmd"}, "a")
+hs.timer.usleep(120000)
 hs.eventtap.keyStrokes(%(text)s)
 hs.timer.usleep(150000)
+do
+  local f = A(ax.systemWideElement(), "AXFocusedUIElement")
+  local v = f and A(f, "AXValue")
+  if v ~= nil and tostring(v) ~= %(text)s then
+    -- Escape is no way out either: the chord popover takes the text on Escape. The caller starts a fresh copy.
+    hs.eventtap.keyStroke({}, "escape")
+    return "mismatch: the popover shows " .. tostring(v)
+  end
+end
 %(commit)s
 hs.timer.usleep(350000)
 if field() then
@@ -115,6 +129,37 @@ end
 if #DB.dialogs() > 0 then return "stuck: a dialog opened" end
 return "sent"
 """
+
+
+POPOVER_LEFT_LUA = """
+local ax = hs.axuielement
+local function A(e, k) local ok, v = pcall(function() return e:attributeValue(k) end); if ok then return v end end
+-- the popover appears up to about a second after the kOK: look for 1.5 s
+local f
+for _ = 1, 15 do
+  hs.timer.usleep(100000)
+  local g = A(ax.systemWideElement(), "AXFocusedUIElement")
+  if g and A(g, "AXRole") == "AXTextField" then
+    local w = A(g, "AXWindow")
+    if w and A(w, "AXSubrole") == "AXStandardWindow" and DB.projectName(A(w, "AXTitle")) then f = g; break end
+  end
+end
+if not f then return "none" end
+local v = tostring(A(f, "AXValue") or "")
+hs.eventtap.keyStroke({}, "escape"); hs.timer.usleep(250000)
+return "open:" .. v
+"""
+
+
+def popover_left_open(hs):
+    """After a Create* command: is a popover's text field focused in the score window? Escapes it and returns
+    what it showed; None when no popover is open (or it cannot be told)."""
+    try:
+        ok, msg = hs.run(POPOVER_LEFT_LUA, 15, dorico=False)
+    except Exception:  # noqa: BLE001
+        return None
+    msg = str(msg).strip()
+    return msg[5:] if ok and msg.startswith("open:") else None
 
 
 def _lua_str(s):
@@ -128,6 +173,13 @@ def apply_popover(hs, kind, text):
         url = SEL.cmd_url(cmd, **{param: text})
         res = (hs.remote([{"command": url}], timeout=20) or [{}])[0] or {}
         if res.get("code") == "kOK":
+            # A value Dorico does not understand is answered kOK too, but it leaves the (empty) popover open in
+            # the score, and every later command went in behind it (NoteInput.CreateBarLine?Value=single thick,
+            # 11.12.2026): Escape it and report the value as not taken.
+            left = popover_left_open(hs)
+            if left is not None:
+                return {"ok": False, "via": "remote", "command": url, "rejected": True,
+                        "detail": "not taken: Dorico opened the popover (%r)" % left}
             return {"ok": True, "via": "remote", "command": url}
 
     if kind not in SHORTCUTS:

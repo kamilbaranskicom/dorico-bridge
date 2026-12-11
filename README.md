@@ -118,6 +118,53 @@ dorico-bridge transpose-score Song.dorico m3 down --base ~/dorico-bridge-hs
 Output: JSON report + text report, e.g.
 `[ERROR] Bassoon 2 bars 42-50 in REF1: 9 note(s) out of range Bb1-A4 … Move Bassoon 2 bars 42-51 an octave up`.
 
+## Plans: describe the result, let the bridge make it so (`apply`)
+
+Instead of a list of steps, write what the project should look like. `apply` compares the plan with the file,
+changes only what differs, saves the **next version** (`Song_k03.dorico` → `Song_k04.dorico`; the input is never
+touched), reads that file back and reports what is still different. Running it again changes nothing.
+
+```json
+{
+  "marks":    {"25": "VERSE 1", "41": "CHORUS 1"},
+  "barlines": {"25": "double", "41": "thick", "88": "final"},
+  "breaks":   {"Piano": [5, 9, 45], "Flute 1": {"system": [9], "frame": [61]}},
+  "layout_options": {"*": {"barNumberLayoutOptions/barNumberFrequency": "kEveryBar"}},
+  "page_size": {"Full score": "A3"},
+  "project_info": {"title": "Song", "composer": "Me"},
+  "chords": {"erase_background": true, "hide": ["Flute 1"]},
+  "steps": [{"verb": "layout.page_turns", "note": "after the breaks"}]
+}
+```
+
+```sh
+dorico-bridge apply plan.json Song_k03.dorico --dry-run   # what would change
+dorico-bridge apply plan.json Song_k03.dorico             # writes Song_k04.dorico and checks it
+```
+
+Every key is optional: `marks` (rehearsal marks, added if missing, and their suffixes), `barlines` (`double`,
+`thick`, `final`, `start-repeat`, ... at the start of a displayed bar), `breaks` per layout, `layout_options` (`"*"`
+= every layout), `options` (`engraving`, `notation`), `page_size`, `project_info`, `flow_info`, `chords`, and
+`steps` (other verbs, listed with the command that runs them). The reference is the docstring of
+`dorico_bridge/apply.py`; in MCP the tool is `apply_plan`. Chord settings are applied without a read-back yet.
+
+**Does Dorico keep a file edit?** `roundtrip` answers that on a test file, never on your project:
+
+```sh
+dorico-bridge roundtrip data/plans/roundtrip-marks-barlines.json fixture.dorico --work /tmp/rt --base ~/dorico-bridge-hs
+```
+
+It applies the plan to a copy, opens and saves the copy in Dorico (macOS with Hammerspoon; no other project may be
+open), reads the saved file back and lists what Dorico kept and what it dropped. A capability moves from
+`implemented` to `verified` only after such a check. Adding new rehearsal marks and barlines offline is
+`implemented`: the bridge writes them and reads them back; the Dorico round trip is still pending.
+
+**Problem list.** What `apply` or `roundtrip` could not do goes to a problem list instead of being retried blindly:
+`~/.dorico-bridge/problems.jsonl`, or `<share>/../problems/inbox/<host>.jsonl` when `share` (or `problems`) is set in
+`~/.dorico-bridge/discover.json`. Each record says what failed, how to tell it is solved and what it needs (Dorico
+or nothing), so a test machine can work through them one at a time. Only the project's file name goes into a
+shared record, never its path.
+
 ## Layouts, headers and Project Info
 
 ```sh
@@ -168,7 +215,9 @@ needs none of this.
 
 **Updates:** `dorico-bridge update --check` lists new changes; `dorico-bridge update` installs them (a git
 checkout is fast-forwarded, together with a dorico-file-format checkout next to it; a pip install is
-upgraded). Nothing updates by itself.
+upgraded). Nothing updates by itself. After an update that changes `hammerspoon/`, reload Hammerspoon (menu
+*Reload Config*); a machine that runs queued jobs can instead write `<bridge folder>/_reload.req`, and the runner
+reloads between jobs, never while one holds Dorico.
 
 **Windows:** the file layer and the Remote Control API work; menus and dialogs (Hammerspoon on macOS) are
 not available yet. The likely route is Windows UI Automation (e.g. pywinauto, or AutoHotkey). Help welcome.
@@ -186,7 +235,11 @@ not available yet. The likely route is Windows UI Automation (e.g. pywinauto, or
    on your Mac**, so keep it private.
 2. A menu-bar icon shows what the bridge is doing: 🎼 waiting, 🎼● working in Dorico (hands off the
    keyboard and mouse), 🎼⏸ paused. Its menu pauses the bridge (queued work waits, nothing new is sent to
-   Dorico) and chooses the screen on which the bridge places the Dorico windows it opens.
+   Dorico) and chooses the screen on which the bridge places the Dorico windows it opens. It also has
+   **Find a tool for a task…**: type what you want to do, and the `find` answer opens as a text file.
+   The **Hammerspoon Console** logs what the bridge does in Dorico: every job (name, owner, result, time) and
+   every call that drives Dorico (commands, Lua, menus, open/save/close, dialogs, layouts, PDF export).
+   `DORICO_BRIDGE_QUIET = true` in `init.lua` turns that off.
 3. In Dorico, run a small Lua file once with *Script › Run Script…*; the bridge then uses
    *Run Last Script* to execute commands (pass that file as `--dorico-script`).
 4. Grant Hammerspoon Accessibility permission.
@@ -210,7 +263,7 @@ Optional: `DORICO_BRIDGE_HS_MAC_BASE`, `DORICO_BRIDGE_HS_MODULE`, `DORICO_BRIDGE
 agent runs in a VM that sees the folder under another path), `DORICO_BRIDGE_PATH_MAP=<local>=<mac>`,
 `DORICO_BRIDGE_KNOWLEDGE` (knowledge folder, default `~/.dorico-bridge/knowledge`).
 
-Tools: `capabilities`, file tools (`project_summary`, `list_notes`, `check_ranges`, `compare_transpositions`,
+Tools: start with `find` (which tool, which way) and `apply_plan`; then `choose_way`, `capabilities`, file tools (`project_summary`, `list_notes`, `check_ranges`, `compare_transpositions`,
 `dump_tree`, `shift_notes`, `add_breaks`, `set_chord_symbols`, `diff_projects`), live tools
 (`dorico_open`, `dorico_close_all`, `dorico_save`, `dorico_export_pdf`, `dorico_command`,
 `dorico_switch_layout`, `dorico_dialog`, `dorico_transpose`, `transpose_score`), learning tools

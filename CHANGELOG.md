@@ -5,6 +5,12 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `find` (CLI and MCP): one search, in English or Polish, over verbs, capabilities, recipes, plugins and the
+  options atlas. Verbs (`verbs.py`) name a task and its two ways, offline (file) and live (Dorico), with
+  `choose_way` picking one for the project's state in Dorico (a file edit is never chosen while the project is
+  open with unsaved work). Recipes are now capabilities (`recipe.<name>`). Plugins (`plugins.py`: plugin folders,
+  discover.json `plugins`, entry point `dorico_bridge.capabilities`) add private capabilities and verbs; `caps
+  --plugins`, `--add-plugin`, `--scope`, `--markdown`. `CAPABILITIES.md` is generated and checked by a test.
 - Popovers: `apply_popover` replaces the text a popover already shows (Cmd+A, then typing; the chord popover on a
   chord showed "C" and "C7sus4" became "CC7sus4") and checks the field before Return; a Create* value Dorico does
   not take is answered kOK but leaves an empty popover open: it is now escaped and reported as `rejected`;

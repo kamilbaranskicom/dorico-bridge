@@ -504,9 +504,38 @@ def _knowledge():
 
 
 @mcp.tool()
+def find(query: str, state: str = "unknown", limit: int = 8) -> str:
+    """
+    START HERE for any task on a Dorico project. Describe the task in words (English or Polish), e.g.
+    "system breaks in the piano part", "nawroty stron w pauzach". Returns verbs (the task) with their ways:
+    offline (edit a copy of the file, no Dorico) and live (running Dorico), each with status and a ready command,
+    which way to take for `state`, and how to check the result; plus capabilities, recipes, private plugin tools
+    and matching options from the options atlas.
+    state: closed | open-saved | open-unsaved | user-working | unknown (the project's state in Dorico).
+    Take a verified way; check the result as `verify` says; use screenshots/clicking only if nothing fits, and say why.
+    """
+    from .find import find as _find
+    return json.dumps(_find(query, state=state, limit=limit), ensure_ascii=False)
+
+
+@mcp.tool()
+def choose_way(verb_id: str, state: str = "unknown") -> str:
+    """
+    For a verb id from `find` (e.g. breaks.system), which way to take — offline file edit or live in Dorico — for
+    the project's state in Dorico (closed | open-saved | open-unsaved | user-working | unknown), with the reason.
+    """
+    from . import verbs as VB
+    v = VB.verb(verb_id)
+    if not v:
+        return json.dumps({"error": "unknown verb %r; use find" % verb_id})
+    return json.dumps(VB.choose_way(v, state), ensure_ascii=False)
+
+
+@mcp.tool()
 def capabilities(layer: str = "", status: str = "") -> str:
     """
-    What the bridge can do: built-in capabilities plus what it has learned (dialogs, commands).
+    What the bridge can do: built-in capabilities, recipes (recipe.*), private plugin capabilities and what it has
+    learned (dialogs, commands). For a task, use `find` first: it also says which way to take.
     layer: file | live | learn; status: verified | implemented | recipe | learned.
     'recipe' = known to work (spec ids, notes) but not yet a tool: do it with dump_tree/edit tools or ask.
     """

@@ -40,7 +40,10 @@ dorico-bridge command line.
                            e.g. set kPartLayout barNumberLayoutOptions/barNumberFrequency kEveryBar --out NEW
     dorico-bridge project-info PROJECT [--flow N] [--set FIELD=VALUE ...] [--out NEW]   Project Info (project or flow N)
     dorico-bridge diff     BEFORE AFTER [--member scorelibrary.dtn]   what changed in the tree
-    dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned]
+    dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned] [--scope public|private]
+                           [--markdown] [--plugins]
+    dorico-bridge find     TEXT... [--state closed|open-saved|open-unsaved|user-working] [--json]
+                           what can do this task, offline and live, and which way to take (start here)
 
   Live Dorico (Hammerspoon: --base DIR [--mac-base DIR] [--module LUA] [--dorico-script LUA]):
     dorico-bridge live --via remote      command CMD [CMD ...]
@@ -252,6 +255,17 @@ def main(argv=None):
     for _moved in ("atlas", "dashboard"):
         sub.add_parser(_moved, help="moved to dorico-lab (python -m dorico_lab.cli %s ...)" % _moved, add_help=False)
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
+    s.add_argument("--scope", choices=["public", "private"]); s.add_argument("--markdown", action="store_true",
+                   help="CAPABILITIES.md: verbs with their offline/live ways, then all capabilities")
+    s.add_argument("--plugins", action="store_true", help="list loaded plugins and their errors")
+    s.add_argument("--add-plugin", metavar="PATH", help="remember a plugin file or folder (discover.json 'plugins')")
+    s = sub.add_parser("find", description="Search verbs, capabilities, recipes, plugins and the options atlas for a "
+                       "task described in words (English or Polish); says which way to take")
+    s.add_argument("query", nargs="+"); s.add_argument("--state", default="unknown",
+                   choices=["closed", "open-saved", "open-unsaved", "user-working", "unknown"],
+                   help="the project's state in Dorico (decides offline or live)")
+    s.add_argument("--limit", type=int, default=8); s.add_argument("--no-atlas", action="store_true")
+    s.add_argument("--json", action="store_true")
     for name in ("live", "transpose-score", "learn", "export-pdfs"):
         s = sub.add_parser(name)
         s.add_argument("--base"); s.add_argument("--mac-base"); s.add_argument("--module"); s.add_argument("--dorico-script")
@@ -698,10 +712,32 @@ def main(argv=None):
         _discover(a)
     elif a.cmd in ("atlas", "dashboard"):
         raise SystemExit("`%s` moved to dorico-lab: python -m dorico_lab.cli %s ..." % (a.cmd, a.cmd))
+    elif a.cmd == "find":
+        from .find import find, format_text
+        res = find(" ".join(a.query), state=a.state, limit=a.limit, atlas=not a.no_atlas)
+        print(json.dumps(res, indent=1, ensure_ascii=False) if a.json else format_text(res))
     elif a.cmd == "caps":
         from .catalog import catalog
         from .knowledge import Knowledge
-        items = catalog(Knowledge(), a.layer, a.status)
+        if a.add_plugin:
+            from . import plugins as PL
+            print("plugins: " + ", ".join(PL.add_plugin(a.add_plugin)))
+            a.plugins = True
+        if a.plugins:
+            from . import plugins as PL
+            r = PL.load()
+            for src in r["sources"]:
+                print("%-30s %s" % (src["source"], src["path"]))
+            for e in r["errors"]:
+                print("error: " + e)
+            print("%d capabilities, %d verbs from plugins; folders: %s" % (len(r["capabilities"]), len(r["verbs"]),
+                  ", ".join(PL.plugin_dirs())))
+            return
+        if a.markdown:
+            from .verbs import capabilities_markdown
+            print(capabilities_markdown(scope=a.scope), end="")
+            return
+        items = catalog(Knowledge(), a.layer, a.status, scope=a.scope)
         if a.json:
             print(json.dumps(items, indent=1, ensure_ascii=False))
         else:

@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Runner: `<bridge folder>/reload-request` makes Hammerspoon reload between jobs (dorico-lab's updater writes it
+  after pulling new `hammerspoon/` files).
 - Hammerspoon Console says what the bridge does in Dorico: every job (name, owner, result, time) and every call
   that drives Dorico (commands, Lua, menus, open/save/close, dialogs and their controls, layouts, PDF export).
   `DORICO_BRIDGE_QUIET = true` in init.lua turns it off. Missing JSON files (ready.json while Ready is off,

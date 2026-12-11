@@ -356,6 +356,10 @@ def roundtrip(hs, plan, fixture_local, work_local, work_mac=None, report_problem
     open_now = _projects_when_ready(hs)
     if open_now:
         return {"ok": False, "error": "close the open project first (%s)" % ", ".join(open_now)}
+    stamp = time.strftime("%Y%m%d-%H%M%S")                  # one folder per run: copies of an earlier run stay apart
+    work_local = os.path.join(work_local, stamp)
+    if work_mac:
+        work_mac = work_mac.rstrip("/") + "/" + stamp
     os.makedirs(work_local, exist_ok=True)
     base = os.path.splitext(os.path.basename(fixture_local))[0]
     src = os.path.join(work_local, "rt-%s_k00.dorico" % base)

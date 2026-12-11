@@ -5,6 +5,7 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `roundtrip` works in a new subfolder of `--work` per run (a second run stopped on the first run's `_k01` copy).
 - `roundtrip` waits (up to 90 s) while the Hammerspoon runner is busy instead of failing with TIMEOUT on its first
   call; this happened every time the job preempted another queue job.
 - Opening a project answers "This project uses the factory playback template ..." (template not installed on

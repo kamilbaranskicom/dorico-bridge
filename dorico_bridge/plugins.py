@@ -119,13 +119,21 @@ def load(reload=False, dirs=None, entry_points=True):
 
 
 def add_plugin(path):
-    """Remember a plugin file or folder in ~/.dorico-bridge/discover.json ("plugins")."""
-    from .discover import load_config, save_config
+    """Remember a plugin file or folder in ~/.dorico-bridge/discover.json ("plugins"). Only that key changes:
+    the Python and paths the menu bar uses to start runs stay as they are."""
+    import json
+    from .discover import CONFIG_FILE, load_config
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.exists(path):
         raise FileNotFoundError(path)
-    cur = list(load_config().get("plugins") or [])
+    c = load_config()
+    cur = list(c.get("plugins") or [])
     if path not in cur:
         cur.append(path)
-        save_config({"plugins": cur})
+        c["plugins"] = cur
+        os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+        tmp = CONFIG_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(c, f, indent=1, ensure_ascii=False)
+        os.replace(tmp, CONFIG_FILE)
     return cur

@@ -544,16 +544,7 @@ local function run(n)
 end
 
 local function tick()
-  if busy then return end
-  -- dorico-lab's updater pulled new hammerspoon/ files: reload between jobs (never while one runs)
-  local reloadReq = base .. "/reload-request"
-  if hs.fs.attributes(reloadReq) then
-    os.remove(reloadReq)
-    print(os.date("%H:%M:%S") .. " dorico-bridge: new runner files from git, reloading Hammerspoon")
-    hs.timer.doAfter(0.5, hs.reload)
-    return
-  end
-  if DORICO_BRIDGE_PAUSED then return end
+  if busy or DORICO_BRIDGE_PAUSED then return end
   local names = {}
   local ok, iter, dir = pcall(hs.fs.dir, jobs)
   if not ok then return end
@@ -591,10 +582,12 @@ local lastReady = nil
 local function pollDashboard()
   local r = readyOn()                       -- switched from the dashboard or the CLI: redraw the 🧪 mark
   if r ~= lastReady then lastReady = r; show(lastState, lastWithout) end
+  -- _reload.req: new hammerspoon/ files (dorico-lab updater, dashboard "Update & Continue"); only between jobs
   local reloadReq = base .. "/_reload.req"
-  if hs.fs.attributes(reloadReq) then
+  if hs.fs.attributes(reloadReq) and not busy then
     os.remove(reloadReq)
-    hs.reload()
+    print(os.date("%H:%M:%S") .. " dorico-bridge: reload requested (new runner files), reloading Hammerspoon")
+    hs.timer.doAfter(0.5, hs.reload)
     return
   end
   if dashBusy and (hs.timer.secondsSinceEpoch() - dashStarted) > 120 then

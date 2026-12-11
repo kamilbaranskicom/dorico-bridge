@@ -914,7 +914,10 @@ end
 function M.say(what, ...)
   if DORICO_BRIDGE_QUIET then return end
   local parts = {}
-  for i = 1, select("#", ...) do parts[#parts + 1] = short(select(i, ...)) end
+  for i = 1, select("#", ...) do
+    local v = (select(i, ...))          -- parentheses: only the i-th value, not the rest
+    parts[#parts + 1] = short(v)
+  end
   print(os.date("%H:%M:%S") .. " 🎼 " .. what .. (#parts > 0 and (": " .. table.concat(parts, " · ")) or ""))
 end
 for _, name in ipairs({ "cmd", "doricoLua", "menu", "open", "save", "closeAll", "closeNamed", "closeOne", "dialog",
@@ -922,9 +925,17 @@ for _, name in ipairs({ "cmd", "doricoLua", "menu", "open", "save", "closeAll", 
   local f = M[name]
   if type(f) == "function" then
     M[name] = function(...)
-      if name == "setControl" then M.say(name, select(2, ...), select(3, ...))   -- skip the window object
-      elseif name == "doricoLua" then M.say(name, (select(1, ...) or ""):sub(1, 120))
-      else M.say(name, ...) end
+      local ok, err = pcall(function(...)
+        if name == "setControl" then
+          local _, id, value = ...
+          M.say(name, id, value)                                 -- skip the window object
+        elseif name == "doricoLua" then
+          M.say(name, tostring((...) or ""):sub(1, 120))
+        else
+          M.say(name, ...)
+        end
+      end, ...)
+      if not ok then print("dorico-bridge log: " .. tostring(err)) end   -- logging must never break a job
       return f(...)
     end
   end

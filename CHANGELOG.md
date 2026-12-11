@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Hammerspoon: `axapp()` is nil while Dorico is not running (it raised, so `projects()` and `roundtrip` failed
+  before Dorico was started).
 - Runner keeps dorico-lab's `dashboard watch` running (checked every minute; started when missing, e.g. after a
   reboot or after it restarted itself with new code). `"watch": false` in discover.json turns this off.
 - Runner: `<bridge folder>/_reload.req` (dorico-lab updater, dashboard "Update & Continue") reloads Hammerspoon,

@@ -78,7 +78,8 @@ function M.activate() local a = M.app(); if a then M.placeWindows(); a:activate(
 function M.menu(path) return M.app():selectMenuItem(path) end
 local function A(e, n) local ok, v = pcall(function() return e:attributeValue(n) end); if ok then return v end end
 M.attr = A
-function M.axapp() return ax.applicationElement(M.app()) end
+-- nil while Dorico is not running (ax.applicationElement(nil) raised, e.g. in projects() before a roundtrip)
+function M.axapp() local a = M.app(); return a and ax.applicationElement(a) or nil end
 function M.text(e)
   local t = {}
   for _, n in ipairs({ "AXTitle", "AXValue", "AXDescription" }) do

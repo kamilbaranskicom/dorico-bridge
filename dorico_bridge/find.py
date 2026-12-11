@@ -1,7 +1,7 @@
 """
 find: one search over everything the bridge knows, in English or Polish.
 
-    find("łamanie systemów w partii fortepianu")
+    find("system breaks in the piano part")      # or the same request in Polish
     -> verbs with their ways (offline / live, status, ready command) and which way to take,
        capabilities and recipes not attached to a verb,
        options from the options atlas (path, label, what it changes) when the atlas folder is configured.
@@ -33,7 +33,7 @@ def _match(q, h):
         return 1.0
     n = 5 if min(len(q), len(h)) >= 5 else 4
     if len(q) >= 4 and len(h) >= 4 and q[:n] == h[:n]:
-        return 0.8                       # same stem: łamanie / łamania, system / systemów
+        return 0.8                       # same stem: break / breaks (also Polish case endings)
     if len(q) >= 3 and (h.startswith(q) or q.startswith(h)) and min(len(q), len(h)) >= 3:
         return 0.6
     return 0.0

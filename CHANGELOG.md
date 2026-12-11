@@ -5,6 +5,11 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `apply PLAN.json PROJECT` (MCP `apply_plan`): make a project match a plan (rehearsal-mark suffixes, system and
+  frame breaks, layout/engraving/notation options, page size, Project Info, chord settings). Only what differs is
+  changed, in the next `_kNN` version; that file is read back and items still different are reported as failed and
+  written to the problem list (`problems.py`: `<share>/../problems/inbox/<host>.jsonl`). A second run changes
+  nothing. Other verbs in `steps` are listed with how to run them.
 - `find` (CLI and MCP): one search, in English or Polish, over verbs, capabilities, recipes, plugins and the
   options atlas. Verbs (`verbs.py`) name a task and its two ways, offline (file) and live (Dorico), with
   `choose_way` picking one for the project's state in Dorico (a file edit is never chosen while the project is

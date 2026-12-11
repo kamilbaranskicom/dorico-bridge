@@ -154,6 +154,11 @@ VERBS = [
     V("project.notes", "Notes of an instrument with bar:beat positions", ["notes", "nuty", "pitches", "wysokości"],
       {"instrument": "", "bars": ""}, "file.notes", None, "read only",
       "dorico-bridge notes PROJECT --instrument Flute --bars 1-8"),
+    V("project.apply_plan", "Make a project match a plan (what should be where), changing only what differs, then "
+      "check the saved file", ["plan", "apply", "zastosuj plan", "stan docelowy", "uporządkuj", "porządek"],
+      {"plan": "JSON: marks, breaks, layout_options, options, page_size, project_info, chords, steps"},
+      "file.apply", None, "built in: the new version is read back; remaining differences are listed as failed",
+      "dorico-bridge apply PLAN.json PROJECT [--out OUT] [--dry-run]"),
     V("project.diff", "What changed between two versions of a project", ["diff", "compare versions", "porównaj wersje",
       "co się zmieniło"], {"before": "", "after": ""}, "file.tree.diff", None, "read only",
       "dorico-bridge diff BEFORE AFTER"),

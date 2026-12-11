@@ -519,6 +519,21 @@ def find(query: str, state: str = "unknown", limit: int = 8) -> str:
 
 
 @mcp.tool()
+def apply_plan(plan: dict, path: str, out_path: str = "", dry_run: bool = False) -> str:
+    """
+    Make the project at `path` match `plan`, changing only what differs, in a new file (default: next _kNN
+    version; never the input). The new file is read back: items still different are returned as failed and go to
+    the problem list. Plan keys: marks {bar: suffix}, breaks {layout: [bars] | {system: [...], frame: [...]}},
+    layout_options {layout|'*': {path: value}}, options {engraving|notation: {path: value}},
+    page_size {layout: 'A3' | 'A4 landscape'}, project_info {field: value}, flow_info {flow: {field: value}},
+    chords {erase_background, show: [players], hide: [players]}, steps [{verb, note}] (other verbs: listed with
+    how to run them). Use dry_run to see what would change.
+    """
+    from . import apply as AP
+    return json.dumps(AP.apply(plan, path, out=out_path or None, dry_run=dry_run), ensure_ascii=False, default=str)
+
+
+@mcp.tool()
 def choose_way(verb_id: str, state: str = "unknown") -> str:
     """
     For a verb id from `find` (e.g. breaks.system), which way to take — offline file edit or live in Dorico — for

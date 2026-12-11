@@ -111,6 +111,10 @@ BUILTIN = [
       "file", "implemented", "6.2.31-6.2.40", ["LIB-3", "LIB-5", "LIB-6"], "entities.copy_entities"),
     C("file.library.check_references", "Find references to user-made library entities a project does not store",
       "file", "implemented", "6.1.10-6.2.40", ["LIB-5"], "entities.check_references"),
+    C("file.apply", "Bring a project to a planned state (marks, breaks, layout/engraving/notation options, page "
+      "size, Project Info, chord settings): only what differs, saved as the next version and read back; what still "
+      "differs is reported (and sent to the problem list)", "file", "implemented", "6.2.40",
+      ["MARK-1", "BRK-1", "LAY-3", "LAY-4", "INFO-1", "CHORD-2", "PLY-2"], "apply.apply"),
     # ------------------------------------------------------------------ live
     C("live.open", "Open a project (answers 'older version' and activation prompts)", "live", "verified", "6.2.40", [], "live.Hammerspoon.open"),
     C("live.close_all", "Close projects (optionally discarding changes)", "live", "verified", "6.2.40", [], "live.Hammerspoon.close_all"),

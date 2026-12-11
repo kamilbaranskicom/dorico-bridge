@@ -36,6 +36,7 @@ verified way; check the result as the verb says.
 | `players.copy` | Copy a player with its music from another project | `file.players.copy` (recipe) | — | file: notes of the player in the copy |
 | `players.rename` | Rename a player or instrument | `file.players.rename` (recipe) | `recipe.live_rename_player` (implemented) | file: player names |
 | `popover.enter` | Enter a marking through a popover (dynamics, tempo, meter, key, clef, chord...) | — | `recipe.live_popover_entry` (implemented) | file: the new item in the saved copy; on a mismatch queue a targeted experiment, do not try variants blindly |
+| `project.apply_plan` | Make a project match a plan (what should be where), changing only what differs, then check the saved file | `file.apply` (implemented) | — | built in: the new version is read back; remaining differences are listed as failed |
 | `project.diff` | What changed between two versions of a project | `file.tree.diff` (implemented) | — | read only |
 | `project.notes` | Notes of an instrument with bar:beat positions | `file.notes` (verified) | — | read only |
 | `project.summary` | Players, instruments, bars, time signatures, rehearsal marks | `file.summary` (verified) | — | read only |
@@ -49,6 +50,7 @@ verified way; check the result as the verb says.
 
 | Id | Layer | Status | Tested | What |
 |---|---|---|---|---|
+| `file.apply` | file | implemented | 6.2.40 | Bring a project to a planned state (marks, breaks, layout/engraving/notation options, page size, Project Info, chord settings): only what differs, saved as the next version and read back; what still differs is reported (and sent to the problem list) |
 | `file.bars` | file | verified | 6.2.31-6.2.40 | Displayed bar labels incl. bar-number changes and subordinate numbers (0a) |
 | `file.breaks.add` | file | verified | 6.2.31-6.2.40 | System/frame breaks at displayed bars in one layout (incl. wait_for_next / kWaitForSystemBreak) |
 | `file.check` | file | verified | 6.1.10-6.2.40 | Parse + byte-identical round trip of both .dtn members |

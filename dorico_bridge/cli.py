@@ -42,6 +42,8 @@ dorico-bridge command line.
     dorico-bridge diff     BEFORE AFTER [--member scorelibrary.dtn]   what changed in the tree
     dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned] [--scope public|private]
                            [--markdown] [--plugins]
+    dorico-bridge apply    PLAN.json PROJECT [--out OUT] [--dry-run] [--json]
+                           change only what differs from the plan, save the next version, read it back
     dorico-bridge find     TEXT... [--state closed|open-saved|open-unsaved|user-working] [--json]
                            what can do this task, offline and live, and which way to take (start here)
 
@@ -259,6 +261,10 @@ def main(argv=None):
                    help="CAPABILITIES.md: verbs with their offline/live ways, then all capabilities")
     s.add_argument("--plugins", action="store_true", help="list loaded plugins and their errors")
     s.add_argument("--add-plugin", metavar="PATH", help="remember a plugin file or folder (discover.json 'plugins')")
+    s = sub.add_parser("apply", description="Make a project match a plan (JSON): only what differs is changed, in "
+                       "the next version (_kNN+1); the new file is read back and remaining differences are reported")
+    s.add_argument("plan"); s.add_argument("project"); s.add_argument("--out"); s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("find", description="Search verbs, capabilities, recipes, plugins and the options atlas for a "
                        "task described in words (English or Polish); says which way to take")
     s.add_argument("query", nargs="+"); s.add_argument("--state", default="unknown",
@@ -712,6 +718,12 @@ def main(argv=None):
         _discover(a)
     elif a.cmd in ("atlas", "dashboard"):
         raise SystemExit("`%s` moved to dorico-lab: python -m dorico_lab.cli %s ..." % (a.cmd, a.cmd))
+    elif a.cmd == "apply":
+        from . import apply as AP
+        res = AP.apply(a.plan, a.project, out=a.out, dry_run=a.dry_run)
+        print(json.dumps(res, indent=1, ensure_ascii=False, default=str) if a.json else AP.format_text(res))
+        if res["failed"]:
+            raise SystemExit(1)
     elif a.cmd == "find":
         from .find import find, format_text
         res = find(" ".join(a.query), state=a.state, limit=a.limit, atlas=not a.no_atlas)

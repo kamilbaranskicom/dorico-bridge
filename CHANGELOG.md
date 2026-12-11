@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Opening a project answers "This project uses the factory playback template ..." (template not installed on
+  this computer) with "Use Auto Playback Template"; it stopped the roundtrip job on a Mac without HSO.
 - README: plans (`apply` and its JSON keys), `roundtrip`, the problem list, the Hammerspoon Console and
   "Find a tool for a task…", reloading after an update; MCP tools start with `find` and `apply_plan`.
 - Hammerspoon: `axapp()` is nil while Dorico is not running (it raised, so `projects()` and `roundtrip` failed

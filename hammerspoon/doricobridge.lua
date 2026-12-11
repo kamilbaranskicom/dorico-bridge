@@ -248,6 +248,7 @@ M.openAnswers = {
   { text = "automatically updated", button = "OK" },    -- Dorico 5.x -> 6.x automatic project update notice
   { text = "missing fonts", button = "OK" },            -- missing fonts on this host (keep project references)
   { text = "playback template", button = "Continue" },  -- missing third-party playback template (keep project as is)
+  { text = "factory playback template", button = "Use Auto Playback Template" },  -- factory template (e.g. HSO) not installed here
   { text = "future application", button = "OK" },       -- VST plugin (e.g. Kontakt) needs a newer version
   { text = "newer version", button = "OK" },            -- VST plugin patch created by a newer version
   { text = "kontakt", button = "OK" },                  -- Kontakt warning dialog during startup or project load

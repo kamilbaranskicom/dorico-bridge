@@ -5,6 +5,12 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+## 0.4.0 (2026-12-11)
+
+One entry point for agents and people: `find` (which tool, offline or live), plans with `apply`, `roundtrip` checks
+that Dorico keeps file edits, private plugins, a problem list, and a Hammerspoon Console that logs what the bridge
+does in Dorico.
+
 - Hammerspoon menu: test-queue and cluster entries only when `labpath` is set in discover.json; the dashboard link
   comes from `dashboard_url` (no address in the code); Reload Hammerspoon is in the main menu.
 - CLI: the `atlas` and `dashboard` placeholders are gone from `--help` (they only pointed elsewhere).

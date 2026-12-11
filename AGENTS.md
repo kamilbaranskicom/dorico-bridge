@@ -42,8 +42,13 @@ in `KNOWLEDGE.md` (ids `LIVE-n`). Read both before changing anything that touche
 
 ## Common tasks
 
+- Any task on a project → first `python3 -m dorico_bridge.cli find "the task in words"` (MCP `find`). It
+  returns the verb, its offline and live ways with status and a ready command, which way to take for the
+  project's state, and how to check the result. Use what it finds before driving Dorico by keys or
+  screenshots; if you still go down to clicking, say why. `CAPABILITIES.md` is the full list (regenerate with
+  `caps --markdown --scope public` when you add a verb or capability; a test checks it).
 - "What can the bridge do?" → `python3 -m dorico_bridge.cli caps` (add `--status recipe` for known but
-  not yet wrapped abilities).
+  not yet wrapped abilities; `--plugins` for private plugins on this computer).
 - Do something for the user → skill `dorico-task`.
 - Teach the bridge a new Dorico feature → skill `learn-dorico-feature`.
 - Share what was learned → skill `contribute`. After every `learn end`, and when a new capability or

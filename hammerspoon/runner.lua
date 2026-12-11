@@ -582,9 +582,10 @@ local lastReady = nil
 local function pollDashboard()
   local r = readyOn()                       -- switched from the dashboard or the CLI: redraw the 🧪 mark
   if r ~= lastReady then lastReady = r; show(lastState, lastWithout) end
-  -- _reload.req: new hammerspoon/ files (dorico-lab updater, dashboard "Update & Continue"); only between jobs
+  -- _reload.req: new hammerspoon/ files (dorico-lab updater, dashboard "Update & Continue"); only between jobs and
+  -- when no agent or test holds the Dorico reservation (a long run makes many jobs; reloading between them broke it)
   local reloadReq = base .. "/_reload.req"
-  if hs.fs.attributes(reloadReq) and not busy then
+  if hs.fs.attributes(reloadReq) and not busy and not lease() then   -- not inside a reserved run either
     os.remove(reloadReq)
     print(os.date("%H:%M:%S") .. " dorico-bridge: reload requested (new runner files), reloading Hammerspoon")
     hs.timer.doAfter(0.5, hs.reload)

@@ -5,6 +5,9 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Runner: while Ready for testing is on and no job runs, it answers Dorico's crash and start-up dialogs every 15 s
+  ("Send Crash Reports": Don't Send; "An essential component used by Dorico for playback": OK; audio engine "taking
+  longer": Continue to Wait). After a crash on 11.12.2026 they stopped the next queue job from opening its copy.
 - `file.rehearsal.add` and `file.barlines.set` are `verified`: the first `roundtrip` (F10, test queue) showed Dorico
   keeps new rehearsal marks and double/thick/final barlines written offline after open + save.
 - `roundtrip` works in a new subfolder of `--work` per run (a second run stopped on the first run's `_k01` copy).

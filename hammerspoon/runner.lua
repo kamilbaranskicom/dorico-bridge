@@ -658,6 +658,41 @@ hs.timer.doAfter(5, ensureWatcher)
 if DORICO_BRIDGE_DASH_TIMER then DORICO_BRIDGE_DASH_TIMER:stop() end
 DORICO_BRIDGE_DASH_TIMER = hs.timer.doEvery(3, pollDashboard)
 
+-- A test computer (Ready for testing on) left alone: after a crash Dorico starts with dialogs nobody answers, and
+-- the next queue job cannot open its copy (11.12.2026: "An essential component used by Dorico for playback",
+-- then "Send Crash Reports to Steinberg"). Every 15 s, while no job runs, answer only these harmless dialogs.
+local IDLE_ANSWERS = {
+  { text = "crash reports", button = "Don't Send" },
+  { text = "essential component", button = "OK" },
+  { text = "audio engine is taking longer", button = "Continue to Wait" },
+}
+local here = (debug.getinfo(1, "S").source or ""):match("^@(.*)/[^/]*$")
+DORICO_BRIDGE_IDLE_DB = nil                                    -- loaded again after a reload (new files)
+local function answerIdleDialogs()
+  if busy or DORICO_BRIDGE_PAUSED or not here or not readyOn() then return end
+  local ok, err = pcall(function()
+    DORICO_BRIDGE_IDLE_DB = DORICO_BRIDGE_IDLE_DB or dofile(here .. "/doricobridge.lua")
+    local DB = DORICO_BRIDGE_IDLE_DB
+    if not DB.app() then return end
+    for _, d in ipairs(DB.dialogs()) do
+      local low = (d.text or ""):lower()
+      for _, r in ipairs(IDLE_ANSWERS) do
+        local has = false
+        for _, b in ipairs(d.buttons or {}) do if b == r.button then has = true end end
+        if has and low:find(r.text, 1, true) then
+          DB.press(DB.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
+          print(os.date("%H:%M:%S") .. " dorico-bridge: idle, Ready for testing: answered \"" ..
+                (d.text or ""):sub(1, 60) .. "\" with " .. r.button)
+          break
+        end
+      end
+    end
+  end)
+  if not ok then print(os.date("%H:%M:%S") .. " dorico-bridge: idle dialog check failed: " .. tostring(err)) end
+end
+if DORICO_BRIDGE_IDLE_TIMER then DORICO_BRIDGE_IDLE_TIMER:stop() end
+DORICO_BRIDGE_IDLE_TIMER = hs.timer.doEvery(15, answerIdleDialogs)
+
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end
 DORICO_BRIDGE_TIMER = hs.timer.doEvery(1, tick)
 show(DORICO_BRIDGE_PAUSED and "paused" or "idle")

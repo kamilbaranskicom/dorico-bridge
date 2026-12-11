@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `roundtrip` waits (up to 90 s) while the Hammerspoon runner is busy instead of failing with TIMEOUT on its first
+  call; this happened every time the job preempted another queue job.
 - Opening a project answers "This project uses the factory playback template ..." (template not installed on
   this computer) with "Use Auto Playback Template"; it stopped the roundtrip job on a Mac without HSO.
 - README: plans (`apply` and its JSON keys), `roundtrip`, the problem list, the Hammerspoon Console and

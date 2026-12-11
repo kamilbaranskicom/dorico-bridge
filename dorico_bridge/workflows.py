@@ -333,6 +333,18 @@ def export_pdfs(hs, source_local, dest_local, dest_mac, layouts=None):
     return {"ok": ok and text.startswith("done"), "pdfs": pdfs, "dest": dest_local, "log": text.strip()[:300]}
 
 
+def _projects_when_ready(hs, tries=9, wait=10):
+    """hs.projects(), waiting while the Hammerspoon runner is busy: right after a queue job is preempted the runner
+    may still be closing its work copies or reloading, and the first calls time out."""
+    for i in range(tries):
+        try:
+            return hs.projects()
+        except RuntimeError as e:
+            if "TIMEOUT" not in str(e) or i == tries - 1:
+                raise
+            time.sleep(wait)
+
+
 def roundtrip(hs, plan, fixture_local, work_local, work_mac=None, report_problems=True):
     """
     Does Dorico keep a file edit? Apply `plan` offline to a copy of `fixture_local` in `work_local`, open the
@@ -341,8 +353,9 @@ def roundtrip(hs, plan, fixture_local, work_local, work_mac=None, report_problem
     Returns {"ok", "applied", "kept", "lost", "out", "log"}.
     """
     from . import apply as AP
-    if hs.projects():
-        return {"ok": False, "error": "close the open project first (%s)" % ", ".join(hs.projects())}
+    open_now = _projects_when_ready(hs)
+    if open_now:
+        return {"ok": False, "error": "close the open project first (%s)" % ", ".join(open_now)}
     os.makedirs(work_local, exist_ok=True)
     base = os.path.splitext(os.path.basename(fixture_local))[0]
     src = os.path.join(work_local, "rt-%s_k00.dorico" % base)

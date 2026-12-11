@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Hammerspoon menu: "Find a tool for a task…" asks what to do and opens the `find` answer as a text file
+  (`~/.dorico-bridge/find-last.txt`). Needs a Hammerspoon reload.
 - `apply PLAN.json PROJECT` (MCP `apply_plan`): make a project match a plan (rehearsal-mark suffixes, system and
   frame breaks, layout/engraving/notation options, page size, Project Info, chord settings). Only what differs is
   changed, in the next `_kNN` version; that file is read back and items still different are reported as failed and

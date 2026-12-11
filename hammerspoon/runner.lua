@@ -347,6 +347,41 @@ local function dashWww()
   return nil
 end
 
+-- "Find a tool for a task...": dorico-bridge find (verbs with their offline/live ways, plugins, options atlas);
+-- the answer opens as a text file (~/.dorico-bridge/find-last.txt).
+local findTask = nil
+local function findTool()
+  local c = dConf()
+  if not (c.python and c.pythonpath) then
+    hs.alert.show("dorico-bridge: python path missing in discover.json", 3)
+    return
+  end
+  hs.focus()
+  local button, text = hs.dialog.textPrompt("dorico-bridge: find a tool",
+    "What do you want to do? (English or Polish, e.g. \"system breaks in the piano part\")", "", "Find", "Cancel")
+  if button ~= "Find" or not text or text == "" then return end
+  local env = {}
+  for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
+  env.PYTHONPATH = c.pythonpath
+  env.PATH = c.path or env.PATH
+  local outPath = dDir .. "/find-last.txt"
+  findTask = hs.task.new(c.python, function(code, stdOut, stdErr)
+    findTask = nil
+    local f = io.open(outPath, "w")
+    if f then
+      f:write("dorico-bridge find: " .. text .. "\n\n" .. (stdOut or "") .. ((stdErr and stdErr ~= "") and ("\n" .. stdErr) or ""))
+      f:close()
+      hs.open(outPath)
+    else
+      hs.alert.show("dorico-bridge find failed (" .. tostring(code) .. ")", 3)
+    end
+  end, { "-m", "dorico_bridge.cli", "find", text })
+  if findTask then
+    findTask:setEnvironment(env)
+    findTask:start()
+  end
+end
+
 local function runDashboardCli(args, label)
   local c = dConf()
   if not (c.python and c.pythonpath) then
@@ -402,6 +437,7 @@ if DORICO_BRIDGE_MENU then
           or "Dorico is not reserved by an agent", disabled = true },
       l and { title = "Release the reservation", fn = function()
           os.remove(leasePath); hs.alert.show("dorico-bridge: reservation released", 1.5) end } or { title = "-" },
+      { title = "Find a tool for a task…", fn = findTool },
       { title = "Ready for testing (a test queue may use Dorico here)", checked = readyOn(), fn = function()
           local on = not readyOn()
           setReady(on)

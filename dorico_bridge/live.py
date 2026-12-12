@@ -227,6 +227,7 @@ class Hammerspoon:
 
     def __init__(self, base, mac_base=None, module=None, dorico_script=None, timeout=170, owner=None):
         self.base, self.timeout = base, timeout
+        self.interruptions = 0     # jobs during which the user worked in another app (runner: "[interrupted: ...]")
         self.dorico_script = dorico_script
         self.mac_base = mac_base or base
         self.module = module or self.mac_base.rstrip("/") + "/doricobridge.lua"
@@ -316,7 +317,8 @@ class Hammerspoon:
         return _Session()
 
     def state(self):
-        """'idle', 'busy', 'paused' (menu-bar switch of the runner) or 'unknown'."""
+        """'idle', 'busy', 'paused' (menu-bar switch of the runner), 'away' (a job waits while the user works in
+        another app) or 'unknown'."""
         try:
             with open(os.path.join(self.base, "out", "_state.txt")) as f:
                 return f.read().strip() or "unknown"
@@ -350,7 +352,11 @@ class Hammerspoon:
             if os.path.exists(out):
                 time.sleep(0.3)
                 text = open(out).read()
+                if "[interrupted:" in text.split("\n", 1)[0]:
+                    self.interruptions += 1
                 return text.startswith("OK"), text.split("\n", 1)[1] if "\n" in text else text
+            if self.state() == "away":       # the job waits while the user works in another app: no timeout
+                t_end = max(t_end, time.time() + 30)
             time.sleep(0.5)
         if self.state() == "paused":
             return False, "PAUSED while waiting: job %s is queued and will run when the user resumes" % name

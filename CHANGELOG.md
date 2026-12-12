@@ -5,6 +5,11 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Runner: you can step in while a job works. Bring another app to the front and the job waits (menu bar 🎼💤) before
+  its next keystroke, click or activation of Dorico, so nothing is typed into your app; it goes on when Dorico is in
+  front again or keyboard and mouse have been idle for `user_away_resume_seconds` (config.json, default 20), and then
+  brings Dorico back itself. The answer's first line gets `[interrupted: <app> <s> s]`; `Hammerspoon.run` waits
+  without a timeout meanwhile and counts these in `Hammerspoon.interruptions`, so a test can repeat the trial.
 - Runner: the timer that starts a job is kept referenced, and a runner that is "busy" with no job for 15 s goes
   back to idle. An unreferenced timer could be garbage-collected before it fired: the job never started and the
   runner stayed busy for good, so every later job (and the test queue's checks) timed out.

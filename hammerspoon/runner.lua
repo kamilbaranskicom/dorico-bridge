@@ -100,11 +100,13 @@ local function show(state, withoutDorico)
     DORICO_BRIDGE_MENU:setTooltip("dorico-bridge: running a job that does not use Dorico")
     return
   end
-  DORICO_BRIDGE_MENU:setTitle((({ idle = "🎼", busy = "🎼●", paused = "🎼⏸" })[state] or "🎼") .. mark)
+  DORICO_BRIDGE_MENU:setTitle((({ idle = "🎼", busy = "🎼●", paused = "🎼⏸", away = "🎼💤" })[state] or "🎼") .. mark)
   DORICO_BRIDGE_MENU:setTooltip(({
     idle = "dorico-bridge: waiting (click to pause)",
     busy = "dorico-bridge: WORKING in Dorico - do not touch keyboard or mouse",
-    paused = "dorico-bridge: PAUSED (click to resume)" })[state] .. (discoverOn and discoverNow ~= "" and ("\nNow: " .. discoverNow) or ""))
+    paused = "dorico-bridge: PAUSED (click to resume)",
+    away = "dorico-bridge: job waits - you are using another app (continues when you go back to Dorico or leave the\n"
+      .. "keyboard and mouse alone for a moment)" })[state] .. (discoverOn and discoverNow ~= "" and ("\nNow: " .. discoverNow) or ""))
 end
 
 local function header(path)
@@ -572,6 +574,59 @@ if DORICO_BRIDGE_MENU then
   end)
 end
 
+-- Stepping in (12.12.2026): bring another app to the front while a Dorico job runs, and the job waits before its
+-- next keystroke, click or activation of Dorico, so nothing is typed into your app. It goes on when Dorico is in
+-- front again, or when keyboard and mouse have been idle for config.json "user_away_resume_seconds" (default 20;
+-- then it brings Dorico back itself). The job's answer gets "[interrupted: ...]" on its first line, so a test can
+-- repeat that trial. The bridge never takes the front from an app you touched in the last few seconds.
+DORICO_BRIDGE_JOB_DORICO, DORICO_BRIDGE_JOB_INTERRUPTED = false, nil
+local function resumeIdle() return tonumber(cfg().user_away_resume_seconds) or 20 end
+local function doricoInFront()
+  local f = hs.application.frontmostApplication()
+  if not f then return true end
+  local n, b = f:name() or "", f:bundleID() or ""
+  return n:match("^Dorico") ~= nil or b == "org.hammerspoon.Hammerspoon"
+end
+local function userElsewhere()
+  if not inJob() or not DORICO_BRIDGE_JOB_DORICO or doricoInFront() then return false end
+  return hs.host.idleTime() < resumeIdle()
+end
+local function waitForUser()
+  if not userElsewhere() then return end
+  local f = hs.application.frontmostApplication()
+  local who, t0 = f and f:name() or "?", os.time()
+  print(os.date("%H:%M:%S") .. " dorico-bridge: you are in " .. who .. " - the job waits")
+  show("away")
+  while userElsewhere() do jobWait(1) end
+  local secs = os.time() - t0
+  DORICO_BRIDGE_JOB_INTERRUPTED = (DORICO_BRIDGE_JOB_INTERRUPTED and (DORICO_BRIDGE_JOB_INTERRUPTED .. ", ") or "")
+    .. who .. " " .. secs .. " s"
+  print(os.date("%H:%M:%S") .. string.format(" dorico-bridge: going on after %d s", secs))
+  show("busy", false)
+end
+local appMT = hs.getObjectMetatable("hs.application")
+DORICO_BRIDGE_ORIG_ACTIVATE = DORICO_BRIDGE_ORIG_ACTIVATE or appMT.activate
+local origActivate = DORICO_BRIDGE_ORIG_ACTIVATE
+appMT.activate = function(self, ...)
+  if inJob() and ((self:name() or ""):match("^Dorico")) then waitForUser() end
+  return origActivate(self, ...)
+end
+-- before synthetic input in a job: wait for the user, then make sure the input goes to Dorico
+local function beforeInput()
+  if not inJob() or not DORICO_BRIDGE_JOB_DORICO then return end
+  waitForUser()
+  if not doricoInFront() then
+    local a = hs.application.get("com.steinberg.dorico6")
+    if a then origActivate(a); jobWait(0.4) end
+  end
+end
+DORICO_BRIDGE_ORIG_EVENTTAP = DORICO_BRIDGE_ORIG_EVENTTAP or {}
+for _, fname in ipairs({ "keyStroke", "keyStrokes", "leftClick", "rightClick", "middleClick" }) do
+  local orig = DORICO_BRIDGE_ORIG_EVENTTAP[fname] or hs.eventtap[fname]
+  DORICO_BRIDGE_ORIG_EVENTTAP[fname] = orig
+  if orig then hs.eventtap[fname] = function(...) beforeInput(); return orig(...) end end
+end
+
 -- the job itself; runs inside the job's coroutine (see above), `done` is called once at the end
 local function run1(n, done)
   -- modules to load fresh for every job (e.g. a module you are editing): DORICO_BRIDGE_FRESH_MODULES = {"name"}
@@ -587,6 +642,7 @@ local function run1(n, done)
     return done()
   end
   write("_running", n .. "\n")                     -- if Hammerspoon stops now, the job is not run twice
+  DORICO_BRIDGE_JOB_DORICO, DORICO_BRIDGE_JOB_INTERRUPTED = not withoutDorico, nil
   if not DORICO_BRIDGE_QUIET then
     print(os.date("%H:%M:%S") .. " ▶ job " .. name .. " from " .. tostring(owner or "?") ..
       (withoutDorico and " (no Dorico)" or ""))
@@ -599,7 +655,10 @@ local function run1(n, done)
   end
   os.rename(path, jobs .. "/done/" .. n)
   os.remove(out .. "/_running.txt")
-  write(name, (ok and "OK" or "ERROR") .. string.format(" (%.1f s)\n", hs.timer.secondsSinceEpoch() - t0) .. tostring(res) .. "\n")
+  local stepped = DORICO_BRIDGE_JOB_INTERRUPTED and (" [interrupted: " .. DORICO_BRIDGE_JOB_INTERRUPTED .. "]") or ""
+  DORICO_BRIDGE_JOB_DORICO, DORICO_BRIDGE_JOB_INTERRUPTED = false, nil
+  write(name, (ok and "OK" or "ERROR") .. string.format(" (%.1f s)", hs.timer.secondsSinceEpoch() - t0) .. stepped
+    .. "\n" .. tostring(res) .. "\n")
   done()
 end
 

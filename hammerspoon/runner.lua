@@ -627,8 +627,16 @@ local function run(n)
   resumeJob(co)                                    -- runs until the job's first wait, then continues from timers
 end
 
+local busySince = 0
 local function tick()
-  if busy or DORICO_BRIDGE_PAUSED then return end
+  if busy then
+    -- safety net: "busy" with no job coroutine for 15 s means the start was lost (never stay busy forever)
+    if DORICO_BRIDGE_JOB_CO ~= nil or os.time() - busySince < 15 then return end
+    print(os.date("%H:%M:%S") .. " dorico-bridge: runner was busy without a job, back to idle")
+    busy = false
+    show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
+  end
+  if DORICO_BRIDGE_PAUSED then return end
   local names = {}
   local ok, iter, dir = pcall(hs.fs.dir, jobs)
   if not ok then return end
@@ -636,10 +644,13 @@ local function tick()
   table.sort(names)
   if not names[1] then return end
   busy = true
+  busySince = os.time()
   local n = names[1]
   local _, withoutDorico = header(jobs .. "/" .. n)
   show("busy", withoutDorico)
-  hs.timer.doAfter(0.3, function() run(n) end)   -- let the menu bar redraw before the job starts
+  -- let the menu bar redraw before the job starts; the timer is kept referenced (an unreferenced hs.timer can be
+  -- garbage-collected before it fires: the job never started and the runner stayed "busy", Mac #2 12.12.2026)
+  DORICO_BRIDGE_START_TIMER = hs.timer.doAfter(0.3, function() DORICO_BRIDGE_START_TIMER = nil; run(n) end)
 end
 
 -- A job that was running when Hammerspoon stopped (quit, crash, reload during a job) is not run again: it may

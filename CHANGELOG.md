@@ -5,6 +5,9 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Runner: the timer that starts a job is kept referenced, and a runner that is "busy" with no job for 15 s goes
+  back to idle. An unreferenced timer could be garbage-collected before it fired: the job never started and the
+  runner stayed busy for good, so every later job (and the test queue's checks) timed out.
 - Runner: jobs run as coroutines. Every wait inside a job (`DB.sleep`, `hs.timer.usleep`, `hs.execute`) hands
   control back to Hammerspoon, so the menu bar (pause, release, Ready, Restart Dorico) answers while a job works;
   before, a long job or a hanging Dorico froze the menu until it ended.

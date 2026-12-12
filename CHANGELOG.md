@@ -5,6 +5,83 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Runner: jobs run as coroutines. Every wait inside a job (`DB.sleep`, `hs.timer.usleep`, `hs.execute`) hands
+  control back to Hammerspoon, so the menu bar (pause, release, Ready, Restart Dorico) answers while a job works;
+  before, a long job or a hanging Dorico froze the menu until it ended.
+- Accessibility calls wait at most 3 s (`DB.axTimeout`; macOS default 6 s per call), so a hanging Dorico no longer
+  stalls Hammerspoon for minutes.
+- Open projects are limited: `DB.open` and `DB.newProject` close the oldest work copies (exp-*, atlas/fixture copies,
+  projects the bridge created from the Hub, config.json `disposable_patterns`) so that at most `max_open_projects`
+  (config.json, default 2) are open. The user's projects are never closed.
+- Guard on test computers (only while Ready for testing is on), every 20 s: a Dorico that does not answer for
+  `hang_restart_seconds` (default 120) with only work copies open is quit and started again (with a project of the
+  user's open it only warns); work copies over the limit are closed; with nothing running, leftover work copies are
+  closed after `idle_close_seconds` (default 120). State in `out/_guard.json`, actions in `out/_guard.log`. The menu
+  shows how many projects are open and has "Close test copies now" and "Restart Dorico now".
+- `live guard`, `live tidy [KEEP]`, `live restart-dorico [force]` (Python: `Hammerspoon.guard()`, `tidy()`,
+  `restart_dorico()`) for test schedulers: tidy before and after every test.
+
+## 0.4.0 (2026-12-11)
+
+One entry point for agents and people: `find` (which tool, offline or live), plans with `apply`, `roundtrip` checks
+that Dorico keeps file edits, private plugins, a problem list, and a Hammerspoon Console that logs what the bridge
+does in Dorico.
+
+- Hammerspoon menu: test-queue and cluster entries only when `labpath` is set in discover.json; the dashboard link
+  comes from `dashboard_url` (no address in the code); Reload Hammerspoon is in the main menu.
+- CLI: the `atlas` and `dashboard` placeholders are gone from `--help` (they only pointed elsewhere).
+- README: the options atlas is optional and not published; the problem list is only recorded by the bridge.
+- Runner: while Ready for testing is on and no job runs, it answers Dorico's crash and start-up dialogs every 15 s
+  ("Send Crash Reports": Don't Send; "An essential component used by Dorico for playback": OK; audio engine "taking
+  longer": Continue to Wait). After a crash on 11.12.2026 they stopped the next queue job from opening its copy.
+- `file.rehearsal.add` and `file.barlines.set` are `verified`: the first `roundtrip` (F10, test queue) showed Dorico
+  keeps new rehearsal marks and double/thick/final barlines written offline after open + save.
+- `roundtrip` works in a new subfolder of `--work` per run (a second run stopped on the first run's `_k01` copy).
+- `roundtrip` waits (up to 90 s) while the Hammerspoon runner is busy instead of failing with TIMEOUT on its first
+  call; this happened every time the job preempted another queue job.
+- Opening a project answers "This project uses the factory playback template ..." (template not installed on
+  this computer) with "Use Auto Playback Template"; it stopped the roundtrip job on a Mac without HSO.
+- README: plans (`apply` and its JSON keys), `roundtrip`, the problem list, the Hammerspoon Console and
+  "Find a tool for a task…", reloading after an update; MCP tools start with `find` and `apply_plan`.
+- Hammerspoon: `axapp()` is nil while Dorico is not running (it raised, so `projects()` and `roundtrip` failed
+  before Dorico was started).
+- Runner keeps dorico-lab's `dashboard watch` running (checked every minute; started when missing, e.g. after a
+  reboot or after it restarted itself with new code). `"watch": false` in discover.json turns this off.
+- Runner: `<bridge folder>/_reload.req` (dorico-lab updater, dashboard "Update & Continue") reloads Hammerspoon,
+  now only between jobs.
+- Hammerspoon Console says what the bridge does in Dorico: every job (name, owner, result, time) and every call
+  that drives Dorico (commands, Lua, menus, open/save/close, dialogs and their controls, layouts, PDF export).
+  `DORICO_BRIDGE_QUIET = true` in init.lua turns it off. Missing JSON files (ready.json while Ready is off,
+  queue-now.json, ...) are no longer read, so LuaSkin stops logging "Error reading JSON from file" every second.
+- File edits: add rehearsal marks (`edit.add_rehearsal_mark`, MARK-1) and set barline types at bars
+  (`edit.set_barline`: reuses the bar's division, or copies the element in force with a hidden time signature,
+  BAR-1); readers `rehearsal_marks`, `barlines`. `apply` plans take `"marks"` (added if missing) and `"barlines"`.
+- `roundtrip PLAN FIXTURE --work DIR` (`workflows.roundtrip`, `tools/roundtrip_job.py` for the test queue): apply a
+  plan to a fixture copy, open and save it in Dorico, read it back; edits Dorico did not keep go to the problem list.
+- Hammerspoon menu: "Find a tool for a task…" asks what to do and opens the `find` answer as a text file
+  (`~/.dorico-bridge/find-last.txt`). Needs a Hammerspoon reload.
+- `apply PLAN.json PROJECT` (MCP `apply_plan`): make a project match a plan (rehearsal-mark suffixes, system and
+  frame breaks, layout/engraving/notation options, page size, Project Info, chord settings). Only what differs is
+  changed, in the next `_kNN` version; that file is read back and items still different are reported as failed and
+  written to the problem list (`problems.py`: `<share>/../problems/inbox/<host>.jsonl`). A second run changes
+  nothing. Other verbs in `steps` are listed with how to run them.
+- `find` (CLI and MCP): one search, in English or Polish, over verbs, capabilities, recipes, plugins and the
+  options atlas. Verbs (`verbs.py`) name a task and its two ways, offline (file) and live (Dorico), with
+  `choose_way` picking one for the project's state in Dorico (a file edit is never chosen while the project is
+  open with unsaved work). Recipes are now capabilities (`recipe.<name>`). Plugins (`plugins.py`: plugin folders,
+  discover.json `plugins`, entry point `dorico_bridge.capabilities`) add private capabilities and verbs; `caps
+  --plugins`, `--add-plugin`, `--scope`, `--markdown`. `CAPABILITIES.md` is generated and checked by a test.
+- Popovers: `apply_popover` replaces the text a popover already shows (Cmd+A, then typing; the chord popover on a
+  chord showed "C" and "C7sus4" became "CC7sus4") and checks the field before Return; a Create* value Dorico does
+  not take is answered kOK but leaves an empty popover open: it is now escaped and reported as `rejected`;
+  `NoteInput.CreateBarLine` takes `Definition` (e.g. `||`), not `Value`.
+- "Ready for testing": one switch per computer (`dorico-bridge ready on|off|status`, the Hammerspoon menu,
+  `~/.dorico-bridge/ready.json`) that says whether a test queue may use Dorico there now; off when not set. The
+  menu bar shows 🧪 while it is on, and the menu shows what a queue runs there (`queue-now.json`).
+- Experiments close options windows a command opens (Engrave > Chord Symbol Options stayed open in front of the
+  next tests): a dialog with no buttons found is looked at again after 1.5 s and closed if it is still there
+  (Cancel, Close, the window's close button, else Escape), and `Lab.after_command(late=1.0)` looks once more for
+  windows that open a moment after the command is in Dorico's log.
 - The options atlas runners, the cluster dashboard and the Ollama jobs moved to a separate (private) package,
   dorico-lab; `dorico-bridge atlas` and `dorico-bridge dashboard` now say where they went. What stays: `select`,
   `setup_ops`, `popovers.apply_popover`, `properties_atlas.set_property`, `atlas_catalog`, `recipes`, the new

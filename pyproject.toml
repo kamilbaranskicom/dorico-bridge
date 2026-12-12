@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dorico-bridge"
-version = "0.3.1"
+version = "0.4.0"
 description = "Read, analyse and edit Dorico projects, drive a running Dorico, and learn new Dorico features (CLI, library, MCP server)."
 readme = "README.md"
 license = { text = "MIT" }

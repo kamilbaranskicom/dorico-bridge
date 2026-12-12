@@ -13,6 +13,11 @@ Every capability has:
   tested    Dorico version(s)
   spec      dorico-file-format property ids the capability relies on
   entry     where it is implemented (module.function), or None for recipes
+  scope     public  - part of this repository
+            private - from a plugin on this computer (see plugins.py); never published
+
+Capabilities are the ways to do something. A *verb* (verbs.py) is the musical task itself and names up to two
+of them: one that edits the file (offline) and one that works in a running Dorico (live).
 
 `catalog()` returns the built-in list plus whatever the knowledge base has learned, so an agent sees
 new abilities as soon as they are discovered. Add an entry here when a recipe becomes a function.
@@ -30,6 +35,7 @@ class Capability:
     spec: list = field(default_factory=list)
     entry: str = None
     notes: str = ""
+    scope: str = "public"
 
 
 C = Capability
@@ -69,6 +75,12 @@ BUILTIN = [
       "file", "implemented", "6.2.40", ["CHORD-1", "CHORD-3"], "edit.chords_for_instruments",
       "structure learned from a demonstration ('input to one instrument only')"),
     C("file.rehearsal.suffix", "Set a rehearsal mark's custom suffix", "file", "verified", "6.2.31", ["MARK-1"], "edit.set_rehearsal_mark_suffix"),
+    C("file.rehearsal.add", "Add a rehearsal mark at a displayed bar (Dorico numbers it), with an optional suffix",
+      "file", "verified", "6.2.40", ["MARK-1"], "edit.add_rehearsal_mark",
+      "kept by Dorico after open + save: roundtrip on F10, 11.12.2026"),
+    C("file.barlines.set", "Barline type at the start of a displayed bar (double, thick, final, repeat...): reuses the "
+      "bar's division or copies the element in force with a hidden time signature", "file", "verified", "6.2.40",
+      ["BAR-1"], "edit.set_barline / barlines", "kept by Dorico after open + save: roundtrip on F10, 11.12.2026"),
     C("file.chords.visibility", "Chord-symbol visibility per player", "file", "verified", "6.2.31", ["PLY-2"], "edit.set_chord_symbols"),
     C("file.cues.add", "Cue regions (e.g. click track) in every part, octave and stem direction", "file", "recipe", "6.2.31-6.2.40",
       ["CUE-1", "CUE-2", "TIME-4"], None, "done with project scripts; not yet ported"),
@@ -105,7 +117,14 @@ BUILTIN = [
       "file", "implemented", "6.2.31-6.2.40", ["LIB-3", "LIB-5", "LIB-6"], "entities.copy_entities"),
     C("file.library.check_references", "Find references to user-made library entities a project does not store",
       "file", "implemented", "6.1.10-6.2.40", ["LIB-5"], "entities.check_references"),
+    C("file.apply", "Bring a project to a planned state (marks, breaks, layout/engraving/notation options, page "
+      "size, Project Info, chord settings): only what differs, saved as the next version and read back; what still "
+      "differs is reported (and sent to the problem list)", "file", "implemented", "6.2.40",
+      ["MARK-1", "BRK-1", "LAY-3", "LAY-4", "INFO-1", "CHORD-2", "PLY-2"], "apply.apply"),
     # ------------------------------------------------------------------ live
+    C("live.roundtrip", "Check file edits with Dorico: apply a plan to a fixture copy, open it in Dorico, save, read "
+      "back; items Dorico kept are accepted, the rest go to the problem list", "live", "implemented", "6.2.40", [],
+      "workflows.roundtrip"),
     C("live.open", "Open a project (answers 'older version' and activation prompts)", "live", "verified", "6.2.40", [], "live.Hammerspoon.open"),
     C("live.close_all", "Close projects (optionally discarding changes)", "live", "verified", "6.2.40", [], "live.Hammerspoon.close_all"),
     C("live.save", "File > Save", "live", "verified", "6.2.40", [], "live.Hammerspoon.save"),
@@ -159,8 +178,39 @@ BUILTIN = [
 ]
 
 
-def catalog(knowledge=None, layer=None, status=None):
-    items = [asdict(c) for c in BUILTIN]
+def recipe_capabilities():
+    """The curated recipes (recipes.py) as capabilities `recipe.<name>`, run with run_recipe(name, ...)."""
+    from .recipes import RECIPES
+    out = []
+    for r in RECIPES:
+        live = r.get("mode") == "live"
+        out.append(asdict(C("recipe." + r["name"], r["summary"], "live" if live else "file", "implemented",
+                            "6.2.40", [], "recipes.run_recipe('%s')" % r["name"],
+                            "passed the arranger exam on public fixtures" if r["name"] in EXAMINED else "")))
+    return out
+
+
+# recipes the arranger exam (dorico-lab, 10.12.2026: 30/30) ran on public fixtures
+EXAMINED = {"page_size", "bar_numbers", "hide_empty_staves", "multirests", "system_breaks", "first_system_indent",
+            "erase_chord_backgrounds", "simplify_chords", "chord_symbol_visibility", "set_engraving_option",
+            "set_layout_option", "shift_notes", "cap_velocities", "check_lyrics",
+            "edit_lyric_syllable", "range_audit", "live_select_and_property", "live_popover_entry", "live_set_option",
+            "live_new_flow", "live_new_layout", "live_export_pdf"}
+
+
+def catalog(knowledge=None, layer=None, status=None, plugins=True, scope=None):
+    """Everything the bridge can do here: built-in capabilities, recipes, plugin capabilities (private) and what
+    the knowledge base has learned. Filter by layer, status or scope."""
+    items = [asdict(c) for c in BUILTIN] + recipe_capabilities()
+    if plugins:
+        from . import plugins as PL
+        known = {i["id"] for i in items}
+        for c in PL.load()["capabilities"]:
+            if c["id"] in known:
+                continue
+            base = asdict(C(c["id"], c.get("title", c["id"]), c.get("layer", "file"), c.get("status", "implemented")))
+            base.update(c)
+            items.append(base)
     if knowledge is not None:
         for name in knowledge.dialogs():
             d = knowledge.dialog(name) or {}
@@ -170,4 +220,5 @@ def catalog(knowledge=None, layer=None, status=None):
         n = len(knowledge.load("commands.json", {}))
         if n:
             items.append(asdict(C("learned.commands", "%d Dorico command names known (find_commands)" % n, "live", "learned")))
-    return [i for i in items if (not layer or i["layer"] == layer) and (not status or i["status"] == status)]
+    return [i for i in items if (not layer or i["layer"] == layer) and (not status or i["status"] == status)
+            and (not scope or i.get("scope", "public") == scope)]

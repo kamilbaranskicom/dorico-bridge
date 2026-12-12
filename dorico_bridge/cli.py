@@ -4,6 +4,7 @@ dorico-bridge command line.
   Install:
     dorico-bridge setup [--check] [--mcp DIR]     what is ready / missing; creates folders and the Hammerspoon hook
     dorico-bridge update [--check]                newer version from GitHub
+    dorico-bridge ready [on|off|status]           "Ready for testing": may a test queue use Dorico here now?
 
   File (no Dorico needed):
     dorico-bridge info     PROJECT [--flow N] [--json]
@@ -39,7 +40,13 @@ dorico-bridge command line.
                            e.g. set kPartLayout barNumberLayoutOptions/barNumberFrequency kEveryBar --out NEW
     dorico-bridge project-info PROJECT [--flow N] [--set FIELD=VALUE ...] [--out NEW]   Project Info (project or flow N)
     dorico-bridge diff     BEFORE AFTER [--member scorelibrary.dtn]   what changed in the tree
-    dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned]
+    dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned] [--scope public|private]
+                           [--markdown] [--plugins]
+    dorico-bridge apply    PLAN.json PROJECT [--out OUT] [--dry-run] [--json]
+                           change only what differs from the plan, save the next version, read it back
+    dorico-bridge roundtrip PLAN.json FIXTURE --work DIR   does Dorico keep the file edits? (open, save, read back)
+    dorico-bridge find     TEXT... [--state closed|open-saved|open-unsaved|user-working] [--json]
+                           what can do this task, offline and live, and which way to take (start here)
 
   Live Dorico (Hammerspoon: --base DIR [--mac-base DIR] [--module LUA] [--dorico-script LUA]):
     dorico-bridge live --via remote      command CMD [CMD ...]
@@ -196,6 +203,9 @@ def main(argv=None):
     s = sub.add_parser("setup"); s.add_argument("--check", action="store_true"); s.add_argument("--mcp")
     s.add_argument("--hs-dir", help="Hammerspoon job folder (default ~/.dorico-bridge/hs)")
     s = sub.add_parser("update"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("ready", description="Ready for testing: may automated runs (a test queue) use Dorico on "
+                       "this computer now? Also in the Hammerspoon menu.")
+    s.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
     s = sub.add_parser("anonymize"); s.add_argument("src"); s.add_argument("dst"); s.add_argument("--title", default="Untitled Project")
     s = sub.add_parser("private-terms"); s.add_argument("action", choices=["add", "list", "path"]); s.add_argument("projects", nargs="*")
     s = sub.add_parser("entities", description="Library entities: list, what they need, copy between projects, "
@@ -245,10 +255,23 @@ def main(argv=None):
     s.add_argument("--hs-module", help="live: path of hammerspoon/doricobridge.lua")
     s.add_argument("--work", help="live: folder for the experiment copies (Dorico must see it)")
     s.add_argument("--no-open", action="store_true", help="live, sweep: do not open report.html in the browser")
-    for _moved in ("atlas", "dashboard"):
-        sub.add_parser(_moved, help="moved to dorico-lab (python -m dorico_lab.cli %s ...)" % _moved, add_help=False)
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
-    for name in ("live", "transpose-score", "learn", "export-pdfs"):
+    s.add_argument("--scope", choices=["public", "private"]); s.add_argument("--markdown", action="store_true",
+                   help="CAPABILITIES.md: verbs with their offline/live ways, then all capabilities")
+    s.add_argument("--plugins", action="store_true", help="list loaded plugins and their errors")
+    s.add_argument("--add-plugin", metavar="PATH", help="remember a plugin file or folder (discover.json 'plugins')")
+    s = sub.add_parser("apply", description="Make a project match a plan (JSON): only what differs is changed, in "
+                       "the next version (_kNN+1); the new file is read back and remaining differences are reported")
+    s.add_argument("plan"); s.add_argument("project"); s.add_argument("--out"); s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--json", action="store_true")
+    s = sub.add_parser("find", description="Search verbs, capabilities, recipes, plugins and the options atlas for a "
+                       "task described in words (English or Polish); says which way to take")
+    s.add_argument("query", nargs="+"); s.add_argument("--state", default="unknown",
+                   choices=["closed", "open-saved", "open-unsaved", "user-working", "unknown"],
+                   help="the project's state in Dorico (decides offline or live)")
+    s.add_argument("--limit", type=int, default=8); s.add_argument("--no-atlas", action="store_true")
+    s.add_argument("--json", action="store_true")
+    for name in ("live", "transpose-score", "learn", "export-pdfs", "roundtrip"):
         s = sub.add_parser(name)
         s.add_argument("--base"); s.add_argument("--mac-base"); s.add_argument("--module"); s.add_argument("--dorico-script")
         s.add_argument("--owner", help="who you are, for reservations (default: $DORICO_BRIDGE_AGENT or program@host)")
@@ -257,6 +280,9 @@ def main(argv=None):
             s.add_argument("action"); s.add_argument("args", nargs="*")
         elif name == "export-pdfs":
             s.add_argument("project"); s.add_argument("dest"); s.add_argument("--dest-mac"); s.add_argument("--layouts")
+        elif name == "roundtrip":
+            s.add_argument("plan"); s.add_argument("fixture"); s.add_argument("--work", required=True)
+            s.add_argument("--work-mac", help="the work folder as the Mac sees it (default: the same path)")
         elif name == "learn":
             s.add_argument("phase", choices=["begin", "end", "list"]); s.add_argument("args", nargs="*")
             s.add_argument("--mac-path"); s.add_argument("--describe", default="")
@@ -428,12 +454,15 @@ def main(argv=None):
                 kk = Knowledge(dorico_version=hs.dorico_version())
                 return fn(kk)
             act = {"command": lambda: hs.command(*a.args), "open": lambda: hs.open(a.args[0]),
-                   "close": lambda: hs.close_all(discard=("discard" in a.args)), "save": hs.save,
+                   "close": lambda: hs.close_everything(discard=("discard" in a.args)), "save": hs.save,
                    "export-pdf": hs.export_pdf, "windows": hs.windows,
                    "reserve": lambda: hs.reserve(" ".join(a.args) or "work in Dorico"),
                    "release": lambda: hs.release(force="force" in a.args),
                    "finish": lambda: hs.finish(save="no-save" not in a.args),
                    "lease": lambda: (True, hs.lease() or "not reserved"),
+                   "guard": lambda: (True, hs.guard()),
+                   "tidy": lambda: hs.tidy(int(a.args[0]) if a.args else 0),
+                   "restart-dorico": lambda: hs.restart_dorico(only_work_copies="force" not in a.args),
                    "layout": lambda: hs.switch_layout(a.args[0]) if a.args else (True, hs.current_layout()),
                    "transpose": lambda: (True, hs.transpose(a.args[0], a.args[1])),
                    "menu-tree": lambda: (True, learn(lambda kk: "%d items stored in %s" % (kk.store_menus(hs.menu_tree()), kk.folder))),
@@ -631,6 +660,11 @@ def main(argv=None):
             print("-> %s" % a.out)
         else:
             print(json.dumps(LY.project_info(d), indent=1, ensure_ascii=False))
+    elif a.cmd == "roundtrip":
+        from .workflows import roundtrip
+        r = roundtrip(_hs(a), a.plan, a.fixture, a.work, a.work_mac)
+        print(json.dumps(r, indent=1, ensure_ascii=False, default=str))
+        sys.exit(0 if r.get("ok") else 1)
     elif a.cmd == "export-pdfs":
         from .workflows import export_pdfs
         r = export_pdfs(_hs(a), a.project, a.dest, a.dest_mac or a.dest, a.layouts.split(",") if a.layouts else None)
@@ -649,6 +683,18 @@ def main(argv=None):
                              agent_instructions=a.agent_instructions, made_with=a.made_with)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else C.format_report(r))
         sys.exit(0 if r["ok"] else 1)
+    elif a.cmd == "ready":
+        from . import discover as D
+        from . import ready as R
+        if a.state in ("on", "off"):
+            R.set_ready(a.state == "on", by="cli")
+        st, conf = R.state(), D.load_config() or {}
+        print("ready for testing: %s (since %s, by %s)%s" % (
+            "yes" if st["ready"] else "no", st["since"] or "-", st["by"] or "-",
+            "; but allow_tests is false in discover.json" if conf.get("allow_tests") is False else ""))
+        nw = R.now()
+        if nw:
+            print("now: %s (%s) %s" % (nw.get("title", "?"), nw.get("owner", ""), nw.get("progress", "")))
     elif a.cmd == "setup":
         from . import setup as S
         rows = S.setup(a.check, a.hs_dir or S.HS_DIR, a.mcp)
@@ -680,12 +726,38 @@ def main(argv=None):
         _entities(a)
     elif a.cmd == "discover":
         _discover(a)
-    elif a.cmd in ("atlas", "dashboard"):
-        raise SystemExit("`%s` moved to dorico-lab: python -m dorico_lab.cli %s ..." % (a.cmd, a.cmd))
+    elif a.cmd == "apply":
+        from . import apply as AP
+        res = AP.apply(a.plan, a.project, out=a.out, dry_run=a.dry_run)
+        print(json.dumps(res, indent=1, ensure_ascii=False, default=str) if a.json else AP.format_text(res))
+        if res["failed"]:
+            raise SystemExit(1)
+    elif a.cmd == "find":
+        from .find import find, format_text
+        res = find(" ".join(a.query), state=a.state, limit=a.limit, atlas=not a.no_atlas)
+        print(json.dumps(res, indent=1, ensure_ascii=False) if a.json else format_text(res))
     elif a.cmd == "caps":
         from .catalog import catalog
         from .knowledge import Knowledge
-        items = catalog(Knowledge(), a.layer, a.status)
+        if a.add_plugin:
+            from . import plugins as PL
+            print("plugins: " + ", ".join(PL.add_plugin(a.add_plugin)))
+            a.plugins = True
+        if a.plugins:
+            from . import plugins as PL
+            r = PL.load()
+            for src in r["sources"]:
+                print("%-30s %s" % (src["source"], src["path"]))
+            for e in r["errors"]:
+                print("error: " + e)
+            print("%d capabilities, %d verbs from plugins; folders: %s" % (len(r["capabilities"]), len(r["verbs"]),
+                  ", ".join(PL.plugin_dirs())))
+            return
+        if a.markdown:
+            from .verbs import capabilities_markdown
+            print(capabilities_markdown(scope=a.scope), end="")
+            return
+        items = catalog(Knowledge(), a.layer, a.status, scope=a.scope)
         if a.json:
             print(json.dumps(items, indent=1, ensure_ascii=False))
         else:

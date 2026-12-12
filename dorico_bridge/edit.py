@@ -424,3 +424,123 @@ def chords_for_instruments(p, players, max_interval="k7", keep_alterations=("kSu
             ev[3].insert(i, c)
             added += 1
     return added
+
+
+# ---------------------------------------------------------------- create rehearsal marks and barlines (MARK-1, BAR-1)
+
+BARLINES = {"double": "kDouble", "thick": "kThick", "final": "kFinal", "single": "kSingle", "dashed": "kDashed",
+            "dotted": "kDotted", "start-repeat": "kStartRepeat", "end-repeat": "kEndRepeat", "none": "kNone"}
+
+
+def rehearsal_marks(p: Project):
+    """{displayed bar: suffix without ': '} of the rehearsal marks in the flow."""
+    d = p.doc
+    out = {}
+    for e in _timebase_events(p):
+        if d.name(e) == "RehearsalMarkEventDefinition":
+            data = d.child(e, "data")
+            suf = (d.get(data, "customSuffix") if data is not None else "") or ""
+            out[p.bar_at(Fraction(d.get(e, "position"))).label] = suf[1:].strip() if suf.startswith(":") else suf
+    return out
+
+
+def add_rehearsal_mark(p: Project, bar, suffix=""):
+    """A rehearsal mark at the start of a displayed bar (Dorico numbers it; the suffix is ours). Returns False if
+    one is there already (then set_rehearsal_mark_suffix)."""
+    d = p.doc
+    pos = bar_position(p, bar)
+    ev = _timebase_events(p)
+    if any(d.name(e) == "RehearsalMarkEventDefinition" and Fraction(d.get(e, "position")) == pos for e in ev):
+        return False
+    node = d.Node("RehearsalMarkEventDefinition", [
+        d.A("eventID", _new_event_id(d)), d.A("position", str(pos)), d.A("secondaryPosition", "0"),
+        d.A("duration", "0"), d.A("secondaryEndOffset", "0"), d.Node("propertyTable", [d.E("entries")]),
+        d.Node("data", [d.A("customSuffix", ": " + suffix if suffix else "")])])
+    _insert_sorted(d, ev, node)
+    return True
+
+
+def _bar_division_table(d):
+    t = d.find("BarDivisionElementTableDefinition")
+    if not t:
+        raise KeyError("no bar division element table")
+    return d.list_of(t[0], "array")
+
+
+def barlines(p: Project):
+    """{displayed bar: barline type (kDouble, kThick, ...)} for bars that start with a barline change."""
+    d = p.doc
+    els = {d.get(e, "elementID"): e for e in _bar_division_table(d)}
+    out = {}
+    for e in _timebase_events(p):
+        if d.name(e) != "BarDivisionEventDefinition":
+            continue
+        el = els.get(d.get(e, "barDivisionElementID"))
+        data = d.child(el, "barDivisionData") if el is not None else None
+        bl = d.child(data, "barlineChangeIfAny") if data is not None else None
+        if bl is not None and bl[0] == "n" and d.get(bl, "type"):
+            out[p.bar_at(Fraction(d.get(e, "position"))).label] = d.get(bl, "type")
+    return out
+
+
+def _set_barline_type(d, element, kind):
+    data = d.child(element, "barDivisionData")
+    bl = d.child(data, "barlineChangeIfAny")
+    if bl is not None and bl[0] == "n":
+        d.set(bl, "type", kind)
+        return
+    new = d.Node("barlineChangeIfAny", [d.A("type", kind)])
+    kids = data[3]
+    if bl is not None:
+        kids[kids.index(bl)] = new
+    else:
+        kids.append(new)
+
+
+def set_barline(p: Project, bar, kind):
+    """The barline at the start of a displayed bar ('double', 'thick', ... or a Dorico name such as kDouble).
+    Reuses the bar division event at that bar (a shared element is copied first); otherwise copies the element
+    in force there (same time signature, hidden) and adds an event pointing to it (BAR-1)."""
+    d = p.doc
+    kind = BARLINES.get(str(kind).lower(), kind)
+    pos = bar_position(p, bar)
+    table = _bar_division_table(d)
+    els = {d.get(e, "elementID"): e for e in table}
+    ev = _timebase_events(p)
+    divs = [e for e in ev if d.name(e) == "BarDivisionEventDefinition"]
+    here = [e for e in divs if Fraction(d.get(e, "position")) == pos]
+    new_el_id = str(max(int(x) for x in els if str(x).lstrip("-").isdigit()) + 1)
+    if here:
+        e = here[0]
+        el = els[d.get(e, "barDivisionElementID")]
+        refs = [r for r in str(d.get(el, "referencingEventIDs") or "").replace(",", " ").split() if r]
+        if len(refs) > 1:                       # shared: give this event its own copy
+            el2 = d.clone(el)
+            d.set(el2, "elementID", new_el_id)
+            d.set(el2, "referencingEventIDs", d.get(e, "eventID"))
+            d.set(el, "referencingEventIDs", " ".join(r for r in refs if r != d.get(e, "eventID")))
+            table.append(el2)
+            d.set(e, "barDivisionElementID", new_el_id)
+            el = el2
+        _set_barline_type(d, el, kind)
+        return "changed"
+    before = [e for e in divs if Fraction(d.get(e, "position")) < pos]
+    if not before:
+        raise KeyError("no bar division before bar %s to copy the time signature from" % bar)
+    src = els[d.get(before[-1], "barDivisionElementID")]
+    el = d.clone(src)
+    eid = _new_event_id(d)
+    d.set(el, "elementID", new_el_id)
+    d.set(el, "referencingEventIDs", eid)
+    pt = d.child(el, "propertyTable")                # hide the repeated time signature
+    entries = d.list_of(pt, "entries")
+    entries[:] = [x for x in entries if d.get(x, "propertyType") != "kTimeSignatureHide"]
+    entries.append(d.Node("entry", [d.A("propertyType", "kTimeSignatureHide"), d.A("value", 'string: "true"')]))
+    _set_barline_type(d, el, kind)
+    table.append(el)
+    node = d.Node("BarDivisionEventDefinition", [
+        d.A("eventID", eid), d.A("position", str(pos)), d.A("secondaryPosition", "0"), d.A("duration", "0"),
+        d.A("secondaryEndOffset", "0"), d.Node("propertyTable", [d.E("entries")]),
+        d.A("barDivisionElementID", new_el_id)])
+    _insert_sorted(d, ev, node)
+    return "added"

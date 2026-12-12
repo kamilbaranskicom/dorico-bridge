@@ -24,8 +24,15 @@ import sys
 import struct
 import time
 import uuid
+import re
 
 # ------------------------------------------------------------------ Remote Control API
+
+
+# The bridge's own work copies: experiment copies (exp-YYYYMMDD-...) and atlas copies (<host>-F08-chords,
+# <host>-A3-..., atlas-...). Anything else open in Dorico is treated as the user's work. Hammerspoon's
+# DB.isWorkCopy also counts projects the bridge created from the Hub and config.json "disposable_patterns".
+WORK_COPY = re.compile(r"^exp-|^atlas-|-(F\d\d|A\d+)[-_ ]|^(F\d\d|A\d+)-")
 
 class RemoteControl:
     def __init__(self, host="127.0.0.1", port=4560, client_name="dorico-bridge",
@@ -374,9 +381,82 @@ class Hammerspoon:
             self._write_lease(dict(l, opened=sorted(set(l.get("opened", [])) | {name})))
         return ok, text
 
-    def close_all(self, discard=False):
-        arg = "true" if discard is True else "{" + ",".join(_lua(x) for x in (discard or [])) + "}"
+    def user_projects(self):
+        """Open projects that are not the bridge's work copies: the user's own work."""
+        return [p for p in (self.projects() or []) if not WORK_COPY.search(str(p))]
+
+    def wait_no_user_project(self, log=print, poll=60, status=None):
+        """Runs that send commands to Dorico wait here while the user has a project open (commands go to the
+        project in front, which could be the user's). Nothing is closed or changed meanwhile."""
+        said = False
+        while True:
+            mine = self.user_projects()
+            if not mine:
+                return
+            if not said:
+                log("waiting: %s open in Dorico; the run goes on when it is closed" % ", ".join(mine))
+                if status:
+                    status("waiting for the user's project to close: %s" % ", ".join(mine))
+                said = True
+            time.sleep(poll)
+
+    def close_everything(self, discard=False):
+        """Close every open project (explicit user command only: `dorico-bridge live close`, the MCP tool).
+        discard=True drops unsaved changes in all of them."""
+        arg = "true" if discard is True else "{}"
         return self.run("local ok, e = DB.closeAll(%s); return ok and 'closed' or ('ERROR ' .. tostring(e))" % arg, 120)
+
+    def guard(self):
+        """Open projects and whether Dorico answers: {"responsive": true|false|null, "open": [...], "work": [...],
+        "user": [...], "max": N}. Uses no Dorico reservation; a hanging Dorico costs about 3 s here."""
+        ok, text = self.run('return hs.json.encode({v = (function() local r, why = DB.responsive(); local s = r and '
+                            'DB.openSummary() or {all = {}, work = {}, user = {}}; return {responsive = r, why = why, '
+                            'open = s.all, work = s.work, user = s.user, max = DB.maxOpenProjects()} end)()}, false)',
+                            30, dorico=False)
+        if not ok:
+            raise RuntimeError(text)
+        return json.loads(text.strip() or "{}").get("v")
+
+    def guard_file(self):
+        """The runner's guard state (out/_guard.json, written every 20 s while Ready for testing is on) or None."""
+        try:
+            with open(os.path.join(self.base, "out", "_guard.json")) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def tidy(self, keep=0):
+        """Close work copies (never the user's projects) until at most `keep` stay open. Call it before and after a
+        test so copies do not pile up. Returns (ok, closed names)."""
+        ok, text = self.run("return table.concat(DB.limitOpen(%d), '\\n')" % int(keep), 180)
+        return ok, [x for x in text.strip().split("\n") if x] if ok else text
+
+    def restart_dorico(self, only_work_copies=True, wait=180):
+        """Quit Dorico (forced if it hangs) and start it again. With only_work_copies (default) it refuses while a
+        project of the user's is open. Returns (ok, text)."""
+        try:
+            g = self.guard()
+        except Exception:  # noqa: BLE001
+            g = {}
+        if not (g or {}).get("responsive"):          # hangs: only the runner's last list says what is open
+            g = {"user": (self.guard_file() or {}).get("user_projects")}
+        if only_work_copies and (g.get("user") is None or g.get("user")):
+            return False, "not restarted: projects of the user are open or unknown (%s)" % (g.get("user") or "?")
+        return self.run("local ok = DB.quitDorico(20); hs.timer.usleep(3e6); "
+                        "return tostring(ok) .. ' ' .. tostring(hs.application.launchOrFocusByBundleID(DB.bundle))",
+                        wait, dorico=True)
+
+    def close_all(self, discard=False):
+        """Close the bridge's work copies (exp-*, atlas copies of fixtures) without saving; with a list, only
+        those names. Projects the user has open are NEVER closed (before 10 December 2026 this closed every
+        project, discarding changes when asked)."""
+        names = [p for p in (self.projects() or []) if WORK_COPY.search(str(p))]
+        if discard not in (True, False, None):      # named projects: exactly those, whatever they are
+            names = [p for p in (self.projects() or []) if any(str(d) == p or str(d) in p for d in discard)]
+        if not names:
+            return True, "closed"
+        arg = "{" + ",".join(_lua(x) for x in names) + "}"
+        return self.run("local ok, e = DB.closeNamed(%s); return ok and 'closed' or ('ERROR ' .. tostring(e))" % arg, 120)
 
     def command(self, *cmds, wait=30, via="auto"):
         """

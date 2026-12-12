@@ -651,6 +651,24 @@ class Bench:
             self.hs.close_all(discard=[self.name])
             self.name = None
 
+    def is_open(self):
+        """Is the bench copy open in Dorico? False on the Steinberg Hub (no project), after a crash, or when the
+        copy was closed: commands then answer kCommandNotAllowed, which is no result about the command
+        (Mac #2, 11 December 2026: 612 such records in param_values)."""
+        if not self.name:
+            return False
+        try:
+            return any(self.name in str(p) for p in (self.hs.projects() or []))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def ensure_open(self):
+        """Open a fresh copy when the bench copy is not open. Returns True when it (re)opened one."""
+        if self.is_open():
+            return False
+        self.open()
+        return True
+
     def _save(self):
         """File.Save through the Remote Control API only (the script path waits up to 90 s behind a dialog). Not
         saved: close any dialog and try once more."""
@@ -703,8 +721,7 @@ class Bench:
             why = self.lab.allowed(c)
             if why:
                 return {"ok": False, "error": why}
-        if not self.name:
-            self.open()
+        self.ensure_open()
         res = {"ok": False, "kind": "command", "fixture": self.fixture, "commands": list(setup) + list(select) +
                list(commands), "dir": os.path.dirname(self.work), "bench": True}
         if self.open_dialogs and self.reopened == 1:
@@ -726,6 +743,11 @@ class Bench:
         if all(ok for _, _, ok in done):
             res["dorico"] = "done (remote)"
         elif any(code == "kCommandNotAllowed" for _, code, _ in done):
+            if not self.is_open():                     # refused because there was no project: not a result
+                self.name = None
+                res.update(ok=False, context_lost=True,
+                           error="the experiment copy is not open in Dorico (Steinberg Hub?): no result")
+                return res
             res["dorico"] = "NOT CONFIRMED (refused: kCommandNotAllowed)"
         else:
             res["dorico"] = "NOT CONFIRMED (remote)"

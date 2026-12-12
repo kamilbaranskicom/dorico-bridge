@@ -17,6 +17,11 @@
 local M = {}
 local ax = require("hs.axuielement")
 
+-- A Dorico that hangs (too many projects, a beachball) answers no Accessibility call; macOS waits 6 s for each one,
+-- and Hammerspoon with it, menu bar included. 3 s is plenty for a Dorico that answers (12.12.2026).
+M.axTimeout = 3
+pcall(function() ax.systemWideElement():setTimeout(M.axTimeout) end)
+
 M.bundle = "com.steinberg.dorico6"
 M.audioBundle = "com.steinberg.app.vstaudioengine"
 M.base = nil
@@ -54,6 +59,8 @@ end
 
 -------------------------------------------------------------------------- basics
 function M.app() return hs.application.get(M.bundle) end
+-- Inside a job of runner.lua hs.timer.usleep hands control back to Hammerspoon (the job is a coroutine), so the menu
+-- bar answers while a job waits; elsewhere it blocks as before.
 function M.sleep(s) hs.timer.usleep(math.floor(s * 1e6)) end
 -- Preferred screen for Dorico windows: <bridge folder>/config.json {"screen_uuid", "screen_name"},
 -- chosen in the runner's menu-bar menu. Without it windows stay where they are.
@@ -152,6 +159,96 @@ function M.projects()
   return out
 end
 
+
+-------------------------------------------------------------------------- open projects: limit and hangs
+-- The bridge's own work copies may be closed without saving at any time: experiment copies (exp-...), atlas copies
+-- of fixtures (<host>-F08-..., <host>-A3-..., F01-..., atlas-...), projects the bridge created from the Hub
+-- (out/_created.json) and names matching config.json "disposable_patterns" (Lua patterns). Everything else is the
+-- user's work and is never closed by these helpers. Same rule as live.py WORK_COPY.
+local function createdPath() return M.base and (M.base .. "/out/_created.json") or nil end
+local function readJ(p) if p and hs.fs.attributes(p) then return hs.json.read(p) end end
+function M.config() return (M.base and readJ(M.base .. "/config.json")) or {} end
+function M.rememberCreated(name)
+  local p = createdPath(); if not p or not name then return end
+  local t = readJ(p) or {}
+  t[name] = os.date("%Y-%m-%d %H:%M:%S")
+  hs.json.write(t, p, true, true)
+end
+function M.isWorkCopy(name)
+  if not name or name == "" then return false end
+  if name:find("^exp%-") or name:find("^atlas%-") or name:find("%-F%d%d[%-_ ]") or name:find("%-A%d+[%-_ ]")
+     or name:find("^F%d%d%-") or name:find("^A%d+%-") then return true end
+  local created = readJ(createdPath())
+  if created and created[name] then return true end
+  for _, pat in ipairs(M.config().disposable_patterns or {}) do
+    local ok, hit = pcall(string.find, name, pat)
+    if ok and hit then return true end
+  end
+  return false
+end
+-- How many projects may be open at once; DB.open closes the oldest work copies before it opens another one.
+-- config.json "max_open_projects" (default 2); a job may set DB.maxOpen for itself.
+function M.maxOpenProjects() return tonumber(M.maxOpen) or tonumber(M.config().max_open_projects) or 2 end
+-- {all = {names}, work = {names}, user = {names}} - project windows front to back
+function M.openSummary()
+  local r = { all = {}, work = {}, user = {} }
+  local seen = {}
+  for _, p in ipairs(M.projects()) do
+    if not seen[p.name] then
+      seen[p.name] = true
+      r.all[#r.all + 1] = p.name
+      if M.isWorkCopy(p.name) then r.work[#r.work + 1] = p.name else r.user[#r.user + 1] = p.name end
+    end
+  end
+  return r
+end
+-- Close work copies (without saving) until at most `keep` of them are open; the front ones stay, `except` (a
+-- name) always stays. Returns the names closed.
+function M.limitOpen(keep, except)
+  local s = M.openSummary()
+  local stay, close = 0, {}
+  for _, n in ipairs(s.work) do
+    if n == except then
+      stay = stay + 1
+    end
+  end
+  for _, n in ipairs(s.work) do
+    if n ~= except then
+      if stay < (keep or 0) then stay = stay + 1 else close[#close + 1] = n end
+    end
+  end
+  if #close > 0 then
+    print(os.date("%H:%M:%S") .. " dorico-bridge: closing work copies (" .. #s.all .. " projects open, limit "
+      .. tostring(keep) .. " work copies): " .. table.concat(close, ", "))
+    M.closeNamed(close)
+  end
+  return close
+end
+-- Does Dorico answer Accessibility? true, false (hangs: the call timed out) or nil (not running).
+function M.responsive()
+  local a = M.app(); if not a then return nil, "not running" end
+  local el = ax.applicationElement(a); if not el then return nil, "no element" end
+  pcall(function() el:setTimeout(M.axTimeout) end)
+  local t0 = hs.timer.secondsSinceEpoch()
+  local ok, v, err = pcall(function() return el:attributeValue("AXWindows") end)
+  local dt = hs.timer.secondsSinceEpoch() - t0
+  if not ok then err = v; v = nil end
+  if v == nil and err and tostring(err):find("CannotComplete") then return false, tostring(err) end
+  if v == nil and dt >= M.axTimeout * 0.9 then return false, string.format("no answer in %.1f s", dt) end
+  return true, dt
+end
+-- Quit Dorico (force after `grace` seconds); used for a hung Dorico that has only work copies open.
+function M.quitDorico(grace)
+  local a = M.app(); if not a then return true end
+  a:kill()
+  for _ = 1, math.floor((grace or 15) * 2) do
+    M.sleep(0.5)
+    if not M.app() then return true end
+  end
+  a = M.app(); if a then a:kill9() end
+  for _ = 1, 20 do M.sleep(0.5); if not M.app() then return true end end
+  return not M.app()
+end
 
 function M.status(win)
   local wf = A(win, "AXFrame"); if not wf then return nil end
@@ -389,6 +486,9 @@ function M.open(path, answers, launch)
     end
   end
   M.dismissDialogs(answers, 0)
+  if M.app() and not win() then                -- most tests need one project: do not let copies pile up
+    pcall(M.limitOpen, M.maxOpenProjects() - 1, name)
+  end
   if launch ~= false and not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
   local unknown, since = nil, 0
   for i = 1, 180 do
@@ -846,6 +946,7 @@ end
 -- opts: {num = 4, den = 4, bars = 2} (num/den other than the Hub's current values are not set yet).
 function M.newProject(opts)
   opts = opts or {}
+  if M.app() then pcall(M.limitOpen, M.maxOpenProjects() - 1) end
   M.activate()
   local function hubWin() for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do if (A(w, "AXTitle") or ""):find("Hub") then return w end end end
   local hub = hubWin()
@@ -879,7 +980,9 @@ function M.newProject(opts)
     for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
       local t = A(x, "AXTitle") or ""
       if t == "Activate Project for Playback" then M.press(M.find(x, "AXButton", "Do Not Activate", 6)) end
-      if A(x, "AXSubrole") == "AXStandardWindow" and M.projectName(t) and not before[t] then M.placeWindows(); return t end
+      if A(x, "AXSubrole") == "AXStandardWindow" and M.projectName(t) and not before[t] then
+        M.rememberCreated(M.projectName(t)); M.placeWindows(); return t
+      end
     end
   end
   return nil, "no new project window"

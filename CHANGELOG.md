@@ -5,6 +5,22 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Runner: jobs run as coroutines. Every wait inside a job (`DB.sleep`, `hs.timer.usleep`, `hs.execute`) hands
+  control back to Hammerspoon, so the menu bar (pause, release, Ready, Restart Dorico) answers while a job works;
+  before, a long job or a hanging Dorico froze the menu until it ended.
+- Accessibility calls wait at most 3 s (`DB.axTimeout`; macOS default 6 s per call), so a hanging Dorico no longer
+  stalls Hammerspoon for minutes.
+- Open projects are limited: `DB.open` and `DB.newProject` close the oldest work copies (exp-*, atlas/fixture copies,
+  projects the bridge created from the Hub, config.json `disposable_patterns`) so that at most `max_open_projects`
+  (config.json, default 2) are open. The user's projects are never closed.
+- Guard on test computers (only while Ready for testing is on), every 20 s: a Dorico that does not answer for
+  `hang_restart_seconds` (default 120) with only work copies open is quit and started again (with a project of the
+  user's open it only warns); work copies over the limit are closed; with nothing running, leftover work copies are
+  closed after `idle_close_seconds` (default 120). State in `out/_guard.json`, actions in `out/_guard.log`. The menu
+  shows how many projects are open and has "Close test copies now" and "Restart Dorico now".
+- `live guard`, `live tidy [KEEP]`, `live restart-dorico [force]` (Python: `Hammerspoon.guard()`, `tidy()`,
+  `restart_dorico()`) for test schedulers: tidy before and after every test.
+
 ## 0.4.0 (2026-12-11)
 
 One entry point for agents and people: `find` (which tool, offline or live), plans with `apply`, `roundtrip` checks

@@ -24,6 +24,49 @@ local function write(name, text)
   if f then f:write(text); f:close() end
 end
 
+-- Jobs run as coroutines (12.12.2026). Every wait inside a job - DB.sleep, hs.timer.usleep, hs.execute - hands
+-- control back to Hammerspoon until it is over, so the menu bar (pause, release, Ready, Restart Dorico), the guard
+-- and the other timers keep answering while a job works. Outside a job both functions behave as before.
+local origUsleep = DORICO_BRIDGE_ORIG_USLEEP or hs.timer.usleep
+local origExecute = DORICO_BRIDGE_ORIG_EXECUTE or hs.execute
+DORICO_BRIDGE_ORIG_USLEEP, DORICO_BRIDGE_ORIG_EXECUTE = origUsleep, origExecute
+DORICO_BRIDGE_JOB_CO = nil
+local wakeTimers = {}                     -- keep the wake-up timers referenced until they fire
+local function inJob()
+  local co, main = coroutine.running()
+  return not main and co == DORICO_BRIDGE_JOB_CO and coroutine.isyieldable()
+end
+local function resumeJob(co)
+  if co ~= DORICO_BRIDGE_JOB_CO or coroutine.status(co) ~= "suspended" then return end   -- stale (reload, job over)
+  local ok, err = coroutine.resume(co)
+  if not ok and DORICO_BRIDGE_JOB_FAILED then DORICO_BRIDGE_JOB_FAILED(err) end
+end
+local function jobWait(seconds)
+  local co = coroutine.running()
+  local t
+  t = hs.timer.doAfter(math.max(0, seconds), function() wakeTimers[t] = nil; resumeJob(co) end)
+  wakeTimers[t] = true
+  coroutine.yield()
+end
+hs.timer.usleep = function(us)
+  if inJob() then return jobWait((tonumber(us) or 0) / 1e6) end
+  return origUsleep(us)
+end
+-- the same command line as hs.execute (io.popen = /bin/sh -c), run by hs.task while the job waits
+hs.execute = function(command, userEnv)
+  if not inJob() then return origExecute(command, userEnv) end
+  local line = userEnv and (os.getenv("SHELL") .. [[ -l -i -c "]] .. command .. [["]]) or command
+  local co, res = coroutine.running(), nil
+  local task = hs.task.new("/bin/sh", function(code, so) res = { so or "", code }; resumeJob(co) end, { "-c", line })
+  if not task then return origExecute(command, userEnv) end
+  pcall(function() task:setWorkingDirectory(hs.fs.currentDir()) end)
+  if not task:start() then return origExecute(command, userEnv) end
+  pcall(function() task:closeInput() end)
+  while not res do coroutine.yield() end
+  local how = task:terminationReason() == "interrupt" and "signal" or "exit"
+  return res[1], (res[2] == 0 and how == "exit") or nil, how, res[2]
+end
+
 DORICO_BRIDGE_PAUSED = DORICO_BRIDGE_PAUSED or false
 local busy = false
 local discoverOn = false                 -- a discover run is going on (checked every 10 s)
@@ -459,6 +502,30 @@ if DORICO_BRIDGE_MENU then
         return { title = "Now: " .. q.title .. (q.owner and (" (" .. q.owner .. ")") or "") ..
           (q.progress and q.progress ~= "" and (" - " .. q.progress) or ""), disabled = true }
       end)() or false,
+      (function()
+        local g = readJson(out .. "/_guard.json")
+        if not g then return false end
+        if g.hanging_seconds then return { title = "⚠️ Dorico has not answered for " .. g.hanging_seconds .. " s", disabled = true } end
+        if not g.open then return false end
+        return { title = string.format("Dorico: %d project(s) open, %d of them test copies", #g.open, #(g.work_copies or {})),
+          disabled = true }
+      end)(),
+      { title = "Close test copies now (never your projects)", fn = function()
+          if lease() then hs.alert.show("dorico-bridge: Dorico is reserved - release the reservation first", 2); return end
+          if DORICO_BRIDGE_CLOSE_COPIES then DORICO_BRIDGE_CLOSE_COPIES() end
+          hs.alert.show("dorico-bridge: closing test copies", 1.5)
+        end },
+      { title = "Restart Dorico now", fn = function()
+          local g = readJson(out .. "/_guard.json")
+          local users = g and g.user_projects or nil
+          if not users or #users > 0 then
+            local what = users and ("Your project(s) are open: " .. table.concat(users, ", ")) or "Which projects are open is not known."
+            if hs.dialog.blockAlert("Restart Dorico?", what .. " Unsaved changes will be lost.", "Cancel", "Restart") ~= "Restart" then
+              return
+            end
+          end
+          if DORICO_BRIDGE_RESTART_DORICO then DORICO_BRIDGE_RESTART_DORICO("from the menu", true) end
+        end },
       { title = DORICO_BRIDGE_PAUSED and "Resume the bridge" or "Pause (no new jobs start)", fn = function()
           DORICO_BRIDGE_PAUSED = not DORICO_BRIDGE_PAUSED
           if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
@@ -505,7 +572,8 @@ if DORICO_BRIDGE_MENU then
   end)
 end
 
-local function run1(n)
+-- the job itself; runs inside the job's coroutine (see above), `done` is called once at the end
+local function run1(n, done)
   -- modules to load fresh for every job (e.g. a module you are editing): DORICO_BRIDGE_FRESH_MODULES = {"name"}
   for _, m in ipairs(DORICO_BRIDGE_FRESH_MODULES or {}) do package.loaded[m] = nil end
   local path = jobs .. "/" .. n
@@ -516,9 +584,7 @@ local function run1(n)
   if l and l.owner ~= owner and not withoutDorico then
     os.rename(path, jobs .. "/done/" .. n)
     write(name, busyText(l) .. "\n")
-    busy = false
-    show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
-    return
+    return done()
   end
   write("_running", n .. "\n")                     -- if Hammerspoon stops now, the job is not run twice
   if not DORICO_BRIDGE_QUIET then
@@ -534,19 +600,31 @@ local function run1(n)
   os.rename(path, jobs .. "/done/" .. n)
   os.remove(out .. "/_running.txt")
   write(name, (ok and "OK" or "ERROR") .. string.format(" (%.1f s)\n", hs.timer.secondsSinceEpoch() - t0) .. tostring(res) .. "\n")
-  busy = false
-  show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
+  done()
 end
 
 -- whatever happens in a job or in the checks around it, the runner must not stay "busy"
 local function run(n)
-  local ok, err = xpcall(function() run1(n) end, debug.traceback)
-  if not ok then
-    pcall(os.rename, jobs .. "/" .. n, jobs .. "/done/" .. n)
-    write(n:gsub("%.lua$", ""), "ERROR (runner)\n" .. tostring(err) .. "\n")
+  local finished = false
+  local function done()
+    if finished then return end
+    finished = true
+    DORICO_BRIDGE_JOB_CO, DORICO_BRIDGE_JOB_FAILED = nil, nil
+    busy = false
+    show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
   end
-  busy = false
-  show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
+  local function failed(err)
+    pcall(os.rename, jobs .. "/" .. n, jobs .. "/done/" .. n)
+    os.remove(out .. "/_running.txt")
+    write(n:gsub("%.lua$", ""), "ERROR (runner)\n" .. tostring(err) .. "\n")
+    done()
+  end
+  local co = coroutine.create(function()
+    local ok, err = xpcall(function() run1(n, done) end, debug.traceback)
+    if not ok then failed(err) end
+  end)
+  DORICO_BRIDGE_JOB_CO, DORICO_BRIDGE_JOB_FAILED = co, failed
+  resumeJob(co)                                    -- runs until the job's first wait, then continues from timers
 end
 
 local function tick()
@@ -561,7 +639,7 @@ local function tick()
   local n = names[1]
   local _, withoutDorico = header(jobs .. "/" .. n)
   show("busy", withoutDorico)
-  hs.timer.doAfter(0.3, function() run(n) end)   -- let the menu bar redraw before the job blocks Hammerspoon
+  hs.timer.doAfter(0.3, function() run(n) end)   -- let the menu bar redraw before the job starts
 end
 
 -- A job that was running when Hammerspoon stopped (quit, crash, reload during a job) is not run again: it may
@@ -698,6 +776,129 @@ local function answerIdleDialogs()
 end
 if DORICO_BRIDGE_IDLE_TIMER then DORICO_BRIDGE_IDLE_TIMER:stop() end
 DORICO_BRIDGE_IDLE_TIMER = hs.timer.doEvery(15, answerIdleDialogs)
+
+-- Guard (12.12.2026): a test computer must not end up with ten projects open and a Dorico that no longer answers.
+-- Every 20 s, only while Ready for testing is on (never on a computer used for production):
+--  * Dorico hangs (Accessibility does not answer) for config.json "hang_restart_seconds" (default 120) and every
+--    project known to be open is a work copy -> Dorico is quit (forced if needed) and started again. With a project
+--    of the user's open it only warns.
+--  * more work copies open than "max_open_projects" (default 2) -> the oldest ones are closed without saving;
+--  * nothing runs (no bridge job, no reservation, no test-queue job) and work copies are still open after
+--    "idle_close_seconds" (default 120) -> all of them are closed.
+-- Work copies: DB.isWorkCopy (exp-*, atlas/fixture copies, projects the bridge created). The user's projects are
+-- never closed. State: out/_guard.json; actions: out/_guard.log.
+local G = DORICO_BRIDGE_GUARD_STATE or { known = nil, unresp = nil, idleSince = nil, warned = {}, restarting = false }
+DORICO_BRIDGE_GUARD_STATE = G
+local function glog(msg)
+  local line = os.date("%Y-%m-%d %H:%M:%S") .. " " .. msg
+  print("dorico-bridge guard: " .. msg)
+  local f = io.open(out .. "/_guard.log", "a"); if f then f:write(line .. "\n"); f:close() end
+end
+local function warnOnce(key, msg)
+  if G.warned[key] then return end
+  G.warned[key] = true
+  glog(msg)
+  hs.notify.new({ title = "dorico-bridge", informativeText = msg, withdrawAfter = 0 }):send()
+end
+local function guardDB()
+  DORICO_BRIDGE_IDLE_DB = DORICO_BRIDGE_IDLE_DB or dofile(here .. "/doricobridge.lua")
+  DORICO_BRIDGE_IDLE_DB.base = DORICO_BRIDGE_IDLE_DB.base or base
+  return DORICO_BRIDGE_IDLE_DB
+end
+-- a job through the normal queue (a coroutine, never two at once with other jobs)
+local function queueGuardJob(body, label)
+  for n in hs.fs.dir(jobs) do if n:match("^zz%-guard%-.*%.lua$") then return end end   -- one at a time
+  local n = "zz-guard-" .. os.date("%Y%m%d-%H%M%S") .. "-" .. label .. ".lua"
+  local f = io.open(jobs .. "/.guard.tmp", "w"); if not f then return end
+  f:write("-- dorico-bridge owner: dorico-bridge guard\nlocal DB = dofile(" .. string.format("%q", here .. "/doricobridge.lua")
+    .. ")\nDB.base = DB.base or " .. string.format("%q", base) .. "\n" .. body .. "\n")
+  f:close()
+  os.rename(jobs .. "/.guard.tmp", jobs .. "/" .. n)
+end
+local function restartDorico(why, relaunch)
+  if G.restarting then return end
+  G.restarting = true
+  glog("restarting Dorico: " .. why)
+  hs.notify.new({ title = "dorico-bridge", informativeText = "Restarting Dorico: " .. why, withdrawAfter = 0 }):send()
+  local DB = guardDB()
+  local a = DB.app(); if a then a:kill() end
+  hs.timer.doAfter(20, function()
+    local b = DB.app(); if b then glog("Dorico did not quit in 20 s, forcing it"); b:kill9() end
+    hs.timer.doAfter(8, function()
+      G.restarting, G.unresp, G.known, G.idleSince = false, nil, { all = {}, work = {}, user = {} }, nil
+      if (relaunch or readyOn()) and not DB.app() then
+        glog("starting Dorico again")
+        hs.application.launchOrFocusByBundleID(DB.bundle)          -- crash dialogs: answerIdleDialogs
+      end
+    end)
+  end)
+end
+DORICO_BRIDGE_RESTART_DORICO = restartDorico
+local function queueRunning()
+  local q = readJson(queueNowPath)
+  return q ~= nil and q.title ~= nil and q.title ~= ""
+end
+local function saveGuard(extra)
+  local t = { time = os.date("%Y-%m-%d %H:%M:%S"), ready = readyOn(), busy = busy,
+    unresponsive_since = G.unresp and os.date("%H:%M:%S", G.unresp) or nil,
+    open = G.known and G.known.all or nil, work_copies = G.known and G.known.work or nil,
+    user_projects = G.known and G.known.user or nil }
+  for k, v in pairs(extra or {}) do t[k] = v end
+  pcall(hs.json.write, t, out .. "/_guard.json", true, true)
+end
+local function guardTick()
+  if G.restarting or not here then return end
+  local ok, err = pcall(function()
+    if not readyOn() then G.unresp, G.idleSince = nil, nil; os.remove(out .. "/_guard.json"); return end
+    local DB = guardDB()
+    local c = DB.config()
+    local hang = tonumber(c.hang_restart_seconds) or 120
+    local idle = tonumber(c.idle_close_seconds) or 120
+    local max = tonumber(c.max_open_projects) or 2
+    local r = DB.responsive()
+    if r == nil then G.unresp, G.idleSince, G.known = nil, nil, { all = {}, work = {}, user = {} }; return saveGuard() end
+    if r == false then
+      G.unresp = G.unresp or os.time()
+      local secs = os.time() - G.unresp
+      saveGuard({ hanging_seconds = secs })
+      if secs < hang then return end
+      if not G.known then
+        return warnOnce("hang-unknown", "Dorico has not answered for " .. secs .. " s; which projects are open is "
+          .. "not known, so it is not restarted. Quit it yourself or use Restart Dorico in the menu.")
+      end
+      if #G.known.user > 0 then
+        return warnOnce("hang-user", "Dorico has not answered for " .. secs .. " s, but your project "
+          .. G.known.user[1] .. " is open: not restarting it.")
+      end
+      return restartDorico("no answer for " .. secs .. " s (open: " .. #G.known.all .. " work copies)")
+    end
+    G.unresp, G.warned["hang-unknown"], G.warned["hang-user"] = nil, nil, nil
+    G.known = DB.openSummary()
+    local n, w = #G.known.all, #G.known.work
+    if n > max + 2 then
+      warnOnce("many-" .. n, string.format("%d projects open in Dorico (limit %d) - a test does not close its copies; "
+        .. "see out/_guard.log", n, max))
+    end
+    saveGuard()
+    if busy or lease() or DORICO_BRIDGE_PAUSED then G.idleSince = nil; return end
+    if w > max then
+      glog(string.format("%d work copies open (limit %d), closing the oldest", w, max))
+      return queueGuardJob("return table.concat(DB.limitOpen(" .. max .. "), ', ')", "limit")
+    end
+    if w == 0 or queueRunning() then G.idleSince = nil; return end
+    G.idleSince = G.idleSince or os.time()
+    if os.time() - G.idleSince >= idle then
+      G.idleSince = nil
+      glog("nothing runs, closing " .. w .. " work copies: " .. table.concat(G.known.work, ", "))
+      queueGuardJob("return table.concat(DB.limitOpen(0), ', ')", "idle")
+    end
+  end)
+  if not ok then print(os.date("%H:%M:%S") .. " dorico-bridge: guard failed: " .. tostring(err)) end
+end
+DORICO_BRIDGE_GUARD_NOW = guardTick
+DORICO_BRIDGE_CLOSE_COPIES = function() queueGuardJob("return table.concat(DB.limitOpen(0), ', ')", "menu") end
+if DORICO_BRIDGE_GUARD_TIMER then DORICO_BRIDGE_GUARD_TIMER:stop() end
+DORICO_BRIDGE_GUARD_TIMER = hs.timer.doEvery(20, guardTick)
 
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end
 DORICO_BRIDGE_TIMER = hs.timer.doEvery(1, tick)

@@ -60,3 +60,44 @@ class KeyboardPopover(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenProjectsGuard(unittest.TestCase):
+    """12.12.2026: test computers ended up with ten projects open and a Dorico that no longer answered."""
+
+    def test_work_copy_names(self):
+        for n in ("exp-20261212-1-x", "atlas-chords", "mb16julia-F08-chords", "host-A3-chords", "F01-basic"):
+            self.assertTrue(live.WORK_COPY.search(n), n)
+        for n in ("Koleda 12", "Untitled Project", "Survey A1", "FF01-x"):
+            self.assertFalse(live.WORK_COPY.search(n), n)
+
+    def test_tidy_returns_closed_names(self):
+        class H(live.Hammerspoon):
+            def __init__(self):
+                self.sent = []
+
+            def run(self, lua, timeout=None, name=None, dorico=True):
+                self.sent.append(lua)
+                return True, "exp-1\nexp-2\n"
+        h = H()
+        self.assertEqual(h.tidy(1), (True, ["exp-1", "exp-2"]))
+        self.assertIn("DB.limitOpen(1)", h.sent[0])
+
+    def test_restart_refuses_with_unknown_projects(self):
+        class H(live.Hammerspoon):
+            def __init__(self):
+                self.sent = []
+
+            def guard(self):
+                return {"responsive": False, "user": []}
+
+            def guard_file(self):
+                return None
+
+            def run(self, lua, timeout=None, name=None, dorico=True):
+                self.sent.append(lua)
+                return True, "true true"
+        h = H()
+        ok, text = h.restart_dorico()
+        self.assertFalse(ok)
+        self.assertEqual(h.sent, [])

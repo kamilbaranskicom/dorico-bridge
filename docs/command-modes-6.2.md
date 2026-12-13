@@ -23,7 +23,7 @@ In code: `dorico_bridge.modes.required_mode(command)` gives the `WindowMode` to 
 | `Page.MoveBarsToNextSystem` | ran, nothing changed | changed |
 | `Page.MoveBarsToPreviousSystem` | ran, nothing changed | changed |
 
-## Write mode only (15)
+## Write mode only (21)
 
 | Command | In Write mode | In Engrave mode |
 |---|---|---|
@@ -41,6 +41,12 @@ In code: `dorico_bridge.modes.required_mode(command)` gives the `WindowMode` to 
 | `Edit.SelectAtEndOfFlow` | ran, nothing changed | refused |
 | `Edit.SelectToEndOfSystem` | ran, nothing changed | refused |
 | `Edit.SwapVoices` | ran, nothing changed | refused |
+| `NoteInput.CreateBarLine?Definition=double&UseLocalOverride=0` * | barline created | message "To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover."; nothing created |
+| `NoteInput.CreateBarLine?Definition=end&UseLocalOverride=0` * | barline created | message "To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover."; nothing created |
+| `NoteInput.CreateBarLine?Definition=short&UseLocalOverride=0` * | barline created | message "To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover."; nothing created |
+| `NoteInput.CreateBarLine?Definition=single&UseLocalOverride=0` * | barline created | message "To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover."; nothing created |
+| `NoteInput.CreateBarLine?Definition=start&UseLocalOverride=0` * | barline created | message "To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover."; nothing created |
+| `NoteInput.CreateBarLine?Definition=tick&UseLocalOverride=0` * | barline created | message "To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover."; nothing created |
 | `NoteInput.CreateGlissando` | changed | refused |
 
 ## Did nothing in either mode (needs another selection) (6)
@@ -54,7 +60,7 @@ In code: `dorico_bridge.modes.required_mode(command)` gives the `WindowMode` to 
 | `Edit.PasteReduce` | refused | refused |
 | `Edit.Redo` | refused | refused |
 
-## Both modes (83)
+## Both modes (85)
 
 | Command | In Write mode | In Engrave mode |
 |---|---|---|
@@ -106,6 +112,8 @@ In code: `dorico_bridge.modes.required_mode(command)` gives the `WindowMode` to 
 | `NoteInput.AddJazzArticulation?Definition=plop` | changed | changed |
 | `NoteInput.AddJazzArticulation?Definition=scoop` | changed | changed |
 | `NoteInput.CreateBarLine` | ran, nothing changed | ran, nothing changed |
+| `NoteInput.CreateBarLine?Definition=dotted&UseLocalOverride=0` * | barline created | barline created |
+| `NoteInput.CreateBarLine?Definition=startend&UseLocalOverride=0` * | barline created | barline created |
 | `NoteInput.CreateBarLine?Value=double` | ran, nothing changed | ran, nothing changed |
 | `NoteInput.CreateBarLine?Value=end repeat` | ran, nothing changed | ran, nothing changed |
 | `NoteInput.CreateBarLine?Value=final` | ran, nothing changed | ran, nothing changed |
@@ -141,3 +149,5 @@ In code: `dorico_bridge.modes.required_mode(command)` gives the `WindowMode` to 
 | `NoteInput.CreateSlashedVoice` | changed | changed |
 | `Page.LockLayout` | changed | changed |
 | `Page.UnlockLayout` | ran, nothing changed | ran, nothing changed |
+
+\* Not from the probe: Stream Deck plugin on Windows (Dorico 6.2), by hand with a bar selected, 13 December 2026.

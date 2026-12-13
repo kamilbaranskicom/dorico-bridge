@@ -373,6 +373,54 @@
    "write": "ran, nothing changed",
    "engrave": "ran, nothing changed"
   },
+  "NoteInput.CreateBarLine?Definition=dotted&UseLocalOverride=0": {
+   "mode": "any",
+   "write": "barline created",
+   "engrave": "barline created",
+   "source": "Stream Deck plugin on Windows (Dorico 6.2), by hand with a bar selected, 13 December 2026"
+  },
+  "NoteInput.CreateBarLine?Definition=double&UseLocalOverride=0": {
+   "mode": "write",
+   "write": "barline created",
+   "engrave": "message \"To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover.\"; nothing created",
+   "source": "Stream Deck plugin on Windows (Dorico 6.2), by hand with a bar selected, 13 December 2026"
+  },
+  "NoteInput.CreateBarLine?Definition=end&UseLocalOverride=0": {
+   "mode": "write",
+   "write": "barline created",
+   "engrave": "message \"To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover.\"; nothing created",
+   "source": "Stream Deck plugin on Windows (Dorico 6.2), by hand with a bar selected, 13 December 2026"
+  },
+  "NoteInput.CreateBarLine?Definition=short&UseLocalOverride=0": {
+   "mode": "write",
+   "write": "barline created",
+   "engrave": "message \"To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover.\"; nothing created",
+   "source": "Stream Deck plugin on Windows (Dorico 6.2), by hand with a bar selected, 13 December 2026"
+  },
+  "NoteInput.CreateBarLine?Definition=single&UseLocalOverride=0": {
+   "mode": "write",
+   "write": "barline created",
+   "engrave": "message \"To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover.\"; nothing created",
+   "source": "Stream Deck plugin on Windows (Dorico 6.2), by hand with a bar selected, 13 December 2026"
+  },
+  "NoteInput.CreateBarLine?Definition=start&UseLocalOverride=0": {
+   "mode": "write",
+   "write": "barline created",
+   "engrave": "message \"To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover.\"; nothing created",
+   "source": "Stream Deck plugin on Windows (Dorico 6.2), by hand with a bar selected, 13 December 2026"
+  },
+  "NoteInput.CreateBarLine?Definition=startend&UseLocalOverride=0": {
+   "mode": "any",
+   "write": "barline created",
+   "engrave": "barline created",
+   "source": "Stream Deck plugin on Windows (Dorico 6.2), by hand with a bar selected, 13 December 2026"
+  },
+  "NoteInput.CreateBarLine?Definition=tick&UseLocalOverride=0": {
+   "mode": "write",
+   "write": "barline created",
+   "engrave": "message \"To add bars, first add a time signature. If you want to add more time but no time signature, instead enter a duration like +4q into the popover.\"; nothing created",
+   "source": "Stream Deck plugin on Windows (Dorico 6.2), by hand with a bar selected, 13 December 2026"
+  },
   "NoteInput.CreateBarLine?Value=double": {
    "mode": "any",
    "write": "ran, nothing changed",

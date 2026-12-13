@@ -5,6 +5,7 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `dorico_bridge.modes`: barlines (`NoteInput.CreateBarLine?Definition=start|end|single|double|tick|short`) work only in Write mode; in Engrave mode Dorico shows a message about adding bars and creates nothing (`dotted`, `startend` work in both; KNOWLEDGE LIVE-46). Rows not from the mode probe carry a `source`, marked in `docs/command-modes-6.2.md`.
 - `find` knows more of what we already do: new verbs `bars.select`, `bars.delete`, `clef.set`, `mode.switch`,
   `view.galley_page`, `layout.system_width`, `project.open` / `close` / `save` / `status`, and a live way for
   `breaks.system` (select bar N, then `Edit.CreateSystemBreak`; KNOWLEDGE LIVE-43, LIVE-44, LIVE-45). `find` also

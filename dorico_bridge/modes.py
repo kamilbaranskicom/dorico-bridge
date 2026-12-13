@@ -25,7 +25,8 @@ WINDOW_MODE = {"engrave": "kEngraveMode", "write": "kWriteMode"}
 
 
 def load():
-    """The whole data file: {"about", "tested", "fixture", "commands": {command: {"mode", "write", "engrave"}}}."""
+    """The whole data file: {"about", "tested", "fixture", "commands": {command: {"mode", "write", "engrave"[, "source"]}}}
+    ("source": where a row comes from when it is not from the probe described in "about")."""
     global _CACHE
     if _CACHE is None:
         with open(_DATA, encoding="utf-8") as f:
@@ -66,12 +67,23 @@ def markdown():
          "(`Window.SwitchMode?WindowMode=…`). Engrave mode always shows page view.", ""]
     titles = [("engrave", "Engrave mode only"), ("write", "Write mode only"),
               ("unknown", "Did nothing in either mode (needs another selection)"), ("any", "Both modes")]
+    sources = []      # rows not from the probe above say where they come from ("source"): footnote marks
     for key, title in titles:
         rows = sorted(by.get(key, []))
         if not rows:
             continue
         L += ["## %s (%d)" % (title, len(rows)), "", "| Command | In Write mode | In Engrave mode |", "|---|---|---|"]
-        L += ["| `%s` | %s | %s |" % (c.replace("|", "\\|"), v["write"], v["engrave"]) for c, v in rows]
+        for c, v in rows:
+            mark = ""
+            if v.get("source"):
+                if v["source"] not in sources:
+                    sources.append(v["source"])
+                mark = " " + "*" * (sources.index(v["source"]) + 1)
+            L.append("| `%s`%s | %s | %s |" % (c.replace("|", "\\|"), mark, v["write"], v["engrave"]))
+        L.append("")
+    for i, src in enumerate(sources):
+        L.append("%s Not from the probe: %s." % ("\\*" * (i + 1), src))
+    if sources:
         L.append("")
     return "\n".join(L)
 

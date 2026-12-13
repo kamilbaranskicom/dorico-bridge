@@ -92,7 +92,7 @@ def known_words(query_words, vocabulary):
 def intent_score(query_words, intents):
     """0.8 when every word of a several-word intent is in the query, 0.6 for a one-word intent, else 0: a verb
     whose intent the request names keeps its place even when the rest of the request is about the music
-    ("transponuj partię trąbki" -> transpose.score)."""
+    ("transpose the trumpet part", said in Polish, still finds transpose.score)."""
     best = 0.0
     for phrase in intents or []:
         pw = words(phrase)

@@ -362,7 +362,8 @@ M.openAnswers = {
   { button = "Do Not Activate" },                       -- "Activate playback?"
   { text = "earlier version", button = "OK" },          -- the project was saved by an earlier Dorico
   { text = "automatically updated", button = "OK" },    -- Dorico 5.x -> 6.x automatic project update notice
-  { text = "missing fonts", button = "OK" },            -- missing fonts on this host (keep project references)
+  { text = "missing fonts", button = "OK", key = "return" },  -- missing fonts on this host (keep project references);
+                                                       -- its OK button has no AX title (13.12, MusGlyphs on A2): Return
   { text = "playback template", button = "Continue" },  -- missing third-party playback template (keep project as is)
   { text = "factory playback template", button = "Use Auto Playback Template" },  -- factory template (e.g. HSO) not installed here
   { text = "future application", button = "OK" },       -- VST plugin (e.g. Kontakt) needs a newer version
@@ -438,7 +439,17 @@ local function answerFor(d, answers)
   for _, r in ipairs(answers) do
     if (not r.text or low:find(r.text:lower(), 1, true)) and (not r.check or r.check(d)) then
       for _, b in ipairs(d.buttons) do if b == r.button then return r end end
+      if r.key then return r end                      -- button not readable by Accessibility: its key instead
     end
+  end
+end
+-- Answer a dialog with rule r: press its button, or (no such button readable) send r.key to the dialog.
+local function answerWith(d, r)
+  local b = M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8)
+  if b then return M.press(b) end
+  if r.key then
+    M.activate(); pcall(function() d.el:performAction("AXRaise") end); M.sleep(0.3)
+    hs.eventtap.keyStroke({}, r.key, 0, M.app())
   end
 end
 
@@ -472,7 +483,7 @@ function M.dismissDialogs(answers, seconds)
       if not onlyCancel then
         local r = answerFor(d, rules)
         if r then
-          M.press(M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
+          answerWith(d, r)
           dismissed[#dismissed + 1] = { text = d.text, buttons = d.buttons, pressed = r.button, app = d.app }
           did = true
         end
@@ -515,6 +526,16 @@ function M.open(path, answers, launch)
         work, M.maxOpenProjects())
     end
   end
+  -- 13.12.2026 (Mac #2): while a dialog nobody answers is up (Missing Fonts), every `open` was queued by macOS and
+  -- Dorico opened them all at once when the dialog went away (11 copies in a minute). No open behind such a dialog.
+  if launch ~= false and M.app() then
+    for _, d in ipairs(M.dialogs()) do
+      local onlyCancel = #d.buttons == 0 or (#d.buttons == 1 and d.buttons[1] == "Cancel")
+      if not onlyCancel and not answerFor(d, rules) then
+        return nil, "dialog: " .. hs.json.encode({ text = d.text, buttons = d.buttons }, false)
+      end
+    end
+  end
   if launch ~= false and not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
   local unknown, since = nil, 0
   for i = 1, 180 do
@@ -526,7 +547,7 @@ function M.open(path, answers, launch)
         if not onlyCancel then
           local r = answerFor(d, rules)
           if r then
-            M.press(M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
+            answerWith(d, r)
             M.lastOpenDialogs[#M.lastOpenDialogs + 1] = { text = d.text, buttons = d.buttons, pressed = r.button, app = d.app }
             pressed = true
           else

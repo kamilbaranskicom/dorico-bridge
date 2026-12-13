@@ -163,6 +163,7 @@ class RemoteControl:
         """Send a request ('getstatus', 'getappinfo', 'getcommands', 'getflows', 'getlayouts', ...) and return the reply.
         For a command, only a message "response" is its reply: anything else Dorico pushes is kept aside."""
         self._send(dict(message=message, **fields))
+        partial = 0
         while True:
             m = self._recv()
             if message == "command" and (m or {}).get("message") != "response":
@@ -171,6 +172,14 @@ class RemoteControl:
             if m and m.get("message") in ("status", "selectionchanged", "optionschanged", "librarychanged") \
                     and message != "getstatus":
                 self.pushed.append(m)
+                continue
+            if message == "getstatus" and m and m.get("message") != "response" and "hasScore" not in m \
+                    and partial < 5:
+                # Mac #2, 13.12: Dorico also pushes partial "status" notifications (only what changed, ~13 keys,
+                # no noteInputActive/inStepTimeInput), and one was taken as the reply: 74 caret trials on F08, F09,
+                # A1, A2 were recorded as "no caret" with the caret in place. A full reply has hasScore.
+                self.pushed.append(m)
+                partial += 1
                 continue
             return m
 

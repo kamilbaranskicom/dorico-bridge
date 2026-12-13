@@ -1095,13 +1095,30 @@ local function nowTick()
   if DB.config().now_strip == false then DORICO_BRIDGE_NOW_STRIP = nil; return nowHide() end
   local h = nowHeight()
   DORICO_BRIDGE_NOW_STRIP = h
-  if not attr or not readyOn() or os.time() - attr.modification > 900 or not (busy or queueRunning()) then
+  if not readyOn() or not (busy or queueRunning()) then
     return nowHide()
   end
-  if nowCanvas and nowStamp == attr.modification and nowDrawnH == h then return end
-  local t = readJson(NOW_PATH) or {}
-  local fresh = nowStamp ~= attr.modification
-  nowStamp, nowDrawnH = attr.modification, h
+  -- 13.12 (Mac #2): the strip hid itself when the test wrote nothing for 15 min - exactly when a test hung on a dialog
+  -- ("playback template") and the strip was most needed. Now it stays: the queue job's title, how long without news
+  -- and the dialog Dorico waits on (looked up every 30 s).
+  local stale = not attr or os.time() - attr.modification > 900
+  local stamp = stale and -math.floor(os.time() / 30) or attr.modification
+  if nowCanvas and nowStamp == stamp and nowDrawnH == h then return end
+  local t
+  if stale then
+    local q = readJson(queueNowPath) or {}
+    local mins = attr and math.floor((os.time() - attr.modification) / 60) or nil
+    local why = mins and ("no news from the test for " .. mins .. " min") or "the test says nothing about itself"
+    local ok, ds = pcall(DB.dialogs)
+    if ok and ds and ds[1] then
+      why = "DORICO WAITS ON A DIALOG: " .. ds[1].text:sub(1, 160) .. " [" .. table.concat(ds[1].buttons, " / ") .. "]   ·   " .. why
+    end
+    t = { what = q.title or "test running", why = why, job = q.id and ("queue job " .. q.id) or "" }
+  else
+    t = readJson(NOW_PATH) or {}
+  end
+  local fresh = nowStamp ~= stamp
+  nowStamp, nowDrawnH = stamp, h
   local key = (t.what or "") .. "|" .. (t.where or "")
   if fresh and nowLast and nowLast.key ~= key then
     local hist = DORICO_BRIDGE_NOW_HISTORY

@@ -507,6 +507,13 @@ function M.open(path, answers, launch)
   M.dismissDialogs(answers, 0)
   if M.app() and not win() then                -- most tests need one project: do not let copies pile up
     pcall(M.limitOpen, M.maxOpenProjects() - 1, name)
+    -- 13.12.2026: the limit was best effort; when closing failed (Dorico stuck) every open added one more copy
+    -- (Mac #2: 5-7 work copies at once). Now it is a hard limit: no new copy while too many are open.
+    local work = #M.openSummary().work
+    if work >= M.maxOpenProjects() then
+      return nil, string.format("%d work copies already open (limit %d) and closing them failed: not opening another",
+        work, M.maxOpenProjects())
+    end
   end
   if launch ~= false and not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
   local unknown, since = nil, 0
@@ -584,6 +591,26 @@ function M.closeProjectEnabled()
   if not ok or not mi then return nil end
   return mi.enabled and true or false
 end
+-- 13.12.2026 (Mac #2): a text item left in edit (NoteInput.CreateText through Remote Control) greys out File >
+-- Close Project with no dialog open; Dorico then refuses every command, closing fails and the test copies piled up
+-- (5-7 open, the guard restarted Dorico three times). Escape ends the edit (Dorico keeps the text). Presses Escape
+-- up to 3 times while Close Project stays disabled and no dialog is open; returns closeProjectEnabled() after.
+function M.unstick()
+  local en = M.closeProjectEnabled()
+  if en ~= false then return en end
+  for i = 1, 3 do
+    if #M.dialogs() > 0 then break end
+    M.activate(); M.sleep(0.3)
+    local a = M.app(); if not a then return nil end
+    hs.eventtap.keyStroke({}, "escape", 0, a); M.sleep(0.5)
+    en = M.closeProjectEnabled()
+    if en ~= false then
+      print(os.date("%H:%M:%S") .. " dorico-bridge: Dorico unstuck with Escape x" .. i)
+      return en
+    end
+  end
+  return en
+end
 function M.closeNamed(names)
   local want = {}
   for _, n in ipairs(names or {}) do want[n] = true end
@@ -594,7 +621,7 @@ function M.closeNamed(names)
     M.activate(); p.w:performAction("AXRaise"); pcall(function() p.w:setAttributeValue("AXMain", true) end); M.sleep(0.7)
     -- 13.12.2026 (Mac #2): Dorico can keep every File menu item greyed out with no dialog open; clicking then
     -- does nothing and each round waited 15 s for nothing (closeNamed of 11 copies took 267 s, every 5 min).
-    if not M.closeProjectEnabled() then
+    if not M.closeProjectEnabled() and not M.unstick() then
       return false, "File > Close Project is disabled (no dialog open: Dorico's menus are stuck)"
     end
     M.menu({ "File", "Close Project" })

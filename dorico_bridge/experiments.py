@@ -635,7 +635,13 @@ class Bench:
         src = self.lab.fixture(self.fixture)
         d = self.lab._new_dir("bench")
         self.name = "exp-" + os.path.basename(d)[4:]
-        self.work = self.lab._open_copy(src, d, self.name)
+        try:
+            self.work = self.lab._open_copy(src, d, self.name)
+        except RuntimeError as e:
+            if "not opening another" in str(e):         # hard limit in DB.open (13.12.2026): stop, do not pile up
+                self.name = None
+                raise Unavailable(str(e))
+            raise
         self.open_dialogs = self.lab.open_dialogs
         ok, text = self._save()
         if not ok:

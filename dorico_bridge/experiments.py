@@ -337,11 +337,25 @@ class Lab:
         except Exception:  # noqa: BLE001
             return 0
 
+    def _escape_dialogs(self):
+        """Bring each open dialog to the front and press Escape (editors such as Edit Lines ignore Escape when they
+        are not in front, and their buttons have no titles). True when none is left."""
+        try:
+            r = self.hs.call("(function() local n0 = #DB.dialogs(); for _, d in ipairs(DB.dialogs()) do "
+                             "pcall(function() d.el:setAttributeValue('AXMain', true) end); "
+                             "pcall(function() d.el:performAction('AXRaise') end); DB.sleep(0.4); "
+                             "hs.eventtap.keyStroke({}, 'escape', 20000, DB.app()); DB.sleep(0.8) end; "
+                             "return {before = n0, after = #DB.dialogs()} end)()", 30) or {}
+            return int(r.get("before") or 0) > 0 and int(r.get("after") or 0) == 0
+        except Exception:  # noqa: BLE001
+            return False
+
     def _open_copy(self, src, d, name):
         work = os.path.join(d, name + ".dorico")
         shutil.copy2(src, work)
         self.open_dialogs = []
         answers, launch = self.dialog_answers(), True
+        escaped = False
         rec = self.recovery_rule()
         if rec:
             answers.append(rec)
@@ -355,6 +369,15 @@ class Lab:
             m = re.match(r"ERROR dialog: (.*)", text, re.S)
             if not m:
                 raise RuntimeError("Dorico could not open the copy: %s" % text)
+            if not escaped and self._escape_dialogs():
+                # Mac #2, 13.12 18:26: atlas param-values ran Engrave.EditLines; the Edit Lines editor (no OK/Cancel
+                # titles, Escape ignored while it was not in front) stayed open and every later job stopped here for
+                # 40 min. A dialog left over from a command is not a question: raise it, Escape, open again.
+                escaped = True
+                if self.log:
+                    self.log("  a dialog was left open (%s): closed with Escape, opening again"
+                             % json.loads(m.group(1)).get("text", "")[:80])
+                continue
             answers = answers + [self.answer_dialog(json.loads(m.group(1)))]
             launch = False                              # the file is already opening behind the dialog
         raise RuntimeError("Dorico could not open the copy: it kept showing dialogs")

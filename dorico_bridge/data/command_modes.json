@@ -1,0 +1,597 @@
+{
+ "about": "Which Remote Control commands work only in Write mode or only in Engrave mode (Dorico 6.2, macOS). Each command ran twice on a fresh copy of fixture A5 with notes selected (Edit.SelectAll, Filter.NotesAndChords): once in Write mode, once in Engrave mode; the file was compared before and after and Dorico's log read. mode: engrave = does something only in Engrave mode; write = only in Write mode; any = in both; unknown = did nothing in either (needs another selection).",
+ "tested": "2026-12-11 03:25:15",
+ "fixture": "A5-voltas-barnums.dorico",
+ "commands": {
+  "Edit.AddOssiaAbove": {
+   "mode": "write",
+   "write": "changed",
+   "engrave": "refused"
+  },
+  "Edit.AddOssiaBelow": {
+   "mode": "write",
+   "write": "changed",
+   "engrave": "refused"
+  },
+  "Edit.AlignDynamics": {
+   "mode": "engrave",
+   "write": "refused",
+   "engrave": "ran, nothing changed"
+  },
+  "Edit.BeamTogether": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.BreakBeam": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ChangeVoiceDirection": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ChangeVoiceToDownstem1": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.ChangeVoiceToDownstem2": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.ChangeVoiceToDownstemSlash1": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.ChangeVoiceToNext": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.ChangeVoiceToStemlessSlash1": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.ChangeVoiceToUpstem1": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.ChangeVoiceToUpstem2": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.ChangeVoiceToUpstemSlash1": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.ClearNoteheadSetOverride": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Edit.CreateCondensingChange": {
+   "mode": "engrave",
+   "write": "refused",
+   "engrave": "not run"
+  },
+  "Edit.CreateFrameBreak": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.CreateSystemBreak": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.CrossStaffAbove": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Edit.CrossStaffBelow": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Edit.FlipItem": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.GroupDynamicsTogether": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.MakeMultiNoteTremolo": {
+   "mode": "unknown",
+   "write": "not run",
+   "engrave": "not run"
+  },
+  "Edit.MakeNewRepeatEndingLine": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Edit.PasteArticulations": {
+   "mode": "unknown",
+   "write": "refused",
+   "engrave": "refused"
+  },
+  "Edit.PasteExplode": {
+   "mode": "unknown",
+   "write": "refused",
+   "engrave": "refused"
+  },
+  "Edit.PasteIntoVoice": {
+   "mode": "unknown",
+   "write": "refused",
+   "engrave": "refused"
+  },
+  "Edit.PasteReduce": {
+   "mode": "unknown",
+   "write": "refused",
+   "engrave": "refused"
+  },
+  "Edit.PropagateProperties": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Edit.PropertiesToggleGlobalLocal": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Edit.Redo": {
+   "mode": "unknown",
+   "write": "refused",
+   "engrave": "refused"
+  },
+  "Edit.ResetAppearance": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ResetBeaming": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ResetPosition": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Edit.SelectAtEndOfFlow": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.SelectMore": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Edit.SelectToEndOfSystem": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.SetNoteheadSetOverride?NoteheadSetEntityID=noteheadset.Xnoteheads": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SetNoteheadSetOverride?NoteheadSetEntityID=noteheadset.circleXNoteheads": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SetNoteheadSetOverride?NoteheadSetEntityID=noteheadset.circledNoteheads": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SetNoteheadSetOverride?NoteheadSetEntityID=noteheadset.diamondNoteheads": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SetNoteheadSetOverride?NoteheadSetEntityID=noteheadset.plusNoteheads": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SetNoteheadSetOverride?NoteheadSetEntityID=noteheadset.slashNoteheads": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SetNoteheadSetOverride?NoteheadSetEntityID=noteheadset.triangleUpNoteheads": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SetNoteheadSetOverride?NoteheadSetEntityID=noteheadset.whiteDiamondNoteheads": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SingleNoteTremoloOneStroke": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SingleNoteTremoloThreeStrokes": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SingleNoteTremoloTwoStrokes": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SingleNoteTremoloZOnStem": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SplitBeam": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.SwapVoices": {
+   "mode": "write",
+   "write": "ran, nothing changed",
+   "engrave": "refused"
+  },
+  "Edit.ToggleBarConsolidation": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ToggleHideNotehead": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ToggleHideStem": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ToggleLaissezVibrerTie": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ToggleLayoutCondensing": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ToggleLayoutTransposition": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ToggleRoundBracketsForNotehead": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ToggleSquareBracketsForNotehead": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.ToggleSuppressPlayback": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Edit.Undo": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Engrave.ClearLayoutHorizontalSpacingAdjustments": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Engrave.ClearLayoutVerticalSpacingAdjustments": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Engrave.CreateBrace": {
+   "mode": "engrave",
+   "write": "refused",
+   "engrave": "changed"
+  },
+  "Engrave.CreateBracket": {
+   "mode": "engrave",
+   "write": "refused",
+   "engrave": "changed"
+  },
+  "Engrave.CreateBracketAndBarlineReset": {
+   "mode": "engrave",
+   "write": "refused",
+   "engrave": "changed"
+  },
+  "Engrave.CreateSubBracket": {
+   "mode": "engrave",
+   "write": "refused",
+   "engrave": "changed"
+  },
+  "Engrave.LyricLineUserYOffsetsReset": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "Engrave.SplitMultirest": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.AddJazzArticulation?Definition=doit": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.AddJazzArticulation?Definition=fall": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.AddJazzArticulation?Definition=plop": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.AddJazzArticulation?Definition=scoop": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateBarLine": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreateBarLine?Value=double": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreateBarLine?Value=end repeat": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreateBarLine?Value=final": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreateBarLine?Value=start repeat": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreateBarRepeatRegion": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateClef": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreateClef?Definition=alto": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateClef?Definition=bass": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateClef?Definition=tenor": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateClef?Definition=treble": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateCue": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreateDynamic?Definition=cresc.": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=dim.": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=f": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=f>p": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=ff": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=fff": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=fp": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=mf": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=mp": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=p": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=p<f": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=pp": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=ppp": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateDynamic?Definition=sfz": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateGlissando": {
+   "mode": "write",
+   "write": "changed",
+   "engrave": "refused"
+  },
+  "NoteInput.CreateGraceNote": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateKeySignature": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreateOrnament": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreatePause": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreatePlayingTechnique": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  },
+  "NoteInput.CreateRehearsalMark": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateSlashedRegion": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "NoteInput.CreateSlashedVoice": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Page.ClearAllDefinitionOverrides": {
+   "mode": "engrave",
+   "write": "refused",
+   "engrave": "ran, nothing changed"
+  },
+  "Page.ClearDefinitionOverride": {
+   "mode": "engrave",
+   "write": "refused",
+   "engrave": "ran, nothing changed"
+  },
+  "Page.LockFrame": {
+   "mode": "engrave",
+   "write": "ran, nothing changed",
+   "engrave": "changed"
+  },
+  "Page.LockLayout": {
+   "mode": "any",
+   "write": "changed",
+   "engrave": "changed"
+  },
+  "Page.LockSystem": {
+   "mode": "engrave",
+   "write": "ran, nothing changed",
+   "engrave": "changed"
+  },
+  "Page.MakeIntoFrame": {
+   "mode": "engrave",
+   "write": "ran, nothing changed",
+   "engrave": "changed"
+  },
+  "Page.MakeIntoSystem": {
+   "mode": "engrave",
+   "write": "ran, nothing changed",
+   "engrave": "changed"
+  },
+  "Page.MoveBarsToNextSystem": {
+   "mode": "engrave",
+   "write": "ran, nothing changed",
+   "engrave": "changed"
+  },
+  "Page.MoveBarsToPreviousSystem": {
+   "mode": "engrave",
+   "write": "ran, nothing changed",
+   "engrave": "changed"
+  },
+  "Page.UnlockLayout": {
+   "mode": "any",
+   "write": "ran, nothing changed",
+   "engrave": "ran, nothing changed"
+  }
+ }
+}

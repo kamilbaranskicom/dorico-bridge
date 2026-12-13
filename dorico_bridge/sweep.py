@@ -584,6 +584,12 @@ def _weight(kind):
     return 0 if kind.startswith("~") else 1 if "/value" in kind or kind.startswith("+") else 2
 
 
+def _mode_cell(command):
+    """Write / Engrave only (dorico_bridge.modes, docs/command-modes-6.2.md), empty when it works in both or untested."""
+    from . import modes
+    return {"engrave": "Engrave only", "write": "Write only"}.get(modes.mode_of(command) or "", "")
+
+
 def commands_doc(paths, title="Dorico commands: what they write"):
     """A Markdown catalogue from sweep.jsonl files: every command with its context and result, and for those
     that changed the file the kinds of records changed (ids replaced by *, the same change counted once)."""
@@ -604,12 +610,14 @@ def commands_doc(paths, title="Dorico commands: what they write"):
           "that differ between Dorico's saves before and after the command (`+` added, `-` removed, `~` changed; "
           "`(xN)`: on N objects). \"unchanged\" means Dorico ran the command and saved, and nothing but the save "
           "date changed; \"not run\" means Dorico did not run it in that context." % (
-              len(recs), ", ".join("%d %s" % (v, k) for k, v in sorted(counts.items()))), ""]
+              len(recs), ", ".join("%d %s" % (v, k) for k, v in sorted(counts.items()))),
+          "", "\"Mode\": the command does something only in that window mode (`dorico_bridge.modes`, "
+          "[command-modes-6.2.md](command-modes-6.2.md)); switch first with `Window.SwitchMode`.", ""]
     by_area = {}
     for r in recs.values():
         by_area.setdefault(r.get("area", "?"), []).append(r)
     for area in sorted(by_area):
-        md += ["## " + area, "", "| Command | Context | Result | What changed in the file |", "|---|---|---|---|"]
+        md += ["## " + area, "", "| Command | Context | Result | Mode | What changed in the file |", "|---|---|---|---|---|"]
         for r in sorted(by_area[area], key=lambda r: (ORDER.get(r["result"], 9), r["command"])):
             what = []
             for m, dd in (r.get("diff") or {}).items():
@@ -622,6 +630,7 @@ def commands_doc(paths, title="Dorico commands: what they write"):
                 what.append("Dorico quit")
             if "ms" in r:
                 what.append("ran in %d ms" % r["ms"])
-            md.append("| `%s` | %s | %s | %s |" % (r["command"], r.get("context", ""), r["result"], "<br>".join(what)))
+            md.append("| `%s` | %s | %s | %s | %s |" % (r["command"], r.get("context", ""), r["result"],
+                                                         _mode_cell(r["command"]), "<br>".join(what)))
         md.append("")
     return "\n".join(md) + "\n"

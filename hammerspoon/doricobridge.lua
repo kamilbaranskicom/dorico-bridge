@@ -867,11 +867,13 @@ function M.setControl(w, id, value)
       -- Some Qt check boxes change their look on AXPress but do not emit the signal (Export Audio: "Export
       -- players as separate files" leaves the player list disabled), or ignore AXPress (the players in that
       -- list). Space on the focused box behaves like a click. Keys go only when focus is verifiably on it.
-      pcall(function() e:setAttributeValue("AXFocused", true) end); M.sleep(0.25)
-      local foc = ax.systemWideElement():attributeValue("AXFocusedUIElement")
-      if foc and A(foc, "AXIdentifier") == A(e, "AXIdentifier") and A(foc, "AXRole") == role then
-        hs.eventtap.keyStroke({}, "space", 20000); M.sleep(0.35)
-      end
+      -- 13.12 (Kamil): the space went to the score, not to the box, and started playback (Play.StartOrStop in the
+      -- log 1.5 s after each options dialog opened: the focused element matched, but the dialog was not the key
+      -- window). No keys here: a mouse click on the box's centre, with its window raised, lands on the box.
+      local win = A(e, "AXWindow")
+      if win then pcall(function() win:setAttributeValue("AXMain", true) end); pcall(function() win:performAction("AXRaise") end); M.sleep(0.2) end
+      local f = A(e, "AXFrame")
+      if f and f.w and f.w > 0 then hs.eventtap.leftClick({ x = f.x + f.w / 2, y = f.y + f.h / 2 }); M.sleep(0.4) end
     end
     if A(e, "AXValue") ~= want then e:performAction("AXPress"); M.sleep(0.3) end
     if A(e, "AXValue") ~= want then return false, id .. " did not change (radio group? set the other button)" end

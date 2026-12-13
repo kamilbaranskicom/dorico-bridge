@@ -256,7 +256,8 @@ def ways(verb, caps=None):
             continue
         c = cb.get(cid) or {}
         res[w] = {"capability": cid, "status": c.get("status", "unknown"), "entry": c.get("entry"),
-                  "how": verb.get("offline_cli" if w == "offline" else "live_how") or c.get("entry") or "", "tested": c.get("tested", "")}
+                  "how": verb.get("offline_cli" if w == "offline" else "live_how") or c.get("how") or c.get("entry") or "",
+                  "tested": c.get("tested", "")}
     return res
 
 

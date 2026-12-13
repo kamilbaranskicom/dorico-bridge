@@ -998,7 +998,7 @@ DORICO_BRIDGE_GUARD_TIMER = hs.timer.doEvery(20, guardTick)
 -- config.json "now_strip": false turns it off.
 local NOW_PATH = bridgeHome .. "/now-testing.json"
 local NOW_MIN, NOW_MAX, NOW_GRIP = 24, 600, 7
-local nowCanvas, nowStamp, nowDrag = nil, nil, nil
+local nowCanvas, nowStamp, nowDrag, nowDrawnH = nil, nil, nil, nil
 DORICO_BRIDGE_NOW_HISTORY = DORICO_BRIDGE_NOW_HISTORY or {}
 local function nowHeight()
   local h = tonumber(guardDB().config().now_strip_height) or 40
@@ -1098,11 +1098,12 @@ local function nowTick()
   if not attr or not readyOn() or os.time() - attr.modification > 900 or not (busy or queueRunning()) then
     return nowHide()
   end
-  if nowCanvas and nowStamp == attr.modification then return end
+  if nowCanvas and nowStamp == attr.modification and nowDrawnH == h then return end
   local t = readJson(NOW_PATH) or {}
-  nowStamp = attr.modification
+  local fresh = nowStamp ~= attr.modification
+  nowStamp, nowDrawnH = attr.modification, h
   local key = (t.what or "") .. "|" .. (t.where or "")
-  if nowLast and nowLast.key ~= key then
+  if fresh and nowLast and nowLast.key ~= key then
     local hist = DORICO_BRIDGE_NOW_HISTORY
     hist[#hist + 1] = os.date("%H:%M ") .. nowLast.text
     while #hist > 40 do table.remove(hist, 1) end

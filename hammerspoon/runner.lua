@@ -1022,7 +1022,13 @@ local function nowScreenFrame()
 end
 -- Right corner of the strip (Kamil 13.12): how long the job runs, when it last did something, its ETA and a rough ETA
 -- of the whole queue for this Mac. Read from the share's jobs/ at most once a minute (cached).
-local JOBS_DIR = "/Volumes/kb/dorico/jobs"
+-- The share's jobs/ folder: discover.json "jobs", else next to "share" (.../share -> .../jobs), like the dashboard's www.
+local function jobsDir()
+  local c = dConf()
+  if c.jobs and c.jobs ~= "" then return c.jobs end
+  if c.share and c.share ~= "" then return c.share:gsub("/+$", ""):gsub("/[^/]+$", "") .. "/jobs" end
+  return nil
+end
 local nowStatsCache, nowStatsAt = nil, 0
 local function parseTime(s)
   local y, mo, d, h, mi, se = tostring(s or ""):match("(%d+)-(%d+)-(%d+) (%d+):(%d+):(%d+)")
@@ -1049,7 +1055,8 @@ local function nowStats()
   nowStatsAt = os.time()
   local q = readJson(queueNowPath) or {}
   local st = {}
-  if hs.fs.attributes(JOBS_DIR .. "/state") == nil then nowStatsCache = st; return st end
+  local JOBS_DIR = jobsDir()
+  if not JOBS_DIR or hs.fs.attributes(JOBS_DIR .. "/state") == nil then nowStatsCache = st; return st end
   local states, last = {}, {}
   for f in hs.fs.dir(JOBS_DIR .. "/state") do
     if f:match("%.json$") and not f:match("^%._") then

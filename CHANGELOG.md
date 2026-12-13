@@ -5,6 +5,14 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `find` knows more of what we already do: new verbs `bars.select`, `bars.delete`, `clef.set`, `mode.switch`,
+  `view.galley_page`, `layout.system_width`, `project.open` / `close` / `save` / `status`, and a live way for
+  `breaks.system` (select bar N, then `Edit.CreateSystemBreak`; KNOWLEDGE LIVE-43, LIVE-44, LIVE-45). `find` also
+  lists matching findings from KNOWLEDGE.md, and query words the bridge knows nothing about ("the trumpet part")
+  no longer hide a match ("transponuj partię trąbki" finds `transpose.score`). More Polish intents.
+- Plugins: a plugin file called `dorico_bridge_plugin.py` is reported under the name of its folder
+  (`plugin:koledy-pipeline`), so several repositories' plugins can be told apart in `caps` and `find`.
+- `dorico_bridge.modes`: which Remote Control commands work only in Write or only in Engrave mode (`required_mode(cmd)`, `switch_command(cmd, current)`), measured on Dorico 6.2 (KNOWLEDGE LIVE-42); `docs/command-modes-6.2.md`, and a Mode column in `sweep.commands_doc`.
 - Runner: you can step in while a job works. Bring another app to the front and the job waits (menu bar 🎼💤) before
   its next keystroke, click or activation of Dorico, so nothing is typed into your app; it goes on when Dorico is in
   front again or keyboard and mouse have been idle for `user_away_resume_seconds` (config.json, default 20), and then

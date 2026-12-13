@@ -41,9 +41,12 @@ class Verbs(unittest.TestCase):
         self.assertEqual(VB.choose_way(both, "closed")["way"], "offline")
         self.assertEqual(VB.choose_way(both, "open-unsaved")["way"], "live")
         self.assertEqual(VB.choose_way(both, "user-working")["way"], "live")
-        file_only = VB.verb("breaks.system")
+        file_only = VB.verb("layout.system_indent")
         self.assertEqual(VB.choose_way(file_only, "user-working")["way"], "ask")
         self.assertEqual(VB.choose_way(file_only, "unknown")["way"], "offline")
+        breaks = VB.verb("breaks.system")             # live since LIVE-43: a voice command works in the open project
+        self.assertEqual(VB.choose_way(breaks, "user-working")["way"], "live")
+        self.assertEqual(VB.choose_way(breaks, "closed")["way"], "offline")
         live_only = VB.verb("transpose.score")
         self.assertEqual(VB.choose_way(live_only, "closed")["way"], "live")
         with self.assertRaises(ValueError):
@@ -60,6 +63,23 @@ class Verbs(unittest.TestCase):
             self.assertTrue(res["verbs"], q)
             self.assertEqual(res["verbs"][0]["id"], want, q)
             self.assertIn("choose", res["verbs"][0])
+
+    def test_words_unknown_to_the_bridge_do_not_hide_a_match(self):
+        for q, want in [("transponuj partię trąbki", "transpose.score"),
+                        ("usuń ostatni takt", "bars.delete"),
+                        ("zaznacz takt 5", "bars.select"),
+                        ("change clef to bass", "clef.set"),
+                        ("przełącz tryb Engrave", "mode.switch"),
+                        ("porównaj dwa pliki dorico", "project.diff")]:
+            res = find(q, atlas=False)
+            self.assertTrue(res["verbs"], q)
+            self.assertEqual(res["verbs"][0]["id"], want, q)
+
+    def test_findings_from_knowledge(self):
+        rows = __import__("dorico_bridge.find", fromlist=["knowledge_rows"]).knowledge_rows()
+        self.assertTrue(any(r["id"] == "LIVE-43" for r in rows))
+        res = find("NavigateRightBar select one bar", atlas=False)
+        self.assertIn("LIVE-43", [k["id"] for k in res["knowledge"]])
 
     def test_unknown_task_says_so(self):
         res = find("zzqx", atlas=False)
@@ -97,6 +117,16 @@ class Plugins(unittest.TestCase):
                 self.assertEqual(find("page turns", atlas=False)["verbs"][0]["id"], "layout.page_turns")
             finally:
                 PL._loaded = saved
+
+
+    def test_plugin_named_after_its_repository(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "studio-repo")
+            os.makedirs(repo)
+            with open(os.path.join(repo, "dorico_bridge_plugin.py"), "w", encoding="utf-8") as f:
+                f.write("CAPABILITIES = [{'id': 'studio.x', 'title': 'x', 'layer': 'file', 'status': 'implemented'}]\n")
+            res = PL.load(dirs=[os.path.join(repo, "dorico_bridge_plugin.py")], entry_points=False)
+            self.assertEqual(res["capabilities"][0]["source"], "plugin:studio-repo")
 
 
 class Generated(unittest.TestCase):

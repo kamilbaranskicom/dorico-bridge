@@ -12,10 +12,13 @@ verified way; check the result as the verb says.
 |---|---|---|---|---|
 | `bar_numbers` | Bar number frequency and interval in a layout | `recipe.bar_numbers` (implemented) | `recipe.live_set_option` (implemented) | read the layout option back; PDF shows the numbers |
 | `barlines.set` | Barline type at bars (double before sections, thick mid-phrase, final, repeats) | `file.barlines.set` (verified) | `live.command` (verified) | file: barlines() in the saved copy; Dorico round trip |
-| `breaks.system` | System or frame (page) breaks before given bars in one layout | `file.breaks.add` (verified) | — | file: `layout list`/breaks in the saved copy; page: export PDF and check the first bar of every system |
+| `bars.delete` | Delete bars at a position (e.g. the last bar) | — | `live.command` (verified) | file: bar count of the flow in the saved project; or Edit.Undo |
+| `bars.select` | Select bar N (the whole bar, all staves) in the open project | — | `live.command` (verified) | getstatus hasSelection; the next command acts on bar N (e.g. a system break lands there) |
+| `breaks.system` | System or frame (page) breaks before given bars in one layout | `file.breaks.add` (verified) | `live.command` (verified) | file: `layout list`/breaks in the saved copy; page: export PDF and check the first bar of every system |
 | `chords.erase_background` | Erase background behind all chord symbols (global or one layout) | `file.chords.erase_background` (verified) | `live.chords.erase_background` (verified) | file: chord symbol properties in the copy |
 | `chords.simplify` | Simpler chord symbols for chosen players (C13(#11) -> C7) | `file.chords.simplify_for` (implemented) | — | file: chord symbols per player in the copy |
 | `chords.visibility` | Show or hide chord symbols for a player | `file.chords.visibility` (verified) | `recipe.live_set_option` (implemented) | file: player chord setting |
+| `clef.set` | Clef change at the selection or caret | — | `live.command` (verified) | file: clef events in the saved copy |
 | `cues.add` | Cue regions in parts (e.g. a click track before entries) | `file.cues.add` (recipe) | — | file: cue regions; PDF of the parts |
 | `drums.from_midi` | Drum-set notation from MIDI drums | `file.drums.from_midi` (recipe) | — | file: notes; PDF |
 | `export.midi` | Export MIDI | — | `live.command` (verified) | the .mid file exists; notes and velocities as expected |
@@ -26,10 +29,12 @@ verified way; check the result as the verb says.
 | `layout.option` | Any Layout Options value in chosen layouts (spacing, staff size, bar numbers, multirests...) | `file.layout.options` (verified) | `recipe.live_set_option` (implemented) | read the option back (file: layout get; live: getoptions) |
 | `layout.page_size` | Page size and orientation per layout | `file.layout.page_size` (verified) | — | file: layout get pageSize |
 | `layout.system_indent` | Narrow or indent one system (e.g. a short 3-bar line) | `file.layout.system_indent` (verified) | — | file: system_indents() in the saved copy; page: PDF |
+| `layout.system_width` | Make the music on a system wider or narrower in small steps | — | `live.command` (verified) | Engrave mode shows the system's width; PDF |
 | `layouts.new` | New, duplicated or cloned layout | `file.layouts.clone_part` (recipe) | `recipe.live_duplicate_layout` (implemented) | file: layout list |
 | `library.copy` | Copy library entities (styles, playing techniques, instruments) between projects | `file.library.copy_entities` (implemented) | — | file: entities and references |
 | `lyrics.check` | Lyrics: differences between voices, hyphenation, typos, orphans | `file.lyrics.check` (verified) | — | read only |
 | `lyrics.edit` | Fix, move or delete a lyric syllable | `file.lyrics.edit` (implemented) | — | file: lyrics in the copy |
+| `mode.switch` | Switch Dorico mode (Setup, Write, Engrave, Play, Print) | — | `live.command` (verified) | getstatus windowMode |
 | `multirests` | Multi-bar rests on or off in a layout | `recipe.multirests` (implemented) | `recipe.live_set_option` (implemented) | read the option back |
 | `notes.shift_octave` | Move notes by octaves (e.g. only those out of range) | `file.notes.shift_octave` (implemented) | — | file: notes and ranges in the copy |
 | `notes.velocity` | MIDI velocity overrides of notes | `file.notes.velocity` (verified) | — | file: notes --details; MIDI export |
@@ -38,8 +43,12 @@ verified way; check the result as the verb says.
 | `players.rename` | Rename a player or instrument | `file.players.rename` (recipe) | `recipe.live_rename_player` (implemented) | file: player names |
 | `popover.enter` | Enter a marking through a popover (dynamics, tempo, meter, key, clef, chord...) | — | `recipe.live_popover_entry` (implemented) | file: the new item in the saved copy; on a mismatch queue a targeted experiment, do not try variants blindly |
 | `project.apply_plan` | Make a project match a plan (what should be where), changing only what differs, then check the saved file | `file.apply` (implemented) | — | built in: the new version is read back; remaining differences are listed as failed |
+| `project.close` | Close projects (optionally discarding changes) | — | `live.close_all` (verified) | getstatus hasScore = false |
 | `project.diff` | What changed between two versions of a project | `file.tree.diff` (implemented) | — | read only |
 | `project.notes` | Notes of an instrument with bar:beat positions | `file.notes` (verified) | — | read only |
+| `project.open` | Open a project in Dorico | — | `live.open` (verified) | getstatus hasScore; the window title shows the file |
+| `project.save` | Save the open project | — | `live.save` (verified) | file modification time |
+| `project.status` | What Dorico is doing now: project open, mode, selection, open projects | — | `live.remote_api` (verified) | read only |
 | `project.summary` | Players, instruments, bars, time signatures, rehearsal marks | `file.summary` (verified) | — | read only |
 | `project_info` | Project Info of the project and its flows (title, composer, arranger...) | `file.project_info` (verified) | — | file: project-info read back |
 | `property.set` | Set a property (Properties panel) on all items of one kind, globally or in one layout | — | `live.set_property` (verified) | file: the property in the saved copy |
@@ -47,6 +56,7 @@ verified way; check the result as the verb says.
 | `rehearsal.add` | Add rehearsal marks at bars (with a suffix such as ': VERSE 1') | `file.rehearsal.add` (verified) | `live.command` (verified) | file: rehearsal_marks() in the saved copy; Dorico round trip |
 | `rehearsal.suffix` | Rename a rehearsal mark (custom suffix, e.g. ': CHORUS 1') | `file.rehearsal.suffix` (verified) | `live.command` (verified) | file: mark suffix in the copy |
 | `transpose.score` | Transpose a whole project by an interval | — | `live.transpose_score` (verified) | every note checked in the saved copy; ranges checked |
+| `view.galley_page` | Galley view or page view | — | `live.command` (verified) | look at the window; no status field tells the view |
 
 ## Capabilities
 

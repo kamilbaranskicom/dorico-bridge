@@ -19,6 +19,7 @@ Plugins are code run by the bridge: put only your own or trusted files there.
 """
 import importlib.util
 import os
+import re
 
 GROUP = "dorico_bridge.capabilities"
 _loaded = None
@@ -93,9 +94,12 @@ def load(reload=False, dirs=None, entry_points=True):
             files += [(fn, os.path.join(d, fn)) for fn in sorted(os.listdir(d))
                       if fn.endswith(".py") and not fn.startswith(("_", "."))]
     for fn, path in files:
-        source = "plugin:" + fn[:-3]
+        name = fn[:-3]
+        if name == "dorico_bridge_plugin":      # the usual name in a repository: call it after the repository
+            name = os.path.basename(os.path.dirname(os.path.abspath(path))) or name
+        source = "plugin:" + name
         try:
-            spec = importlib.util.spec_from_file_location("dorico_bridge_plugin_" + fn[:-3], path)
+            spec = importlib.util.spec_from_file_location("dorico_bridge_plugin_" + re.sub(r"\W", "_", name), path)
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
             _take(res, mod, source)

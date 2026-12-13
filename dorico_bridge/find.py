@@ -4,11 +4,15 @@ find: one search over everything the bridge knows, in English or Polish.
     find("system breaks in the piano part")      # or the same request in Polish
     -> verbs with their ways (offline / live, status, ready command) and which way to take,
        capabilities and recipes not attached to a verb,
+       findings about driving Dorico (KNOWLEDGE.md rows, LIVE-nn) when the file is next to the package,
        options from the options atlas (path, label, what it changes) when the atlas folder is configured.
 
 Use it before doing anything by hand: if a verb has a verified way, use that way; screenshots and clicking are the
 last resort. Matching is word-based, ignores accents and letter case, and accepts word stems (Polish endings).
+Query words that appear nowhere in what the bridge knows ("the trumpet part" in "transpose the trumpet part")
+do not count against a match.
 """
+import os
 import re
 import unicodedata
 
@@ -55,17 +59,71 @@ def score(query_words, *fields, weights=None):
     return total / len(query_words)
 
 
+KNOWLEDGE_MD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "KNOWLEDGE.md")
+_knowledge = None
+
+
+def knowledge_rows(path=None):
+    """Rows of KNOWLEDGE.md ({"id", "text", "status", "how"}); [] when the file is not there (installed package)."""
+    global _knowledge
+    if _knowledge is not None and path is None:
+        return _knowledge
+    rows = []
+    try:
+        with open(path or KNOWLEDGE_MD, encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"\|\s*([A-Z]+-\d+)\s*\|(.*)\|\s*([^|]*)\|\s*([^|]*)\|\s*$", line.strip())
+                if m:
+                    rows.append({"id": m.group(1), "text": m.group(2).strip(), "status": m.group(3).strip(),
+                                 "how": m.group(4).strip()})
+    except OSError:
+        pass
+    if path is None:
+        _knowledge = rows
+    return rows
+
+
+def known_words(query_words, vocabulary):
+    """The query words that match something the bridge knows; all of them when none does."""
+    kept = [q for q in query_words if any(_match(q, h) for h in vocabulary)]
+    return kept or query_words
+
+
+def intent_score(query_words, intents):
+    """0.8 when every word of a several-word intent is in the query, 0.6 for a one-word intent, else 0: a verb
+    whose intent the request names keeps its place even when the rest of the request is about the music
+    ("transponuj partię trąbki" -> transpose.score)."""
+    best = 0.0
+    for phrase in intents or []:
+        pw = words(phrase)
+        if pw and all(any(_match(q, h) >= 0.8 for q in query_words) for h in pw):
+            best = max(best, 0.8 if len(pw) > 1 else 0.6)
+    return best
+
+
 def find(query, state="unknown", limit=8, atlas=True, atlas_dir=None):
-    """Verbs, capabilities and atlas options for a task described in words. `state` is the project's state in
-    Dorico (see verbs.choose_way); each verb hit says which way to take in that state."""
+    """Verbs, capabilities, findings and atlas options for a task described in words. `state` is the project's
+    state in Dorico (see verbs.choose_way); each verb hit says which way to take in that state."""
     from .catalog import catalog
-    qw = words(query)
     caps = catalog()
-    out = {"query": query, "state": state, "verbs": [], "capabilities": [], "options": [], "notes": []}
+    all_verbs = VB.verbs()
+    rows = knowledge_rows()
+    vocab = set()
+    for v in all_verbs:
+        vocab.update(words(" ".join([v["id"].replace(".", " ").replace("_", " "), v["title"],
+                                     " ".join(v.get("intent") or [])])))
+    for c in caps:
+        vocab.update(words(c["id"].replace(".", " ").replace("_", " ") + " " + c["title"]))
+    for r in rows:
+        vocab.update(words(r["text"]))
+    qw = known_words(words(query), vocab)
+    out = {"query": query, "state": state, "verbs": [], "capabilities": [], "knowledge": [], "options": [],
+           "notes": []}
     used = set()
-    for v in VB.verbs():
+    for v in all_verbs:
         s = score(qw, v["id"].replace(".", " ").replace("_", " "), v["title"], " ".join(v.get("intent") or []),
                   v.get("notes", ""), weights=[1.0, 0.9, 1.0, 0.5])
+        s = max(s, intent_score(qw, v.get("intent")))
         if s < 0.34:
             continue
         w = VB.ways(v, caps)
@@ -89,6 +147,12 @@ def find(query, state="unknown", limit=8, atlas=True, atlas_dir=None):
                                         "status": c["status"], "entry": c.get("entry"), "scope": c.get("scope")})
     out["capabilities"].sort(key=lambda x: -x["score"])
     out["capabilities"] = out["capabilities"][:limit]
+    for r in rows:
+        s = score(qw, r["text"])
+        if s >= 0.5:
+            out["knowledge"].append({"score": round(s, 2), "id": r["id"], "status": r["status"], "text": r["text"]})
+    out["knowledge"].sort(key=lambda x: -x["score"])
+    out["knowledge"] = out["knowledge"][:3]
     if atlas:
         try:
             from . import atlas_catalog as AC
@@ -121,6 +185,11 @@ def format_text(res):
         lines.append("other capabilities:")
         for c in res["capabilities"]:
             lines.append("    %-32s %-5s %-11s %s" % (c["id"], c["layer"], c["status"], c["title"]))
+    if res.get("knowledge"):
+        lines.append("findings (KNOWLEDGE.md):")
+        for k in res["knowledge"]:
+            t = k["text"]
+            lines.append("    %-8s %-10s %s" % (k["id"], k["status"], t if len(t) <= 220 else t[:217] + "..."))
     if res["options"]:
         lines.append("options (atlas):")
         for o in res["options"]:

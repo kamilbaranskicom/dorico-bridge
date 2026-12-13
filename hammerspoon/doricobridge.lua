@@ -366,6 +366,9 @@ M.openAnswers = {
                                                        -- its OK button has no AX title (13.12, MusGlyphs on A2): Return
   { text = "playback template", button = "Continue" },  -- missing third-party playback template (keep project as is)
   { text = "factory playback template", button = "Use Auto Playback Template" },  -- factory template (e.g. HSO) not installed here
+  -- 13.12 (Mac #2): a user template (NotePerformer) not installed here offers ONLY "Use Auto Playback Template" - the
+  -- Continue rule above matched the text but had no button, and every open stopped at the dialog. Fallback:
+  { text = "playback template", button = "Use Auto Playback Template" },
   { text = "future application", button = "OK" },       -- VST plugin (e.g. Kontakt) needs a newer version
   { text = "newer version", button = "OK" },            -- VST plugin patch created by a newer version
   { text = "kontakt", button = "OK" },                  -- Kontakt warning dialog during startup or project load

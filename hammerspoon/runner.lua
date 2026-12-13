@@ -1120,8 +1120,20 @@ local function nowDraw(t, h)
     nowCanvas:level(hs.canvas.windowLevels.status)
     nowCanvas:behavior({ "canJoinAllSpaces", "stationary" })
     nowCanvas:canvasMouseEvents(true, true, false, false)
-    nowCanvas:mouseCallback(function(_, msg, _, _, y)
-      if msg ~= "mouseDown" or y > NOW_GRIP then return end
+    nowCanvas:mouseCallback(function(_, msg, _, x, y)
+      if msg ~= "mouseDown" then return end
+      if y > NOW_GRIP then
+        if x < 60 and y < 40 then                         -- the ▶ / ▼ arrow: unfold / fold the description
+          DORICO_BRIDGE_NOW_EXPANDED = not DORICO_BRIDGE_NOW_EXPANDED
+          nowStamp = nil
+          if not DORICO_BRIDGE_NOW_EXPANDED and nowCanvas then
+            local f = nowScreenFrame(); local hh = nowHeight()
+            nowCanvas:frame({ x = f.x, y = f.y + f.h - hh, w = f.w, h = hh })
+          end
+          if DORICO_BRIDGE_NOW_TICK then DORICO_BRIDGE_NOW_TICK() end
+        end
+        return
+      end
       -- drag the top edge: follow the mouse until the button is released
       nowDrag = hs.eventtap.new({ hs.eventtap.event.types.leftMouseDragged, hs.eventtap.event.types.leftMouseUp },
         function(ev)
@@ -1144,53 +1156,84 @@ local function nowDraw(t, h)
     nowCanvas:frame(rect)
   end
   local function has(s) return s and s ~= "" end
-  local big = math.max(13, math.min(22, math.floor(h * 0.3)))
+  -- 13.12 (Kamil): the description may be long. Click ▶ to unfold the strip to its full text (▼ folds it back);
+  -- a strip made taller by its edge also wraps the text instead of cutting it.
+  local expanded = DORICO_BRIDGE_NOW_EXPANDED == true
+  local big = math.max(13, math.min(22, math.floor(nowHeight() * 0.3)))
   local small = math.max(11, big - 2)
-  local line1 = "▶ " .. (t.what or "?") .. (has(t.where) and ("    @ " .. t.where) or "")
+  local line1 = (expanded and "▼ " or "▶ ") .. (t.what or "?") .. (has(t.where) and ("    @ " .. t.where) or "")
   local tail = {}
   if has(t.why) then tail[#tail + 1] = t.why end
   if has(t.step) then tail[#tail + 1] = t.step end
   if has(t.job) then tail[#tail + 1] = t.job end
   local why = table.concat(tail, "   ·   ")
-  local els = {
-    { type = "rectangle", action = "fill", fillColor = { white = 0.08, alpha = 0.9 } },
-    { type = "rectangle", action = "fill", fillColor = { white = 0.35, alpha = 0.9 },    -- the grip (drag to resize)
-      frame = { x = 0, y = 0, w = rect.w, h = 2 } },
-    { type = "text", text = line1, textSize = big, textColor = { white = 1 },
-      frame = { x = 12, y = 4, w = rect.w - 24, h = big + 6 }, textLineBreak = "truncateTail" },
-  }
+  -- right corner first: it decides how wide the text on the left may be
   local okS, S = pcall(nowStats)
-  local RW = 0
+  local RW, r = 0, {}
   if okS and S and (S.runs or S.waiting) then
-    local r = {}
     if S.runs then r[#r + 1] = "running " .. S.runs .. (S.lastStep and ("  ·  last step " .. S.lastStep) or "") end
     if S.eta or S.progress then r[#r + 1] = "job ETA " .. (S.eta or "?") .. (S.progress and ("  (" .. S.progress .. ")") or "") end
     if S.waiting then r[#r + 1] = "queue: " .. S.waiting .. " waiting  ·  all done ~" .. (S.etaAll or "?") end
-    RW = math.min(620, math.floor(rect.w * 0.3))
-    local rl = math.max(1, math.min(#r, math.floor((h - 6) / (small + 5))))
+    RW = math.min(620, math.floor(fr.w * 0.3))
+  end
+  local textW = fr.w - 24 - (RW > 0 and RW + 16 or 0)
+  local function linesOf(text, size)
+    local ok, sz = pcall(hs.drawing.getTextDrawingSize, text, { size = size })
+    if not ok or not sz or not sz.w then return 1 end
+    return math.max(1, math.ceil(sz.w * 1.04 / textW))
+  end
+  local L1, LH1, LH2 = linesOf(line1, big), big + 5, small + 5
+  local W = has(why) and linesOf(why, small) or 0
+  local hist = DORICO_BRIDGE_NOW_HISTORY
+  local l1, lw
+  if expanded then
+    l1, lw = L1, W
+    local need = 6 + l1 * LH1 + 4 + lw * LH2 + 8
+    if #hist > 0 then need = need + (math.min(#hist, 12) + 1) * (small + 4) + 4 end
+    need = math.max(need, #r * LH2 + 12, h)
+    h = math.min(NOW_MAX, need)
+    rect = { x = fr.x, y = fr.y + fr.h - h, w = fr.w, h = h }
+    nowCanvas:frame(rect)                    -- over the windows for now; DORICO_BRIDGE_NOW_STRIP keeps the folded height
+  else
+    if h < 70 then
+      l1, lw = 1, (W > 0 and 1 or 0)
+    else
+      local rows = h - 12
+      l1 = math.max(1, math.min(L1, math.floor((rows - (W > 0 and LH2 or 0)) / LH1)))
+      lw = math.max(W > 0 and 1 or 0, math.min(W, math.floor((rows - l1 * LH1) / LH2)))
+    end
+  end
+  local els = {
+    { type = "rectangle", action = "fill", fillColor = { white = 0.08, alpha = expanded and 0.96 or 0.9 } },
+    { type = "rectangle", action = "fill", fillColor = { white = 0.35, alpha = 0.9 },    -- the grip (drag to resize)
+      frame = { x = 0, y = 0, w = rect.w, h = 2 } },
+    { type = "text", text = line1, textSize = big, textColor = { white = 1 },
+      frame = { x = 12, y = 4, w = textW, h = l1 * LH1 + 2 },
+      textLineBreak = (l1 > 1) and "wordWrap" or "truncateTail" },
+  }
+  if RW > 0 then
+    local rl = math.max(1, math.min(#r, math.floor((h - 6) / LH2)))
     local shown = {}
     for i = 1, rl do shown[i] = r[i] end
     els[#els + 1] = { type = "text", text = table.concat(shown, "\n"), textSize = small,
       textColor = { white = 0.85 }, textAlignment = "right",
       frame = { x = rect.w - RW - 12, y = 6, w = RW, h = h - 8 }, textLineBreak = "truncateTail" }
-    els[3].frame.w = rect.w - 24 - RW - 16
   end
-  local y = 4 + big + 4
-  local whyLines = math.max(1, math.min(4, math.floor((h - y - 4) / (small + 5))))
-  if h < 70 then whyLines = 1 end
-  els[#els + 1] = { type = "text", text = why, textSize = small, textColor = { white = 0.75 },
-    frame = { x = 12, y = y, w = rect.w - 24 - (RW > 0 and RW + 16 or 0), h = (small + 5) * whyLines },
-    textLineBreak = whyLines > 1 and "wordWrap" or "truncateTail" }
-  y = y + (small + 5) * whyLines + 6
-  local hist = DORICO_BRIDGE_NOW_HISTORY
+  local y = 4 + l1 * LH1 + 4
+  if lw > 0 then
+    els[#els + 1] = { type = "text", text = why, textSize = small, textColor = { white = 0.75 },
+      frame = { x = 12, y = y, w = textW, h = LH2 * lw + 2 },
+      textLineBreak = (lw > 1) and "wordWrap" or "truncateTail" }
+    y = y + LH2 * lw + 6
+  end
   if h - y >= small + 6 and #hist > 0 then
-    local lines = {}
+    local hl = {}
     for i = #hist, 1, -1 do
-      if (#lines + 1) * (small + 4) > h - y - 4 then break end
-      lines[#lines + 1] = hist[i]
+      if (#hl + 2) * (small + 4) > h - y - 4 then break end
+      hl[#hl + 1] = hist[i]
     end
-    els[#els + 1] = { type = "text", text = "earlier:\n" .. table.concat(lines, "\n"), textSize = small - 1,
-      textColor = { white = 0.55 }, frame = { x = 12, y = y, w = rect.w - 24 - (RW > 0 and RW + 16 or 0), h = h - y - 2 },
+    els[#els + 1] = { type = "text", text = "earlier:\n" .. table.concat(hl, "\n"), textSize = small - 1,
+      textColor = { white = 0.55 }, frame = { x = 12, y = y, w = textW, h = h - y - 2 },
       textLineBreak = "truncateTail" }
   end
   nowCanvas:replaceElements(table.unpack(els))
@@ -1212,6 +1255,7 @@ local function nowTick()
   -- and the dialog Dorico waits on (looked up every 30 s).
   local stale = not attr or os.time() - attr.modification > 900
   local stamp = (stale and "silent" or tostring(attr.modification)) .. ":" .. math.floor(os.time() / 30)
+  stamp = stamp .. (DORICO_BRIDGE_NOW_EXPANDED and ":open" or "")
   if nowCanvas and nowStamp == stamp and nowDrawnH == h then return end
   local t
   if stale then

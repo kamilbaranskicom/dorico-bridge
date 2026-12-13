@@ -46,27 +46,17 @@ EDIT_WRITE_OK = {"set", "list_of", "A", "E", "Node", "key", "value", "clone"}
 
 def validate_edit(code):
     """Like discover.validate, for a function edit(d, lib) that may change the trees in memory."""
-    banned = D.BAN_ATTRS - EDIT_WRITE_OK
+    import ast
     try:
-        import ast
         tree = ast.parse(code)
     except SyntaxError as e:
         return "syntax error: %s" % e
-    ok = False
-    for n in ast.walk(tree):
-        if isinstance(n, (ast.Import, ast.ImportFrom)):
-            mods = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""]
-            if any(m.split(".")[0] not in D.ALLOWED_IMPORTS for m in mods):
-                return "import not allowed"
-        elif isinstance(n, ast.Name) and n.id in D.BAN_NAMES:
-            return "use of %s is not allowed" % n.id
-        elif isinstance(n, ast.Attribute) and (n.attr.startswith("_") or n.attr in banned):
-            return "attribute .%s is not allowed" % n.attr
-        elif isinstance(n, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.ClassDef)):
-            return "%s is not allowed" % type(n).__name__
-        elif isinstance(n, ast.FunctionDef) and n.name == "edit" and len(n.args.args) == 2:
-            ok = True
-    return None if ok else "no function edit(d, lib) with two arguments"
+    problem = D.guard_problem(tree, D.BAN_ATTRS - EDIT_WRITE_OK)
+    if problem:
+        return problem
+    if not any(isinstance(n, ast.FunctionDef) and n.name == "edit" and len(n.args.args) == 2 for n in ast.walk(tree)):
+        return "no function edit(d, lib) with two arguments"
+    return None
 
 
 def run_edit(code, src, out, budget=120):
@@ -75,19 +65,27 @@ def run_edit(code, src, out, budget=120):
     problem = validate_edit(code)
     if problem:
         return problem
-    name, prefix = D.sandbox()
     tmp = tempfile.mkdtemp(prefix="dorico-edit-")
     try:
         target = os.path.join(tmp, "edited.dorico")
-        args = json.dumps({"code": code, "src": os.path.abspath(src), "out": target, "edit": True})
+        src = os.path.realpath(src)
+        args = json.dumps({"code": code, "src": src, "out": os.path.realpath(target), "edit": True})
         worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discover_worker.py")
-        if name == "bubblewrap":
-            prefix = prefix[:-1] + ["--bind", tmp, tmp, "--"]
         try:
-            p = subprocess.run(prefix + [sys.executable, "-I", "-B", worker], input=args, capture_output=True,
-                               text=True, encoding="utf-8", timeout=budget, cwd=tmp)
+            name, cmd, sb_tmp = D.sandboxed([sys.executable, "-I", "-B", worker], read_files=[src], write_dirs=[tmp])
+        except D.SandboxUnavailable as e:
+            return str(e)
+        try:
+            p = subprocess.run(cmd, input=args, capture_output=True, text=True, encoding="utf-8", timeout=budget,
+                               cwd=tmp)
         except subprocess.TimeoutExpired:
             return "the edit took longer than %d s" % budget
+        finally:
+            for t in sb_tmp:
+                try:
+                    os.remove(t)
+                except OSError:
+                    pass
         try:
             r = json.loads((p.stdout or "").strip().splitlines()[-1])
         except (IndexError, ValueError):
@@ -337,11 +335,25 @@ class Lab:
         except Exception:  # noqa: BLE001
             return 0
 
+    def _escape_dialogs(self):
+        """Bring each open dialog to the front and press Escape (editors such as Edit Lines ignore Escape when they
+        are not in front, and their buttons have no titles). True when none is left."""
+        try:
+            r = self.hs.call("(function() local n0 = #DB.dialogs(); for _, d in ipairs(DB.dialogs()) do "
+                             "pcall(function() d.el:setAttributeValue('AXMain', true) end); "
+                             "pcall(function() d.el:performAction('AXRaise') end); DB.sleep(0.4); "
+                             "hs.eventtap.keyStroke({}, 'escape', 20000, DB.app()); DB.sleep(0.8) end; "
+                             "return {before = n0, after = #DB.dialogs()} end)()", 30) or {}
+            return int(r.get("before") or 0) > 0 and int(r.get("after") or 0) == 0
+        except Exception:  # noqa: BLE001
+            return False
+
     def _open_copy(self, src, d, name):
         work = os.path.join(d, name + ".dorico")
         shutil.copy2(src, work)
         self.open_dialogs = []
         answers, launch = self.dialog_answers(), True
+        escaped = False
         rec = self.recovery_rule()
         if rec:
             answers.append(rec)
@@ -355,6 +367,15 @@ class Lab:
             m = re.match(r"ERROR dialog: (.*)", text, re.S)
             if not m:
                 raise RuntimeError("Dorico could not open the copy: %s" % text)
+            if not escaped and self._escape_dialogs():
+                # Mac #2, 13.12 18:26: atlas param-values ran Engrave.EditLines; the Edit Lines editor (no OK/Cancel
+                # titles, Escape ignored while it was not in front) stayed open and every later job stopped here for
+                # 40 min. A dialog left over from a command is not a question: raise it, Escape, open again.
+                escaped = True
+                if self.log:
+                    self.log("  a dialog was left open (%s): closed with Escape, opening again"
+                             % json.loads(m.group(1)).get("text", "")[:80])
+                continue
             answers = answers + [self.answer_dialog(json.loads(m.group(1)))]
             launch = False                              # the file is already opening behind the dialog
         raise RuntimeError("Dorico could not open the copy: it kept showing dialogs")
@@ -379,13 +400,22 @@ class Lab:
             return {"text": "did not close correctly", "button": "Discard All"}
         return None
 
-    def after_command(self):
-        """One job: is Dorico still running, and Escape any dialog a command opened. Returns (alive, closed)."""
+    def after_command(self, late=0.0):
+        """One job: is Dorico still running, and Escape any dialog a command opened. Returns (alive, closed).
+        late: seconds to look once more when nothing was open (some windows open a moment after the command is in
+        Dorico's log; Chord Symbol Options stayed open in front of the next tests, 10 December 2026)."""
         try:
             r = self.hs.call(AFTER_COMMAND, 30)
             if isinstance(r, dict) and "alive" in r:
                 self.closed_dialogs = list(r.get("names") or [])
-                return bool(r["alive"]), int(r.get("n") or 0)
+                alive, n = bool(r["alive"]), int(r.get("n") or 0)
+                if alive and not n and late:
+                    time.sleep(late)
+                    if self.hs.call("#DB.dialogs()", 20):
+                        r = self.hs.call(AFTER_COMMAND, 30) or {}
+                        self.closed_dialogs = list(r.get("names") or [])
+                        n = int(r.get("n") or 0)
+                return alive, n
         except Exception:  # noqa: BLE001
             pass
         alive = self.dorico_running()
@@ -488,7 +518,7 @@ class Lab:
             mark = self.hs.log_mark()
             ok, text = self.hs.command(*cmds, wait=30, via="remote")
             res["dorico"] = text.strip()[:600]
-            alive, n = self.after_command()
+            alive, n = self.after_command(late=1.0)
             if not alive:
                 res.update(ok=True, crashed=True, diff={})
                 return res
@@ -576,16 +606,25 @@ def user_questions(paths=(), texts=()):
 # found by their role (DB.dialogs: AXDialog windows and sheets), not by title: a dialog's title can look like
 # a project's (e.g. "Insert Bar Number Change"). A dialog with only Cancel is Dorico working: left alone.
 # A command that opens a dialog does not finish (and Dorico queues every later command) until it is closed.
+# Close the dialogs a command opened: Cancel or Close, else the window's close button, else Escape. A dialog with
+# only Cancel is Dorico working (a progress window) and stays. A dialog with no buttons found may be a progress
+# window too, or a large options window (Engrave > Chord Symbol Options: M.dialogInfo stops at 400 elements before
+# reaching its buttons, 10 December 2026): it is looked at again after 1.5 s and closed if it is still there.
 AFTER_COMMAND = (
-    "(function() if not DB.app() then return {alive = false, n = 0} end; local n, names = 0, {}; "
+    "(function() if not DB.app() then return {alive = false, n = 0} end; local n, names, later = 0, {}, false; "
+    "local function close(d) "
+    "  local c = DB.find(d.el, 'AXButton', '^Cancel$', 10) or DB.find(d.el, 'AXButton', '^Close$', 10); "
+    "  local x = d.el:attributeValue('AXCloseButton'); "
+    "  if c then c:performAction('AXPress') elseif x then x:performAction('AXPress') "
+    "  else hs.eventtap.keyStroke({}, 'escape', 0, DB.app()) end; "
+    "  n = n + 1; names[#names + 1] = (d.text or ''):sub(1, 120) "
+    "end; "
     "for _, d in ipairs(DB.dialogs()) do "
-    "  local progress = #d.buttons == 0 or (#d.buttons == 1 and d.buttons[1] == 'Cancel'); "
-    "  if not progress then "
-    "    local c = DB.find(d.el, 'AXButton', '^Cancel$', 10) or DB.find(d.el, 'AXButton', '^Close$', 10); "
-    "    if c then c:performAction('AXPress') else hs.eventtap.keyStroke({}, 'escape', 0, DB.app()) end; "
-    "    n = n + 1; names[#names + 1] = (d.text or ''):sub(1, 120) "
-    "  end "
-    "end; if n > 0 then DB.sleep(0.8) end; return {alive = true, n = n, names = names} end)()")
+    "  if #d.buttons == 0 then later = true "
+    "  elseif not (#d.buttons == 1 and d.buttons[1] == 'Cancel') then close(d) end "
+    "end; "
+    "if later then DB.sleep(1.5); for _, d in ipairs(DB.dialogs()) do if #d.buttons == 0 then close(d) end end end; "
+    "if n > 0 then DB.sleep(0.8) end; return {alive = true, n = n, names = names} end)()")
 
 _BENCH_IGNORE = re.compile(r"/idGenerators/|/info/|/lastSaved")
 
@@ -617,7 +656,13 @@ class Bench:
         src = self.lab.fixture(self.fixture)
         d = self.lab._new_dir("bench")
         self.name = "exp-" + os.path.basename(d)[4:]
-        self.work = self.lab._open_copy(src, d, self.name)
+        try:
+            self.work = self.lab._open_copy(src, d, self.name)
+        except RuntimeError as e:
+            if "not opening another" in str(e):         # hard limit in DB.open (13.12.2026): stop, do not pile up
+                self.name = None
+                raise Unavailable(str(e))
+            raise
         self.open_dialogs = self.lab.open_dialogs
         ok, text = self._save()
         if not ok:
@@ -632,6 +677,24 @@ class Bench:
         if self.name:
             self.hs.close_all(discard=[self.name])
             self.name = None
+
+    def is_open(self):
+        """Is the bench copy open in Dorico? False on the Steinberg Hub (no project), after a crash, or when the
+        copy was closed: commands then answer kCommandNotAllowed, which is no result about the command
+        (Mac #2, 11 December 2026: 612 such records in param_values)."""
+        if not self.name:
+            return False
+        try:
+            return any(self.name in str(p) for p in (self.hs.projects() or []))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def ensure_open(self):
+        """Open a fresh copy when the bench copy is not open. Returns True when it (re)opened one."""
+        if self.is_open():
+            return False
+        self.open()
+        return True
 
     def _save(self):
         """File.Save through the Remote Control API only (the script path waits up to 90 s behind a dialog). Not
@@ -685,8 +748,7 @@ class Bench:
             why = self.lab.allowed(c)
             if why:
                 return {"ok": False, "error": why}
-        if not self.name:
-            self.open()
+        self.ensure_open()
         res = {"ok": False, "kind": "command", "fixture": self.fixture, "commands": list(setup) + list(select) +
                list(commands), "dir": os.path.dirname(self.work), "bench": True}
         if self.open_dialogs and self.reopened == 1:
@@ -708,10 +770,15 @@ class Bench:
         if all(ok for _, _, ok in done):
             res["dorico"] = "done (remote)"
         elif any(code == "kCommandNotAllowed" for _, code, _ in done):
+            if not self.is_open():                     # refused because there was no project: not a result
+                self.name = None
+                res.update(ok=False, context_lost=True,
+                           error="the experiment copy is not open in Dorico (Steinberg Hub?): no result")
+                return res
             res["dorico"] = "NOT CONFIRMED (refused: kCommandNotAllowed)"
         else:
             res["dorico"] = "NOT CONFIRMED (remote)"
-        alive, n = self.lab.after_command()
+        alive, n = self.lab.after_command(late=1.0)
         if not alive:
             self.name = None                                   # the copy is gone with Dorico
             res.update(ok=True, crashed=True)

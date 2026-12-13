@@ -151,7 +151,7 @@ class Sweeps(unittest.TestCase):
         report = open(os.path.join(self.tmp, "o1", "report.md"), encoding="utf-8").read()
         self.assertIn("**Edit.Crashes** @all: crashed", report)
         doc = S.commands_doc([os.path.join(self.tmp, "o1", "sweep.jsonl")])
-        self.assertIn("| `Edit.Crashes` | all | crashed | Dorico quit |", doc)
+        self.assertIn("| `Edit.Crashes` | all | crashed |  | Dorico quit |", doc)   # Mode column empty (untested)
         self.assertIn("logicalStaveIDOverride", doc)
         # a second sweep runs nothing again (done, or crashed before)
         again = self._sweep(os.path.join(self.tmp, "o2"), SweepDorico(), share, fast=fast)

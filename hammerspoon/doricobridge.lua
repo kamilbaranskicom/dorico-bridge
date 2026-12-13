@@ -17,6 +17,11 @@
 local M = {}
 local ax = require("hs.axuielement")
 
+-- A Dorico that hangs (too many projects, a beachball) answers no Accessibility call; macOS waits 6 s for each one,
+-- and Hammerspoon with it, menu bar included. 3 s is plenty for a Dorico that answers (12.12.2026).
+M.axTimeout = 3
+pcall(function() ax.systemWideElement():setTimeout(M.axTimeout) end)
+
 M.bundle = "com.steinberg.dorico6"
 M.audioBundle = "com.steinberg.app.vstaudioengine"
 M.base = nil
@@ -25,6 +30,10 @@ M.logfile = os.getenv("HOME") .. "/Library/Application Support/Steinberg/Dorico 
 
 -------------------------------------------------------------------------- queue
 local function write(path, text) local f = io.open(path, "w"); if f then f:write(text); f:close() end end
+-- One shell word: in single quotes, a ' inside as '\'' (13.12.2026: in double quotes a project named
+-- "x $(...).dorico" ran the command between the parentheses when the bridge opened it).
+local function shq(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
+M.shq = shq
 
 function M.start(base)
   M.base = base
@@ -54,6 +63,8 @@ end
 
 -------------------------------------------------------------------------- basics
 function M.app() return hs.application.get(M.bundle) end
+-- Inside a job of runner.lua hs.timer.usleep hands control back to Hammerspoon (the job is a coroutine), so the menu
+-- bar answers while a job waits; elsewhere it blocks as before.
 function M.sleep(s) hs.timer.usleep(math.floor(s * 1e6)) end
 -- Preferred screen for Dorico windows: <bridge folder>/config.json {"screen_uuid", "screen_name"},
 -- chosen in the runner's menu-bar menu. Without it windows stay where they are.
@@ -65,11 +76,23 @@ function M.preferredScreen()
   return nil                                     -- that screen is not connected now: leave windows alone
 end
 function M.placeWindows()
-  local scr, a = M.preferredScreen(), M.app()
-  if not scr or not a then return false end
+  local a = M.app()
+  if not a then return false end
+  local scr = M.preferredScreen()
+  local strip = tonumber(DORICO_BRIDGE_NOW_STRIP)      -- runner.lua's "now testing" strip: keep it uncovered
+  if not scr and not (strip and strip > 0) then return false end
   local moved = false
   for _, w in ipairs(a:allWindows()) do
-    if w:isStandard() and w:screen() ~= scr then w:moveToScreen(scr, false, true, 0); moved = true end
+    if w:isStandard() then
+      if scr and w:screen() ~= scr then w:moveToScreen(scr, false, true, 0); moved = true end
+      if strip and strip > 0 and not w:isFullScreen() then
+        local sf, wf = w:screen():frame(), w:frame()
+        local limit = sf.y + sf.h - strip
+        if wf.y + wf.h > limit + 1 then
+          wf.h = math.max(300, limit - wf.y); w:setFrame(wf, 0); moved = true
+        end
+      end
+    end
   end
   if moved then M.sleep(0.4) end
   return moved
@@ -78,7 +101,8 @@ function M.activate() local a = M.app(); if a then M.placeWindows(); a:activate(
 function M.menu(path) return M.app():selectMenuItem(path) end
 local function A(e, n) local ok, v = pcall(function() return e:attributeValue(n) end); if ok then return v end end
 M.attr = A
-function M.axapp() return ax.applicationElement(M.app()) end
+-- nil while Dorico is not running (ax.applicationElement(nil) raised, e.g. in projects() before a roundtrip)
+function M.axapp() local a = M.app(); return a and ax.applicationElement(a) or nil end
 function M.text(e)
   local t = {}
   for _, n in ipairs({ "AXTitle", "AXValue", "AXDescription" }) do
@@ -151,6 +175,103 @@ function M.projects()
   return out
 end
 
+
+-------------------------------------------------------------------------- open projects: limit and hangs
+-- The bridge's own work copies may be closed without saving at any time: experiment copies (exp-...), atlas copies
+-- of fixtures (<host>-F08-..., <host>-A3-..., F01-..., atlas-...), projects the bridge created from the Hub
+-- (out/_created.json) and names matching config.json "disposable_patterns" (Lua patterns). Everything else is the
+-- user's work and is never closed by these helpers. Same rule as live.py WORK_COPY.
+local function createdPath() return M.base and (M.base .. "/out/_created.json") or nil end
+local function readJ(p) if p and hs.fs.attributes(p) then return hs.json.read(p) end end
+function M.config() return (M.base and readJ(M.base .. "/config.json")) or {} end
+function M.rememberCreated(name)
+  local p = createdPath(); if not p or not name then return end
+  local t = readJ(p) or {}
+  t[name] = os.date("%Y-%m-%d %H:%M:%S")
+  hs.json.write(t, p, true, true)
+end
+function M.isWorkCopy(name)
+  if not name or name == "" then return false end
+  if name:find("^exp%-") or name:find("^atlas%-") or name:find("%-F%d%d[%-_ ]") or name:find("%-A%d+[%-_ ]")
+     or name:find("^F%d%d%-") or name:find("^A%d+%-") then return true end
+  local created = readJ(createdPath())
+  if created and created[name] then return true end
+  for _, pat in ipairs(M.config().disposable_patterns or {}) do
+    local ok, hit = pcall(string.find, name, pat)
+    if ok and hit then return true end
+  end
+  return false
+end
+-- How many projects may be open at once; DB.open closes the oldest work copies before it opens another one.
+-- config.json "max_open_projects" (default 2); a job may set DB.maxOpen for itself.
+function M.maxOpenProjects() return tonumber(M.maxOpen) or tonumber(M.config().max_open_projects) or 2 end
+-- {all = {names}, work = {names}, user = {names}} - project windows front to back
+function M.openSummary()
+  local r = { all = {}, work = {}, user = {} }
+  local seen = {}
+  for _, p in ipairs(M.projects()) do
+    if not seen[p.name] then
+      seen[p.name] = true
+      r.all[#r.all + 1] = p.name
+      if M.isWorkCopy(p.name) then r.work[#r.work + 1] = p.name else r.user[#r.user + 1] = p.name end
+    end
+  end
+  return r
+end
+-- Close work copies (without saving) until at most `keep` of them are open; the front ones stay, `except` (a
+-- name) always stays. Returns the names closed.
+function M.limitOpen(keep, except)
+  local s = M.openSummary()
+  local stay, close = 0, {}
+  for _, n in ipairs(s.work) do
+    if n == except then
+      stay = stay + 1
+    end
+  end
+  for _, n in ipairs(s.work) do
+    if n ~= except then
+      if stay < (keep or 0) then stay = stay + 1 else close[#close + 1] = n end
+    end
+  end
+  if #close > 0 then
+    print(os.date("%H:%M:%S") .. " dorico-bridge: closing work copies (" .. #s.all .. " projects open, limit "
+      .. tostring(keep) .. " work copies): " .. table.concat(close, ", "))
+    local ok, err = M.closeNamed(close)
+    -- report only what really closed (it used to return the names it tried, so a failed close looked done)
+    local still = {}
+    for _, n in ipairs(M.openSummary().work) do still[n] = true end
+    local done = {}
+    for _, n in ipairs(close) do if not still[n] then done[#done + 1] = n end end
+    if not ok then print(os.date("%H:%M:%S") .. " dorico-bridge: closing work copies failed: " .. tostring(err)) end
+    return done, (not ok) and err or nil
+  end
+  return close
+end
+-- Does Dorico answer Accessibility? true, false (hangs: the call timed out) or nil (not running).
+function M.responsive()
+  local a = M.app(); if not a then return nil, "not running" end
+  local el = ax.applicationElement(a); if not el then return nil, "no element" end
+  pcall(function() el:setTimeout(M.axTimeout) end)
+  local t0 = hs.timer.secondsSinceEpoch()
+  local ok, v, err = pcall(function() return el:attributeValue("AXWindows") end)
+  local dt = hs.timer.secondsSinceEpoch() - t0
+  if not ok then err = v; v = nil end
+  if v == nil and err and tostring(err):find("CannotComplete") then return false, tostring(err) end
+  if v == nil and dt >= M.axTimeout * 0.9 then return false, string.format("no answer in %.1f s", dt) end
+  return true, dt
+end
+-- Quit Dorico (force after `grace` seconds); used for a hung Dorico that has only work copies open.
+function M.quitDorico(grace)
+  local a = M.app(); if not a then return true end
+  a:kill()
+  for _ = 1, math.floor((grace or 15) * 2) do
+    M.sleep(0.5)
+    if not M.app() then return true end
+  end
+  a = M.app(); if a then a:kill9() end
+  for _ = 1, 20 do M.sleep(0.5); if not M.app() then return true end end
+  return not M.app()
+end
 
 function M.status(win)
   local wf = A(win, "AXFrame"); if not wf then return nil end
@@ -245,12 +366,19 @@ M.openAnswers = {
   { button = "Do Not Activate" },                       -- "Activate playback?"
   { text = "earlier version", button = "OK" },          -- the project was saved by an earlier Dorico
   { text = "automatically updated", button = "OK" },    -- Dorico 5.x -> 6.x automatic project update notice
-  { text = "missing fonts", button = "OK" },            -- missing fonts on this host (keep project references)
+  { text = "missing fonts", button = "OK", key = "return" },  -- missing fonts on this host (keep project references);
+                                                       -- its OK button has no AX title (13.12, MusGlyphs on A2): Return
   { text = "playback template", button = "Continue" },  -- missing third-party playback template (keep project as is)
+  { text = "factory playback template", button = "Use Auto Playback Template" },  -- factory template (e.g. HSO) not installed here
+  -- 13.12 (Mac #2): a user template (NotePerformer) not installed here offers ONLY "Use Auto Playback Template" - the
+  -- Continue rule above matched the text but had no button, and every open stopped at the dialog. Fallback:
+  { text = "playback template", button = "Use Auto Playback Template" },
   { text = "future application", button = "OK" },       -- VST plugin (e.g. Kontakt) needs a newer version
   { text = "newer version", button = "OK" },            -- VST plugin patch created by a newer version
   { text = "kontakt", button = "OK" },                  -- Kontakt warning dialog during startup or project load
   { text = "essential component", button = "OK" },      -- missing HALion/playback content at Dorico startup
+  { text = "cannot locate impulse response", button = "Cancel All" }, -- VSTAudioEngine: REVerence impulse responses
+  { text = "cannot locate impulse response", button = "Cancel" },     -- missing (LIVE-47); never "Locate" (file picker)
   { text = "crash reports", button = "Don't Send" },    -- post-crash report prompt on restart
   { text = "audio engine is taking longer", button = "Continue to Wait" },
   { text = "auto-saved projects can be recovered", button = "Discard All", check = onlyTestProjects },
@@ -320,7 +448,17 @@ local function answerFor(d, answers)
   for _, r in ipairs(answers) do
     if (not r.text or low:find(r.text:lower(), 1, true)) and (not r.check or r.check(d)) then
       for _, b in ipairs(d.buttons) do if b == r.button then return r end end
+      if r.key then return r end                      -- button not readable by Accessibility: its key instead
     end
+  end
+end
+-- Answer a dialog with rule r: press its button, or (no such button readable) send r.key to the dialog.
+local function answerWith(d, r)
+  local b = M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8)
+  if b then return M.press(b) end
+  if r.key then
+    M.activate(); pcall(function() d.el:performAction("AXRaise") end); M.sleep(0.3)
+    hs.eventtap.keyStroke({}, r.key, 0, M.app())
   end
 end
 
@@ -354,7 +492,7 @@ function M.dismissDialogs(answers, seconds)
       if not onlyCancel then
         local r = answerFor(d, rules)
         if r then
-          M.press(M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
+          answerWith(d, r)
           dismissed[#dismissed + 1] = { text = d.text, buttons = d.buttons, pressed = r.button, app = d.app }
           did = true
         end
@@ -387,7 +525,27 @@ function M.open(path, answers, launch)
     end
   end
   M.dismissDialogs(answers, 0)
-  if launch ~= false and not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
+  if M.app() and not win() then                -- most tests need one project: do not let copies pile up
+    pcall(M.limitOpen, M.maxOpenProjects() - 1, name)
+    -- 13.12.2026: the limit was best effort; when closing failed (Dorico stuck) every open added one more copy
+    -- (Mac #2: 5-7 work copies at once). Now it is a hard limit: no new copy while too many are open.
+    local work = #M.openSummary().work
+    if work >= M.maxOpenProjects() then
+      return nil, string.format("%d work copies already open (limit %d) and closing them failed: not opening another",
+        work, M.maxOpenProjects())
+    end
+  end
+  -- 13.12.2026 (Mac #2): while a dialog nobody answers is up (Missing Fonts), every `open` was queued by macOS and
+  -- Dorico opened them all at once when the dialog went away (11 copies in a minute). No open behind such a dialog.
+  if launch ~= false and M.app() then
+    for _, d in ipairs(M.dialogs()) do
+      local onlyCancel = #d.buttons == 0 or (#d.buttons == 1 and d.buttons[1] == "Cancel")
+      if not onlyCancel and not answerFor(d, rules) then
+        return nil, "dialog: " .. hs.json.encode({ text = d.text, buttons = d.buttons }, false)
+      end
+    end
+  end
+  if launch ~= false and not (M.app() and win()) then hs.execute("open -b " .. shq(M.bundle) .. " " .. shq(path)) end
   local unknown, since = nil, 0
   for i = 1, 180 do
     M.sleep(1)
@@ -398,7 +556,7 @@ function M.open(path, answers, launch)
         if not onlyCancel then
           local r = answerFor(d, rules)
           if r then
-            M.press(M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
+            answerWith(d, r)
             M.lastOpenDialogs[#M.lastOpenDialogs + 1] = { text = d.text, buttons = d.buttons, pressed = r.button, app = d.app }
             pressed = true
           else
@@ -452,6 +610,62 @@ function M.closeAll(discard)
     M.sleep(1)
   end
   return false, "could not close all projects"
+end
+
+-- Close the projects with exactly these names, discarding their changes (the bridge's own work copies).
+-- Every other open project stays open, whatever its state (the user's work is never closed or discarded).
+-- true / false (greyed out) / nil (Dorico not running or no such item)
+function M.closeProjectEnabled()
+  local a = M.app(); if not a then return nil end
+  local ok, mi = pcall(function() return a:findMenuItem({ "File", "Close Project" }) end)
+  if not ok or not mi then return nil end
+  return mi.enabled and true or false
+end
+-- 13.12.2026 (Mac #2): a text item left in edit (NoteInput.CreateText through Remote Control) greys out File >
+-- Close Project with no dialog open; Dorico then refuses every command, closing fails and the test copies piled up
+-- (5-7 open, the guard restarted Dorico three times). Escape ends the edit (Dorico keeps the text). Presses Escape
+-- up to 3 times while Close Project stays disabled and no dialog is open; returns closeProjectEnabled() after.
+function M.unstick()
+  local en = M.closeProjectEnabled()
+  if en ~= false then return en end
+  for i = 1, 3 do
+    if #M.dialogs() > 0 then break end
+    M.activate(); M.sleep(0.3)
+    local a = M.app(); if not a then return nil end
+    hs.eventtap.keyStroke({}, "escape", 0, a); M.sleep(0.5)
+    en = M.closeProjectEnabled()
+    if en ~= false then
+      print(os.date("%H:%M:%S") .. " dorico-bridge: Dorico unstuck with Escape x" .. i)
+      return en
+    end
+  end
+  return en
+end
+function M.closeNamed(names)
+  local want = {}
+  for _, n in ipairs(names or {}) do want[n] = true end
+  for round = 1, 12 do
+    local p
+    for _, q in ipairs(M.projects()) do if want[q.name] then p = q; break end end
+    if not p then return true end
+    M.activate(); p.w:performAction("AXRaise"); pcall(function() p.w:setAttributeValue("AXMain", true) end); M.sleep(0.7)
+    -- 13.12.2026 (Mac #2): Dorico can keep every File menu item greyed out with no dialog open; clicking then
+    -- does nothing and each round waited 15 s for nothing (closeNamed of 11 copies took 267 s, every 5 min).
+    if not M.closeProjectEnabled() and not M.unstick() then
+      return false, "File > Close Project is disabled (no dialog open: Dorico's menus are stuck)"
+    end
+    M.menu({ "File", "Close Project" })
+    for i = 1, 30 do
+      M.sleep(0.5)
+      for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
+        local b = M.find(x, "AXButton", "^Don.t Save$", 5)
+        if b then M.press(b) end
+      end
+      if not A(p.w, "AXTitle") then break end
+    end
+    M.sleep(1)
+  end
+  return false, "could not close the work copies"
 end
 
 -- Save (if `save`) and close ONE open project by name. Never discards changes: if Dorico still asks about
@@ -653,11 +867,13 @@ function M.setControl(w, id, value)
       -- Some Qt check boxes change their look on AXPress but do not emit the signal (Export Audio: "Export
       -- players as separate files" leaves the player list disabled), or ignore AXPress (the players in that
       -- list). Space on the focused box behaves like a click. Keys go only when focus is verifiably on it.
-      pcall(function() e:setAttributeValue("AXFocused", true) end); M.sleep(0.25)
-      local foc = ax.systemWideElement():attributeValue("AXFocusedUIElement")
-      if foc and A(foc, "AXIdentifier") == A(e, "AXIdentifier") and A(foc, "AXRole") == role then
-        hs.eventtap.keyStroke({}, "space", 20000); M.sleep(0.35)
-      end
+      -- 13.12 (Kamil): the space went to the score, not to the box, and started playback (Play.StartOrStop in the
+      -- log 1.5 s after each options dialog opened: the focused element matched, but the dialog was not the key
+      -- window). No keys here: a mouse click on the box's centre, with its window raised, lands on the box.
+      local win = A(e, "AXWindow")
+      if win then pcall(function() win:setAttributeValue("AXMain", true) end); pcall(function() win:performAction("AXRaise") end); M.sleep(0.2) end
+      local f = A(e, "AXFrame")
+      if f and f.w and f.w > 0 then hs.eventtap.leftClick({ x = f.x + f.w / 2, y = f.y + f.h / 2 }); M.sleep(0.4) end
     end
     if A(e, "AXValue") ~= want then e:performAction("AXPress"); M.sleep(0.3) end
     if A(e, "AXValue") ~= want then return false, id .. " did not change (radio group? set the other button)" end
@@ -820,6 +1036,7 @@ end
 -- opts: {num = 4, den = 4, bars = 2} (num/den other than the Hub's current values are not set yet).
 function M.newProject(opts)
   opts = opts or {}
+  if M.app() then pcall(M.limitOpen, M.maxOpenProjects() - 1) end
   M.activate()
   local function hubWin() for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do if (A(w, "AXTitle") or ""):find("Hub") then return w end end end
   local hub = hubWin()
@@ -853,7 +1070,9 @@ function M.newProject(opts)
     for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
       local t = A(x, "AXTitle") or ""
       if t == "Activate Project for Playback" then M.press(M.find(x, "AXButton", "Do Not Activate", 6)) end
-      if A(x, "AXSubrole") == "AXStandardWindow" and M.projectName(t) and not before[t] then M.placeWindows(); return t end
+      if A(x, "AXSubrole") == "AXStandardWindow" and M.projectName(t) and not before[t] then
+        M.rememberCreated(M.projectName(t)); M.placeWindows(); return t
+      end
     end
   end
   return nil, "no new project window"
@@ -879,6 +1098,42 @@ function M.transpose(from, to, selectAll)
     { "applyCalculation", true },
   }
   return M.dialog({ "Write", "Transpose..." }, "Transpose", settings, "OK", "Edit.TransposeSelection")
+end
+
+-- Console log of what the bridge does in Dorico (Hammerspoon > Console). Off with DORICO_BRIDGE_QUIET = true.
+local function short(v, n)
+  local t = type(v) == "table" and hs.inspect(v, { depth = 2, newline = " ", indent = "" }) or tostring(v)
+  t = t:gsub("%s+", " ")
+  return #t > (n or 160) and (t:sub(1, n or 160) .. "…") or t
+end
+function M.say(what, ...)
+  if DORICO_BRIDGE_QUIET then return end
+  local parts = {}
+  for i = 1, select("#", ...) do
+    local v = (select(i, ...))          -- parentheses: only the i-th value, not the rest
+    parts[#parts + 1] = short(v)
+  end
+  print(os.date("%H:%M:%S") .. " 🎼 " .. what .. (#parts > 0 and (": " .. table.concat(parts, " · ")) or ""))
+end
+for _, name in ipairs({ "cmd", "doricoLua", "menu", "open", "save", "closeAll", "closeNamed", "closeOne", "dialog",
+                        "setControl", "switchLayout", "exportPdf", "transpose", "newProject", "selectMenu" }) do
+  local f = M[name]
+  if type(f) == "function" then
+    M[name] = function(...)
+      local ok, err = pcall(function(...)
+        if name == "setControl" then
+          local _, id, value = ...
+          M.say(name, id, value)                                 -- skip the window object
+        elseif name == "doricoLua" then
+          M.say(name, tostring((...) or ""):sub(1, 120))
+        else
+          M.say(name, ...)
+        end
+      end, ...)
+      if not ok then print("dorico-bridge log: " .. tostring(err)) end   -- logging must never break a job
+      return f(...)
+    end
+  end
 end
 
 return M

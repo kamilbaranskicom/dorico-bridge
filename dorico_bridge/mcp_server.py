@@ -504,9 +504,53 @@ def _knowledge():
 
 
 @mcp.tool()
+def find(query: str, state: str = "unknown", limit: int = 8) -> str:
+    """
+    START HERE for any task on a Dorico project. Describe the task in words (English or Polish), e.g.
+    "system breaks in the piano part", "nawroty stron w pauzach". Returns verbs (the task) with their ways:
+    offline (edit a copy of the file, no Dorico) and live (running Dorico), each with status and a ready command,
+    which way to take for `state`, and how to check the result; plus capabilities, recipes, private plugin tools
+    and matching options from the options atlas.
+    state: closed | open-saved | open-unsaved | user-working | unknown (the project's state in Dorico).
+    Take a verified way; check the result as `verify` says; use screenshots/clicking only if nothing fits, and say why.
+    """
+    from .find import find as _find
+    return json.dumps(_find(query, state=state, limit=limit), ensure_ascii=False)
+
+
+@mcp.tool()
+def apply_plan(plan: dict, path: str, out_path: str = "", dry_run: bool = False) -> str:
+    """
+    Make the project at `path` match `plan`, changing only what differs, in a new file (default: next _kNN
+    version; never the input). The new file is read back: items still different are returned as failed and go to
+    the problem list. Plan keys: marks {bar: suffix}, breaks {layout: [bars] | {system: [...], frame: [...]}},
+    layout_options {layout|'*': {path: value}}, options {engraving|notation: {path: value}},
+    page_size {layout: 'A3' | 'A4 landscape'}, project_info {field: value}, flow_info {flow: {field: value}},
+    chords {erase_background, show: [players], hide: [players]}, steps [{verb, note}] (other verbs: listed with
+    how to run them). Use dry_run to see what would change.
+    """
+    from . import apply as AP
+    return json.dumps(AP.apply(plan, path, out=out_path or None, dry_run=dry_run), ensure_ascii=False, default=str)
+
+
+@mcp.tool()
+def choose_way(verb_id: str, state: str = "unknown") -> str:
+    """
+    For a verb id from `find` (e.g. breaks.system), which way to take — offline file edit or live in Dorico — for
+    the project's state in Dorico (closed | open-saved | open-unsaved | user-working | unknown), with the reason.
+    """
+    from . import verbs as VB
+    v = VB.verb(verb_id)
+    if not v:
+        return json.dumps({"error": "unknown verb %r; use find" % verb_id})
+    return json.dumps(VB.choose_way(v, state), ensure_ascii=False)
+
+
+@mcp.tool()
 def capabilities(layer: str = "", status: str = "") -> str:
     """
-    What the bridge can do: built-in capabilities plus what it has learned (dialogs, commands).
+    What the bridge can do: built-in capabilities, recipes (recipe.*), private plugin capabilities and what it has
+    learned (dialogs, commands). For a task, use `find` first: it also says which way to take.
     layer: file | live | learn; status: verified | implemented | recipe | learned.
     'recipe' = known to work (spec ids, notes) but not yet a tool: do it with dump_tree/edit tools or ask.
     """
@@ -540,7 +584,7 @@ def dorico_open(path: str) -> str:
 @mcp.tool()
 def dorico_close_all(discard_changes: bool = False) -> str:
     """Close every open project. Unsaved changes are kept (close cancelled) unless discard_changes=true."""
-    return _hs().close_all(discard=True if discard_changes else [])[1]
+    return _hs().close_everything(discard=bool(discard_changes))[1]
 
 
 @mcp.tool()

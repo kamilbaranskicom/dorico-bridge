@@ -1,7 +1,9 @@
 """
 Runs one candidate check for dorico_bridge.discover.run_check, in a separate process (and in a sandbox where
 the system has one). Reads {"code", "files", "per_file"} as JSON from stdin. Prints one JSON line.
-Read-only: restricted built-ins, imports limited to dorico_bridge.discover.ALLOWED_IMPORTS.
+Read-only: restricted built-ins, imports limited to dorico_bridge.discover.ALLOWED_IMPORTS and given as
+stand-ins without the modules they import themselves. These layers catch mistakes; the sandbox around this
+process is the security boundary (see dorico_bridge.discover).
 """
 import builtins
 import json
@@ -9,6 +11,7 @@ import os
 import signal
 import sys
 import time
+import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dorico_bridge.discover import ALLOWED_IMPORTS, Ctx, Skip, expect, validate  # noqa: E402
@@ -19,10 +22,36 @@ SAFE = ("len range int str float bool sorted set frozenset dict list tuple min m
         "StopIteration AttributeError ArithmeticError LookupError True False None").split()
 
 
-def _import(name, *a, **k):
-    if name.split(".")[0] not in ALLOWED_IMPORTS:
+# names of allowed modules that stay out of reach: attribute access by name
+HIDDEN = {"operator": {"attrgetter", "methodcaller", "call"}, "string": {"Formatter"}}
+
+
+def _proxy(mod, seen=None):
+    """A stand-in for an allowed module: its public names, without the other modules it imported (fractions.sys,
+    statistics.random, re.enum, ...) and without HIDDEN. Sub-modules of the same package become stand-ins too."""
+    seen = {} if seen is None else seen
+    if mod.__name__ in seen:
+        return seen[mod.__name__]
+    ns = types.SimpleNamespace()
+    seen[mod.__name__] = ns
+    top = mod.__name__.split(".")[0]
+    hide = HIDDEN.get(top, set())
+    for k, v in list(vars(mod).items()):
+        if k.startswith("_") or k in hide:
+            continue
+        if isinstance(v, types.ModuleType):
+            if v.__name__.startswith(top + "."):
+                setattr(ns, k, _proxy(v, seen))
+            continue
+        setattr(ns, k, v)
+    return ns
+
+
+def _import(name, globals=None, locals=None, fromlist=(), level=0):
+    if level or name.split(".")[0] not in ALLOWED_IMPORTS:
         raise ImportError("import of %s is not allowed" % name)
-    return __import__(name, *a, **k)
+    m = __import__(name, None, None, fromlist or (), 0)
+    return _proxy(m if fromlist else sys.modules[name.split(".")[0]])
 
 
 class _Timeout(Exception):
@@ -43,7 +72,6 @@ def edit_main(a):
         return
     b = {n: getattr(builtins, n) for n in SAFE if hasattr(builtins, n)}
     b["__import__"] = _import
-    b["__build_class__"] = builtins.__build_class__
     ns = {"__builtins__": b, "__name__": "candidate"}
     try:
         exec(compile(a["code"], "edit", "exec"), ns)
@@ -67,7 +95,6 @@ def main():
         return
     b = {n: getattr(builtins, n) for n in SAFE if hasattr(builtins, n)}
     b["__import__"] = _import
-    b["__build_class__"] = builtins.__build_class__
     ns = {"__builtins__": b, "__name__": "candidate", "expect": expect, "Skip": Skip}
     try:
         exec(compile(code, "candidate", "exec"), ns)

@@ -5,7 +5,8 @@
 -- Every second it runs the oldest jobs/*.lua once, moves it to jobs/done/ and writes out/<name>.txt.
 -- Anyone who can write into jobs/ can run code on this Mac: keep the folder private.
 --
--- Menu bar: "🎼" waiting, "🎼●" working in Dorico (do not touch keyboard or mouse), "🎼⏸" paused.
+-- Menu bar: "🎼" waiting, "🎼●" working in Dorico (do not touch keyboard or mouse), "🎼⏸" paused, "🧪" ready for
+-- testing (a test queue may use Dorico here; switched in the menu).
 -- Click for a menu: pause/resume, the screen for the Dorico windows the bridge opens, and Discover (an AI
 -- agent maps the file format on your projects; "🔎" in the menu bar while it runs; see discover.py).
 -- While paused, jobs wait in the queue; the current one finishes first.
@@ -23,27 +24,89 @@ local function write(name, text)
   if f then f:write(text); f:close() end
 end
 
+-- Jobs run as coroutines (12.12.2026). Every wait inside a job - DB.sleep, hs.timer.usleep, hs.execute - hands
+-- control back to Hammerspoon until it is over, so the menu bar (pause, release, Ready, Restart Dorico), the guard
+-- and the other timers keep answering while a job works. Outside a job both functions behave as before.
+local origUsleep = DORICO_BRIDGE_ORIG_USLEEP or hs.timer.usleep
+local origExecute = DORICO_BRIDGE_ORIG_EXECUTE or hs.execute
+DORICO_BRIDGE_ORIG_USLEEP, DORICO_BRIDGE_ORIG_EXECUTE = origUsleep, origExecute
+DORICO_BRIDGE_JOB_CO = nil
+local wakeTimers = {}                     -- keep the wake-up timers referenced until they fire
+local function inJob()
+  local co, main = coroutine.running()
+  return not main and co == DORICO_BRIDGE_JOB_CO and coroutine.isyieldable()
+end
+local function resumeJob(co)
+  if co ~= DORICO_BRIDGE_JOB_CO or coroutine.status(co) ~= "suspended" then return end   -- stale (reload, job over)
+  local ok, err = coroutine.resume(co)
+  if not ok and DORICO_BRIDGE_JOB_FAILED then DORICO_BRIDGE_JOB_FAILED(err) end
+end
+local function jobWait(seconds)
+  local co = coroutine.running()
+  local t
+  t = hs.timer.doAfter(math.max(0, seconds), function() wakeTimers[t] = nil; resumeJob(co) end)
+  wakeTimers[t] = true
+  coroutine.yield()
+end
+hs.timer.usleep = function(us)
+  if inJob() then return jobWait((tonumber(us) or 0) / 1e6) end
+  return origUsleep(us)
+end
+-- the same command line as hs.execute (io.popen = /bin/sh -c), run by hs.task while the job waits
+hs.execute = function(command, userEnv)
+  if not inJob() then return origExecute(command, userEnv) end
+  local line = userEnv and (os.getenv("SHELL") .. [[ -l -i -c "]] .. command .. [["]]) or command
+  local co, res = coroutine.running(), nil
+  local task = hs.task.new("/bin/sh", function(code, so) res = { so or "", code }; resumeJob(co) end, { "-c", line })
+  if not task then return origExecute(command, userEnv) end
+  pcall(function() task:setWorkingDirectory(hs.fs.currentDir()) end)
+  if not task:start() then return origExecute(command, userEnv) end
+  pcall(function() task:closeInput() end)
+  while not res do coroutine.yield() end
+  local how = task:terminationReason() == "interrupt" and "signal" or "exit"
+  return res[1], (res[2] == 0 and how == "exit") or nil, how, res[2]
+end
+
 DORICO_BRIDGE_PAUSED = DORICO_BRIDGE_PAUSED or false
 local busy = false
 local discoverOn = false                 -- a discover run is going on (checked every 10 s)
 local discoverText, discoverNow = "", "" -- its progress for the menu bar title ("123/652") and what it checks now
 local lastState, lastWithout = "idle", false
 
+-- "Ready for testing" (dorico_bridge/ready.py): may a test queue use Dorico on this computer now? The menu bar
+-- shows 🧪 while it is on. A scheduler writes what it runs here to queue-now.json (shown in the menu).
+local bridgeHome = os.getenv("HOME") .. "/.dorico-bridge"
+local readyPath, queueNowPath = bridgeHome .. "/ready.json", bridgeHome .. "/queue-now.json"
+-- hs.json.read logs an error for every missing file (ready.json is absent while Ready is off): check first
+local function readJson(path)
+  if not hs.fs.attributes(path) then return nil end
+  return hs.json.read(path)
+end
+local function readyOn()
+  local t = readJson(readyPath)
+  return t ~= nil and t.ready == true
+end
+local function setReady(flag)
+  hs.json.write({ ready = flag, since = os.date("%Y-%m-%d %H:%M:%S"), by = "menu" }, readyPath, true, true)
+end
+
 local function show(state, withoutDorico)
   lastState, lastWithout = state, withoutDorico
   write("_state", state .. "\n")
   if not DORICO_BRIDGE_MENU then return end
-  local mark = discoverOn and ("🔎" .. discoverText) or ""
+  local mark = (readyOn() and "🧪" or "") .. (discoverOn and ("🔎" .. discoverText) or "")
   if state == "busy" and withoutDorico then
     DORICO_BRIDGE_MENU:setTitle("🎼○" .. mark)
     DORICO_BRIDGE_MENU:setTooltip("dorico-bridge: running a job that does not use Dorico")
     return
   end
-  DORICO_BRIDGE_MENU:setTitle((({ idle = "🎼", busy = "🎼●", paused = "🎼⏸" })[state] or "🎼") .. mark)
+  DORICO_BRIDGE_MENU:setTitle((({ idle = "🎼", busy = "🎼●", paused = "🎼⏸", away = "🎼💤" })[state] or "🎼") .. mark)
   DORICO_BRIDGE_MENU:setTooltip(({
     idle = "dorico-bridge: waiting (click to pause)",
     busy = "dorico-bridge: WORKING in Dorico - do not touch keyboard or mouse",
-    paused = "dorico-bridge: PAUSED (click to resume)" })[state] .. (discoverOn and discoverNow ~= "" and ("\nNow: " .. discoverNow) or ""))
+    paused = "dorico-bridge: PAUSED (click to resume)",
+    away = "dorico-bridge: job waits - you are using another app (continues when you go back to Dorico or leave the\n"
+      .. "keyboard and mouse alone for a moment)" })[state] .. (discoverOn and discoverNow ~= "" and ("\nNow: " .. discoverNow) or ""))
 end
 
 local function header(path)
@@ -55,7 +118,7 @@ end
 -- bridge opens (read by doricobridge.lua). Chosen in the menu below.
 local leasePath = out .. "/_lease.json"
 local function lease()
-  local t = hs.json.read(leasePath)
+  local t = readJson(leasePath)
   if t and t.owner and (tonumber(t.expires) or 0) > os.time() then return t end
 end
 local function busyText(l)
@@ -65,7 +128,7 @@ local function busyText(l)
 end
 
 local cfgPath = base .. "/config.json"
-local function cfg() return hs.json.read(cfgPath) or {} end
+local function cfg() return readJson(cfgPath) or {} end
 local function setCfg(t) hs.json.write(t, cfgPath, true, true) end
 
 
@@ -82,13 +145,13 @@ local function alive(pid)
   return pid and os.execute("kill -0 " .. math.floor(tonumber(pid) or 0) .. " 2>/dev/null") == true
 end
 local function dStatus()
-  local st = hs.json.read(dStatusPath)
+  local st = readJson(dStatusPath)
   if st and (st.state == "running" or st.state == "paused") and not alive(st.pid) then
     st.state, st.note = "failed", "the process ended without finishing (killed or crashed); see menu-run.log"
   end
   return st
 end
-local function dConf() return hs.json.read(dConfPath) or {} end
+local function dConf() return readJson(dConfPath) or {} end
 local function sq(p) return "'" .. p:gsub("'", "'\\''") .. "'" end
 local function dSetConf(changes)
   local c = dConf()
@@ -97,7 +160,7 @@ local function dSetConf(changes)
   hs.json.write(c, dConfPath, true, true)
 end
 local function dAgents()
-  local a = hs.json.read(dAgentsPath) or {}
+  local a = readJson(dAgentsPath) or {}
   local out, names = a.agents or a, {}
   for k in pairs(out) do if k:sub(1, 1) ~= "_" then names[#names + 1] = k end end
   table.sort(names)
@@ -334,6 +397,41 @@ local function dashWww()
   return nil
 end
 
+-- "Find a tool for a task...": dorico-bridge find (verbs with their offline/live ways, plugins, options atlas);
+-- the answer opens as a text file (~/.dorico-bridge/find-last.txt).
+local findTask = nil
+local function findTool()
+  local c = dConf()
+  if not (c.python and c.pythonpath) then
+    hs.alert.show("dorico-bridge: python path missing in discover.json", 3)
+    return
+  end
+  hs.focus()
+  local button, text = hs.dialog.textPrompt("dorico-bridge: find a tool",
+    "What do you want to do? (English or Polish, e.g. \"system breaks in the piano part\")", "", "Find", "Cancel")
+  if button ~= "Find" or not text or text == "" then return end
+  local env = {}
+  for k, v in pairs(hs.task.new("/usr/bin/true", nil):environment() or {}) do env[k] = v end
+  env.PYTHONPATH = c.pythonpath
+  env.PATH = c.path or env.PATH
+  local outPath = dDir .. "/find-last.txt"
+  findTask = hs.task.new(c.python, function(code, stdOut, stdErr)
+    findTask = nil
+    local f = io.open(outPath, "w")
+    if f then
+      f:write("dorico-bridge find: " .. text .. "\n\n" .. (stdOut or "") .. ((stdErr and stdErr ~= "") and ("\n" .. stdErr) or ""))
+      f:close()
+      hs.open(outPath)
+    else
+      hs.alert.show("dorico-bridge find failed (" .. tostring(code) .. ")", 3)
+    end
+  end, { "-m", "dorico_bridge.cli", "find", text })
+  if findTask then
+    findTask:setEnvironment(env)
+    findTask:start()
+  end
+end
+
 local function runDashboardCli(args, label)
   local c = dConf()
   if not (c.python and c.pythonpath) then
@@ -384,27 +482,69 @@ if DORICO_BRIDGE_MENU then
   DORICO_BRIDGE_MENU:setMenu(function()
     local c = cfg()
     local l = lease()
+    local dc = dConf()
+    local lab, dashUrl = dc.labpath ~= nil, dc.dashboard_url
     local items = {
       { title = l and ("Reserved by " .. l.owner .. ": " .. (l.task or "?") .. " (since " .. (l.since or "?") .. ")")
           or "Dorico is not reserved by an agent", disabled = true },
       l and { title = "Release the reservation", fn = function()
           os.remove(leasePath); hs.alert.show("dorico-bridge: reservation released", 1.5) end } or { title = "-" },
+      { title = "Find a tool for a task…", fn = findTool },
+      -- test-queue and cluster entries only where a lab is set up (discover.json "labpath", e.g. dorico-lab)
+      lab and { title = "Ready for testing (a test queue may use Dorico here)", checked = readyOn(), fn = function()
+          local on = not readyOn()
+          setReady(on)
+          if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
+          hs.alert.show(on and "dorico-bridge: ready for testing" or
+            "dorico-bridge: not ready for testing (the running test stops after its current step)", 2)
+        end } or false,
+      lab and (function()
+        local q = readJson(queueNowPath)
+        if not q or not q.title then return { title = "Test queue: nothing runs here", disabled = true } end
+        return { title = "Now: " .. q.title .. (q.owner and (" (" .. q.owner .. ")") or "") ..
+          (q.progress and q.progress ~= "" and (" - " .. q.progress) or ""), disabled = true }
+      end)() or false,
+      (function()
+        local g = readJson(out .. "/_guard.json")
+        if not g then return false end
+        if g.hanging_seconds then return { title = "⚠️ Dorico has not answered for " .. g.hanging_seconds .. " s", disabled = true } end
+        if not g.open then return false end
+        return { title = string.format("Dorico: %d project(s) open, %d of them test copies", #g.open, #(g.work_copies or {})),
+          disabled = true }
+      end)(),
+      { title = "Close test copies now (never your projects)", fn = function()
+          if lease() then hs.alert.show("dorico-bridge: Dorico is reserved - release the reservation first", 2); return end
+          if DORICO_BRIDGE_CLOSE_COPIES then DORICO_BRIDGE_CLOSE_COPIES() end
+          hs.alert.show("dorico-bridge: closing test copies", 1.5)
+        end },
+      { title = "Restart Dorico now", fn = function()
+          local g = readJson(out .. "/_guard.json")
+          local users = g and g.user_projects or nil
+          if not users or #users > 0 then
+            local what = users and ("Your project(s) are open: " .. table.concat(users, ", ")) or "Which projects are open is not known."
+            if hs.dialog.blockAlert("Restart Dorico?", what .. " Unsaved changes will be lost.", "Cancel", "Restart") ~= "Restart" then
+              return
+            end
+          end
+          if DORICO_BRIDGE_RESTART_DORICO then DORICO_BRIDGE_RESTART_DORICO("from the menu", true) end
+        end },
       { title = DORICO_BRIDGE_PAUSED and "Resume the bridge" or "Pause (no new jobs start)", fn = function()
           DORICO_BRIDGE_PAUSED = not DORICO_BRIDGE_PAUSED
           if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
           hs.alert.show(DORICO_BRIDGE_PAUSED and "dorico-bridge: paused" or "dorico-bridge: resumed", 1.5)
         end },
       { title = "-" },
-      { title = "Update & Continue (git pull)", fn = function() dashControl("update", "Update & Continue") end },
-      { title = "Cluster & Remote", menu = {
-        { title = "Open Dashboard (192.168.50.3/dorico/)", fn = function() hs.execute("open http://192.168.50.3/dorico/") end },
+      lab and { title = "Update & Continue (git pull)", fn = function() dashControl("update", "Update & Continue") end } or false,
+      lab and { title = "Cluster & Remote", menu = {
+        dashUrl and { title = "Open Dashboard (" .. dashUrl .. ")", fn = function() hs.urlevent.openURL(dashUrl) end }
+          or { title = "Dashboard: set \"dashboard_url\" in discover.json", disabled = true },
         { title = "Update & Continue (git pull)", fn = function() dashControl("update", "Update & Continue") end },
         { title = "Restart active task", fn = function() dashControl("restart_task", "Restart task") end },
         { title = "Start Atlas", fn = function() dashControl("start_atlas", "Start Atlas") end },
         { title = "Stop active task", fn = function() dashControl("stop_task", "Stop task") end },
         { title = "Restart Dorico", fn = function() dashControl("restart_dorico", "Restart Dorico") end },
-        { title = "Reload Hammerspoon", fn = function() hs.reload() end },
-      } },
+      } } or false,
+      { title = "Reload Hammerspoon", fn = function() hs.reload() end },
       { title = "-" },
       { title = (function()
           local st = dStatus()
@@ -428,11 +568,67 @@ if DORICO_BRIDGE_MENU then
       items[#items + 1] = { title = "   " .. n, checked = c.screen_uuid == u,
         fn = function() setCfg({ screen_uuid = u, screen_name = n }); hs.alert.show("Dorico windows: " .. n, 1.5, scr) end }
     end
-    return items
+    local shown = {}
+    for i = 1, #items do if items[i] then shown[#shown + 1] = items[i] end end
+    return shown
   end)
 end
 
-local function run1(n)
+-- Stepping in (12.12.2026): bring another app to the front while a Dorico job runs, and the job waits before its
+-- next keystroke, click or activation of Dorico, so nothing is typed into your app. It goes on when Dorico is in
+-- front again, or when keyboard and mouse have been idle for config.json "user_away_resume_seconds" (default 20;
+-- then it brings Dorico back itself). The job's answer gets "[interrupted: ...]" on its first line, so a test can
+-- repeat that trial. The bridge never takes the front from an app you touched in the last few seconds.
+DORICO_BRIDGE_JOB_DORICO, DORICO_BRIDGE_JOB_INTERRUPTED = false, nil
+local function resumeIdle() return tonumber(cfg().user_away_resume_seconds) or 20 end
+local function doricoInFront()
+  local f = hs.application.frontmostApplication()
+  if not f then return true end
+  local n, b = f:name() or "", f:bundleID() or ""
+  return n:match("^Dorico") ~= nil or b == "org.hammerspoon.Hammerspoon"
+end
+local function userElsewhere()
+  if not inJob() or not DORICO_BRIDGE_JOB_DORICO or doricoInFront() then return false end
+  return hs.host.idleTime() < resumeIdle()
+end
+local function waitForUser()
+  if not userElsewhere() then return end
+  local f = hs.application.frontmostApplication()
+  local who, t0 = f and f:name() or "?", os.time()
+  print(os.date("%H:%M:%S") .. " dorico-bridge: you are in " .. who .. " - the job waits")
+  show("away")
+  while userElsewhere() do jobWait(1) end
+  local secs = os.time() - t0
+  DORICO_BRIDGE_JOB_INTERRUPTED = (DORICO_BRIDGE_JOB_INTERRUPTED and (DORICO_BRIDGE_JOB_INTERRUPTED .. ", ") or "")
+    .. who .. " " .. secs .. " s"
+  print(os.date("%H:%M:%S") .. string.format(" dorico-bridge: going on after %d s", secs))
+  show("busy", false)
+end
+local appMT = hs.getObjectMetatable("hs.application")
+DORICO_BRIDGE_ORIG_ACTIVATE = DORICO_BRIDGE_ORIG_ACTIVATE or appMT.activate
+local origActivate = DORICO_BRIDGE_ORIG_ACTIVATE
+appMT.activate = function(self, ...)
+  if inJob() and ((self:name() or ""):match("^Dorico")) then waitForUser() end
+  return origActivate(self, ...)
+end
+-- before synthetic input in a job: wait for the user, then make sure the input goes to Dorico
+local function beforeInput()
+  if not inJob() or not DORICO_BRIDGE_JOB_DORICO then return end
+  waitForUser()
+  if not doricoInFront() then
+    local a = hs.application.get("com.steinberg.dorico6")
+    if a then origActivate(a); jobWait(0.4) end
+  end
+end
+DORICO_BRIDGE_ORIG_EVENTTAP = DORICO_BRIDGE_ORIG_EVENTTAP or {}
+for _, fname in ipairs({ "keyStroke", "keyStrokes", "leftClick", "rightClick", "middleClick" }) do
+  local orig = DORICO_BRIDGE_ORIG_EVENTTAP[fname] or hs.eventtap[fname]
+  DORICO_BRIDGE_ORIG_EVENTTAP[fname] = orig
+  if orig then hs.eventtap[fname] = function(...) beforeInput(); return orig(...) end end
+end
+
+-- the job itself; runs inside the job's coroutine (see above), `done` is called once at the end
+local function run1(n, done)
   -- modules to load fresh for every job (e.g. a module you are editing): DORICO_BRIDGE_FRESH_MODULES = {"name"}
   for _, m in ipairs(DORICO_BRIDGE_FRESH_MODULES or {}) do package.loaded[m] = nil end
   local path = jobs .. "/" .. n
@@ -443,32 +639,63 @@ local function run1(n)
   if l and l.owner ~= owner and not withoutDorico then
     os.rename(path, jobs .. "/done/" .. n)
     write(name, busyText(l) .. "\n")
-    busy = false
-    show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
-    return
+    return done()
   end
   write("_running", n .. "\n")                     -- if Hammerspoon stops now, the job is not run twice
+  DORICO_BRIDGE_JOB_DORICO, DORICO_BRIDGE_JOB_INTERRUPTED = not withoutDorico, nil
+  if not DORICO_BRIDGE_QUIET then
+    print(os.date("%H:%M:%S") .. " ▶ job " .. name .. " from " .. tostring(owner or "?") ..
+      (withoutDorico and " (no Dorico)" or ""))
+  end
   local ok, res = xpcall(function() return dofile(path) end, debug.traceback)
+  if not DORICO_BRIDGE_QUIET then
+    local r = tostring(res):gsub("%s+", " ")
+    print(os.date("%H:%M:%S") .. string.format(" ◀ %s %s (%.1f s) %s", name, ok and "OK" or "ERROR",
+      hs.timer.secondsSinceEpoch() - t0, #r > 160 and (r:sub(1, 160) .. "…") or r))
+  end
   os.rename(path, jobs .. "/done/" .. n)
   os.remove(out .. "/_running.txt")
-  write(name, (ok and "OK" or "ERROR") .. string.format(" (%.1f s)\n", hs.timer.secondsSinceEpoch() - t0) .. tostring(res) .. "\n")
-  busy = false
-  show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
+  local stepped = DORICO_BRIDGE_JOB_INTERRUPTED and (" [interrupted: " .. DORICO_BRIDGE_JOB_INTERRUPTED .. "]") or ""
+  DORICO_BRIDGE_JOB_DORICO, DORICO_BRIDGE_JOB_INTERRUPTED = false, nil
+  write(name, (ok and "OK" or "ERROR") .. string.format(" (%.1f s)", hs.timer.secondsSinceEpoch() - t0) .. stepped
+    .. "\n" .. tostring(res) .. "\n")
+  done()
 end
 
 -- whatever happens in a job or in the checks around it, the runner must not stay "busy"
 local function run(n)
-  local ok, err = xpcall(function() run1(n) end, debug.traceback)
-  if not ok then
-    pcall(os.rename, jobs .. "/" .. n, jobs .. "/done/" .. n)
-    write(n:gsub("%.lua$", ""), "ERROR (runner)\n" .. tostring(err) .. "\n")
+  local finished = false
+  local function done()
+    if finished then return end
+    finished = true
+    DORICO_BRIDGE_JOB_CO, DORICO_BRIDGE_JOB_FAILED = nil, nil
+    busy = false
+    show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
   end
-  busy = false
-  show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
+  local function failed(err)
+    pcall(os.rename, jobs .. "/" .. n, jobs .. "/done/" .. n)
+    os.remove(out .. "/_running.txt")
+    write(n:gsub("%.lua$", ""), "ERROR (runner)\n" .. tostring(err) .. "\n")
+    done()
+  end
+  local co = coroutine.create(function()
+    local ok, err = xpcall(function() run1(n, done) end, debug.traceback)
+    if not ok then failed(err) end
+  end)
+  DORICO_BRIDGE_JOB_CO, DORICO_BRIDGE_JOB_FAILED = co, failed
+  resumeJob(co)                                    -- runs until the job's first wait, then continues from timers
 end
 
+local busySince = 0
 local function tick()
-  if busy or DORICO_BRIDGE_PAUSED then return end
+  if busy then
+    -- safety net: "busy" with no job coroutine for 15 s means the start was lost (never stay busy forever)
+    if DORICO_BRIDGE_JOB_CO ~= nil or os.time() - busySince < 15 then return end
+    print(os.date("%H:%M:%S") .. " dorico-bridge: runner was busy without a job, back to idle")
+    busy = false
+    show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
+  end
+  if DORICO_BRIDGE_PAUSED then return end
   local names = {}
   local ok, iter, dir = pcall(hs.fs.dir, jobs)
   if not ok then return end
@@ -476,10 +703,13 @@ local function tick()
   table.sort(names)
   if not names[1] then return end
   busy = true
+  busySince = os.time()
   local n = names[1]
   local _, withoutDorico = header(jobs .. "/" .. n)
   show("busy", withoutDorico)
-  hs.timer.doAfter(0.3, function() run(n) end)   -- let the menu bar redraw before the job blocks Hammerspoon
+  -- let the menu bar redraw before the job starts; the timer is kept referenced (an unreferenced hs.timer can be
+  -- garbage-collected before it fires: the job never started and the runner stayed "busy", Mac #2 12.12.2026)
+  DORICO_BRIDGE_START_TIMER = hs.timer.doAfter(0.3, function() DORICO_BRIDGE_START_TIMER = nil; run(n) end)
 end
 
 -- A job that was running when Hammerspoon stopped (quit, crash, reload during a job) is not run again: it may
@@ -502,11 +732,17 @@ local dashHost = (hs.execute("uname -n", false) or ""):gsub("%s+$", "")
 if dashHost == "" then dashHost = hs.host.localizedName() or "host" end
 local dashBusy = false
 
+local lastReady = nil
 local function pollDashboard()
+  local r = readyOn()                       -- switched from the dashboard or the CLI: redraw the 🧪 mark
+  if r ~= lastReady then lastReady = r; show(lastState, lastWithout) end
+  -- _reload.req: new hammerspoon/ files (dorico-lab updater, dashboard "Update & Continue"); only between jobs and
+  -- when no agent or test holds the Dorico reservation (a long run makes many jobs; reloading between them broke it)
   local reloadReq = base .. "/_reload.req"
-  if hs.fs.attributes(reloadReq) then
+  if hs.fs.attributes(reloadReq) and not busy and not lease() then   -- not inside a reserved run either
     os.remove(reloadReq)
-    hs.reload()
+    print(os.date("%H:%M:%S") .. " dorico-bridge: reload requested (new runner files), reloading Hammerspoon")
+    hs.timer.doAfter(0.5, hs.reload)
     return
   end
   if dashBusy and (hs.timer.secondsSinceEpoch() - dashStarted) > 120 then
@@ -546,7 +782,7 @@ local function pollDashboard()
   local cmdFile = www .. "/requests/" .. dashHost .. ".cmd.json"
   local attr = hs.fs.attributes(cmdFile)
   if attr and attr.modification and (os.time() - attr.modification) >= 8 then
-    local payload = hs.json.read(cmdFile)
+    local payload = readJson(cmdFile)
     os.remove(cmdFile)
     if payload and type(payload.action) == "string" and payload.action ~= "" then
       runDashboardCli({ "control", payload.action, "--www", www }, payload.action)
@@ -554,8 +790,508 @@ local function pollDashboard()
   end
 end
 
+-- Keep dorico-lab's `dashboard watch` (test-queue scheduler, updater) running on this computer: started when it is
+-- not there (after a reboot, a crash, or when a new version restarted itself). discover.json "watch": false = off.
+local function ensureWatcher()
+  local c = dConf()
+  if c.watch == false or not (c.labpath and c.python and c.pythonpath) then return end
+  local www = dashWww()
+  if not www then return end
+  local out = hs.execute("/usr/bin/pgrep -f 'dorico_lab.cli dashboard watch'")
+  if out and out:match("%d") then return end
+  -- sq, not %q: Lua's %q leaves $ and ` to the shell
+  local cmd = string.format("cd %s && PYTHONPATH=%s PATH=%s PYTHONUNBUFFERED=1 nohup %s -m dorico_lab.cli dashboard watch "
+    .. "--www %s >> %s 2>&1 < /dev/null &", sq(c.labpath), sq(c.labpath .. ":" .. c.pythonpath),
+    sq(c.path or os.getenv("PATH") or "/usr/bin:/bin"), sq(c.python), sq(www), sq(dDir .. "/dashboard-watch.log"))
+  hs.execute(cmd)
+  print(os.date("%H:%M:%S") .. " dorico-bridge: started dorico-lab dashboard watch (test queue, updater)")
+end
+if DORICO_BRIDGE_WATCH_TIMER then DORICO_BRIDGE_WATCH_TIMER:stop() end
+DORICO_BRIDGE_WATCH_TIMER = hs.timer.doEvery(60, ensureWatcher)
+hs.timer.doAfter(5, ensureWatcher)
+
 if DORICO_BRIDGE_DASH_TIMER then DORICO_BRIDGE_DASH_TIMER:stop() end
 DORICO_BRIDGE_DASH_TIMER = hs.timer.doEvery(3, pollDashboard)
+
+-- A test computer (Ready for testing on) left alone: after a crash Dorico starts with dialogs nobody answers, and
+-- the next queue job cannot open its copy (11.12.2026: "An essential component used by Dorico for playback",
+-- then "Send Crash Reports to Steinberg"). Every 15 s, while no job runs, answer only these harmless dialogs.
+local IDLE_ANSWERS = {
+  { text = "crash reports", button = "Don't Send" },
+  { text = "essential component", button = "OK" },
+  { text = "audio engine is taking longer", button = "Continue to Wait" },
+}
+local here = (debug.getinfo(1, "S").source or ""):match("^@(.*)/[^/]*$")
+DORICO_BRIDGE_IDLE_DB = nil                                    -- loaded again after a reload (new files)
+local function answerIdleDialogs()
+  if busy or DORICO_BRIDGE_PAUSED or not here or not readyOn() then return end
+  local ok, err = pcall(function()
+    DORICO_BRIDGE_IDLE_DB = DORICO_BRIDGE_IDLE_DB or dofile(here .. "/doricobridge.lua")
+    local DB = DORICO_BRIDGE_IDLE_DB
+    if not DB.app() then return end
+    for _, d in ipairs(DB.dialogs()) do
+      local low = (d.text or ""):lower()
+      for _, r in ipairs(IDLE_ANSWERS) do
+        local has = false
+        for _, b in ipairs(d.buttons or {}) do if b == r.button then has = true end end
+        if has and low:find(r.text, 1, true) then
+          DB.press(DB.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8))
+          print(os.date("%H:%M:%S") .. " dorico-bridge: idle, Ready for testing: answered \"" ..
+                (d.text or ""):sub(1, 60) .. "\" with " .. r.button)
+          break
+        end
+      end
+    end
+  end)
+  if not ok then print(os.date("%H:%M:%S") .. " dorico-bridge: idle dialog check failed: " .. tostring(err)) end
+end
+if DORICO_BRIDGE_IDLE_TIMER then DORICO_BRIDGE_IDLE_TIMER:stop() end
+DORICO_BRIDGE_IDLE_TIMER = hs.timer.doEvery(15, answerIdleDialogs)
+
+-- Guard (12.12.2026): a test computer must not end up with ten projects open and a Dorico that no longer answers.
+-- Every 20 s, only while Ready for testing is on (never on a computer used for production):
+--  * Dorico hangs (Accessibility does not answer) for config.json "hang_restart_seconds" (default 120) and every
+--    project known to be open is a work copy -> Dorico is quit (forced if needed) and started again. With a project
+--    of the user's open it only warns.
+--  * more work copies open than "max_open_projects" (default 2) -> the oldest ones are closed without saving;
+--  * nothing runs (no bridge job, no reservation, no test-queue job) and work copies are still open after
+--    "idle_close_seconds" (default 120) -> all of them are closed.
+-- Work copies: DB.isWorkCopy (exp-*, atlas/fixture copies, projects the bridge created). The user's projects are
+-- never closed. State: out/_guard.json; actions: out/_guard.log.
+local G = DORICO_BRIDGE_GUARD_STATE or { known = nil, unresp = nil, idleSince = nil, warned = {}, restarting = false }
+DORICO_BRIDGE_GUARD_STATE = G
+local function glog(msg)
+  local line = os.date("%Y-%m-%d %H:%M:%S") .. " " .. msg
+  print("dorico-bridge guard: " .. msg)
+  local f = io.open(out .. "/_guard.log", "a"); if f then f:write(line .. "\n"); f:close() end
+end
+local function warnOnce(key, msg)
+  if G.warned[key] then return end
+  G.warned[key] = true
+  glog(msg)
+  hs.notify.new({ title = "dorico-bridge", informativeText = msg, withdrawAfter = 0 }):send()
+end
+local function guardDB()
+  DORICO_BRIDGE_IDLE_DB = DORICO_BRIDGE_IDLE_DB or dofile(here .. "/doricobridge.lua")
+  DORICO_BRIDGE_IDLE_DB.base = DORICO_BRIDGE_IDLE_DB.base or base
+  return DORICO_BRIDGE_IDLE_DB
+end
+-- a job through the normal queue (a coroutine, never two at once with other jobs)
+local function guardJobPending()
+  for n in hs.fs.dir(jobs) do if n:match("^zz%-guard%-.*%.lua$") then return true end end
+  return false
+end
+local function queueGuardJob(body, label)
+  for n in hs.fs.dir(jobs) do if n:match("^zz%-guard%-.*%.lua$") then return end end   -- one at a time
+  local n = "zz-guard-" .. os.date("%Y%m%d-%H%M%S") .. "-" .. label .. ".lua"
+  local f = io.open(jobs .. "/.guard.tmp", "w"); if not f then return end
+  f:write("-- dorico-bridge owner: dorico-bridge guard\nlocal DB = dofile(" .. string.format("%q", here .. "/doricobridge.lua")
+    .. ")\nDB.base = DB.base or " .. string.format("%q", base) .. "\n" .. body .. "\n")
+  f:close()
+  os.rename(jobs .. "/.guard.tmp", jobs .. "/" .. n)
+end
+local function restartDorico(why, relaunch)
+  if G.restarting then return end
+  G.restarting = true
+  glog("restarting Dorico: " .. why)
+  hs.notify.new({ title = "dorico-bridge", informativeText = "Restarting Dorico: " .. why, withdrawAfter = 0 }):send()
+  local DB = guardDB()
+  local a = DB.app(); if a then a:kill() end
+  hs.timer.doAfter(20, function()
+    local b = DB.app(); if b then glog("Dorico did not quit in 20 s, forcing it"); b:kill9() end
+    hs.timer.doAfter(8, function()
+      G.restarting, G.unresp, G.known, G.idleSince = false, nil, { all = {}, work = {}, user = {} }, nil
+      if (relaunch or readyOn()) and not DB.app() then
+        glog("starting Dorico again")
+        hs.application.launchOrFocusByBundleID(DB.bundle)          -- crash dialogs: answerIdleDialogs
+      end
+    end)
+  end)
+end
+DORICO_BRIDGE_RESTART_DORICO = restartDorico
+local function queueRunning()
+  local q = readJson(queueNowPath)
+  return q ~= nil and q.title ~= nil and q.title ~= ""
+end
+local function saveGuard(extra)
+  local t = { time = os.date("%Y-%m-%d %H:%M:%S"), ready = readyOn(), busy = busy,
+    unresponsive_since = G.unresp and os.date("%H:%M:%S", G.unresp) or nil,
+    open = G.known and G.known.all or nil, work_copies = G.known and G.known.work or nil,
+    user_projects = G.known and G.known.user or nil }
+  for k, v in pairs(extra or {}) do t[k] = v end
+  pcall(hs.json.write, t, out .. "/_guard.json", true, true)
+end
+local function guardTick()
+  if G.restarting or not here then return end
+  local ok, err = pcall(function()
+    if not readyOn() then G.unresp, G.idleSince = nil, nil; os.remove(out .. "/_guard.json"); return end
+    local DB = guardDB()
+    local c = DB.config()
+    local hang = tonumber(c.hang_restart_seconds) or 120
+    local idle = tonumber(c.idle_close_seconds) or 120
+    local max = tonumber(c.max_open_projects) or 2
+    local r = DB.responsive()
+    if r == nil then G.unresp, G.idleSince, G.known = nil, nil, { all = {}, work = {}, user = {} }; return saveGuard() end
+    if r == false then
+      G.unresp = G.unresp or os.time()
+      local secs = os.time() - G.unresp
+      saveGuard({ hanging_seconds = secs })
+      if secs < hang then return end
+      if not G.known then
+        return warnOnce("hang-unknown", "Dorico has not answered for " .. secs .. " s; which projects are open is "
+          .. "not known, so it is not restarted. Quit it yourself or use Restart Dorico in the menu.")
+      end
+      if #G.known.user > 0 then
+        return warnOnce("hang-user", "Dorico has not answered for " .. secs .. " s, but your project "
+          .. G.known.user[1] .. " is open: not restarting it.")
+      end
+      return restartDorico("no answer for " .. secs .. " s (open: " .. #G.known.all .. " work copies)")
+    end
+    G.unresp, G.warned["hang-unknown"], G.warned["hang-user"] = nil, nil, nil
+    G.known = DB.openSummary()
+    local n, w = #G.known.all, #G.known.work
+    if n > max + 2 then
+      warnOnce("many-" .. n, string.format("%d projects open in Dorico (limit %d) - a test does not close its copies; "
+        .. "see out/_guard.log", n, max))
+    end
+    saveGuard()
+    if busy or lease() or DORICO_BRIDGE_PAUSED then G.idleSince = nil; return end
+    if w > max then
+      -- 13.12.2026: closing that fails twice in a row (no fewer copies after a finished guard job), or a greyed-out
+      -- File > Close Project, means Dorico itself is stuck: with only work copies open it is restarted instead of
+      -- queueing a closing job every few minutes forever (Mac #2 had 11 copies open for 5 hours, queue blocked).
+      if not guardJobPending() then
+        if G.lastLimitW and w >= G.lastLimitW then G.limitFails = (G.limitFails or 0) + 1 else G.limitFails = 0 end
+        G.lastLimitW = w
+        local en = DB.closeProjectEnabled and DB.closeProjectEnabled()
+        if en == false then G.limitFails = math.max(G.limitFails, 1) end
+        if G.limitFails >= 2 and #G.known.user == 0 then
+          G.limitFails, G.lastLimitW = 0, nil
+          return restartDorico(string.format("%d work copies open and closing them fails (File > Close Project %s)",
+            w, en == false and "disabled" or "enabled"))
+        end
+      end
+      glog(string.format("%d work copies open (limit %d), closing the oldest", w, max))
+      return queueGuardJob("return table.concat(DB.limitOpen(" .. max .. "), ', ')", "limit")
+    end
+    G.limitFails, G.lastLimitW = 0, nil
+    if w == 0 or queueRunning() then G.idleSince = nil; return end
+    G.idleSince = G.idleSince or os.time()
+    if os.time() - G.idleSince >= idle then
+      G.idleSince = nil
+      glog("nothing runs, closing " .. w .. " work copies: " .. table.concat(G.known.work, ", "))
+      queueGuardJob("return table.concat(DB.limitOpen(0), ', ')", "idle")
+    end
+  end)
+  if not ok then print(os.date("%H:%M:%S") .. " dorico-bridge: guard failed: " .. tostring(err)) end
+end
+DORICO_BRIDGE_GUARD_NOW = guardTick
+DORICO_BRIDGE_CLOSE_COPIES = function() queueGuardJob("return table.concat(DB.limitOpen(0), ', ')", "menu") end
+if DORICO_BRIDGE_GUARD_TIMER then DORICO_BRIDGE_GUARD_TIMER:stop() end
+DORICO_BRIDGE_GUARD_TIMER = hs.timer.doEvery(20, guardTick)
+
+-- "Now testing" strip (13.12.2026): a dark band at the bottom of Dorico's screen saying what the running test does
+-- now and why, written by the test itself (dorico-lab dorico_lab/now_testing.py -> ~/.dorico-bridge/now-testing.json).
+-- Shown only while Ready for testing is on and a bridge or test-queue job runs; hidden when the file is older than
+-- 15 minutes. Its height is set like a taskbar: drag its top edge (kept in config.json "now_strip_height",
+-- 24-600 px); a taller band also lists the trials before. DB.placeWindows keeps Dorico's windows above it
+-- (DORICO_BRIDGE_NOW_STRIP = its height), so it never covers what the test clicks or reads.
+-- config.json "now_strip": false turns it off.
+local NOW_PATH = bridgeHome .. "/now-testing.json"
+local NOW_MIN, NOW_MAX, NOW_GRIP = 24, 600, 7
+local nowCanvas, nowStamp, nowDrag, nowDrawnH = nil, nil, nil, nil
+DORICO_BRIDGE_NOW_HISTORY = DORICO_BRIDGE_NOW_HISTORY or {}
+local function nowHeight()
+  local h = tonumber(guardDB().config().now_strip_height) or 40
+  return math.max(NOW_MIN, math.min(NOW_MAX, math.floor(h)))
+end
+local function nowSaveHeight(h)
+  local DB = guardDB()
+  if not DB.base then return end
+  local c = DB.config(); c.now_strip_height = h
+  pcall(hs.json.write, c, DB.base .. "/config.json", true, true)
+end
+local function nowHide()
+  if nowCanvas and not nowDrag then nowCanvas:delete(); nowCanvas = nil end
+  nowStamp = nil
+end
+local function nowScreenFrame()
+  local DB = guardDB()
+  local scr = (DB.preferredScreen and DB.preferredScreen()) or hs.screen.primaryScreen()
+  return scr:frame()
+end
+-- Right corner of the strip (Kamil 13.12): how long the job runs, when it last did something, its ETA and a rough ETA
+-- of the whole queue for this Mac. Read from the share's jobs/ at most once a minute (cached).
+-- The share's jobs/ folder: discover.json "jobs", else next to "share" (.../share -> .../jobs), like the dashboard's www.
+local function jobsDir()
+  local c = dConf()
+  if c.jobs and c.jobs ~= "" then return c.jobs end
+  if c.share and c.share ~= "" then return c.share:gsub("/+$", ""):gsub("/[^/]+$", "") .. "/jobs" end
+  return nil
+end
+local nowStatsCache, nowStatsAt = nil, 0
+local function parseTime(s)
+  local y, mo, d, h, mi, se = tostring(s or ""):match("(%d+)-(%d+)-(%d+) (%d+):(%d+):(%d+)")
+  if not y then return nil end
+  return os.time({ year = tonumber(y), month = tonumber(mo), day = tonumber(d), hour = tonumber(h), min = tonumber(mi),
+    sec = tonumber(se) })
+end
+local function dur(sec)
+  sec = math.max(0, math.floor(sec or 0))
+  if sec < 60 then return sec .. " s" end
+  if sec < 3600 then return math.floor(sec / 60) .. " min" end
+  return string.format("%d h %02d min", math.floor(sec / 3600), math.floor(sec % 3600 / 60))
+end
+local function templateOf(id) return (tostring(id):gsub("%-%d%d%d%d%d%d%d%d%-%d%d%d%d$", "")) end
+local function forThisMac(j)
+  local host = hs.host.localizedName() or ""
+  for _, x in ipairs(j.hosts or { "any" }) do
+    if x == "any" or x == "mac2" or x == host or x == (hs.host.names() or {})[1] then return true end
+  end
+  return false
+end
+local function nowStats()
+  if nowStatsCache and os.time() - nowStatsAt < 60 then return nowStatsCache end
+  nowStatsAt = os.time()
+  local q = readJson(queueNowPath) or {}
+  local st = {}
+  local JOBS_DIR = jobsDir()
+  if not JOBS_DIR or hs.fs.attributes(JOBS_DIR .. "/state") == nil then nowStatsCache = st; return st end
+  local states, last = {}, {}
+  for f in hs.fs.dir(JOBS_DIR .. "/state") do
+    if f:match("%.json$") and not f:match("^%._") then
+      local id = f:sub(1, -6)
+      local s = readJson(JOBS_DIR .. "/state/" .. f)
+      if s then
+        states[id] = s
+        local a, b = parseTime(s.started), parseTime(s.finished)
+        if s.state == "done" and a and b and b - a > 120 then           -- under 2 min = failed early, not a duration
+          local k = templateOf(id)
+          if not last[k] or (last[k].at < b) then last[k] = { at = b, d = b - a } end
+        end
+      end
+    end
+  end
+  local now = os.time()
+  local cur = q.id and states[q.id]
+  local etaCur = 0
+  if cur then
+    local started = parseTime(cur.started)
+    if started then st.runs = dur(now - started) end
+    local logf = os.getenv("HOME") .. "/.dorico-bridge/jobs/" .. q.id .. ".log"
+    local la = hs.fs.attributes(logf)
+    if la then st.lastStep = dur(now - la.modification) .. " ago" end
+    local eta = tostring(cur.progress or ""):match("ETA (%d+:%d+)")
+    local n, m = tostring(cur.progress or ""):match("(%d+) / (%d+)")
+    if not n then
+      for i = #(cur.log_tail or {}), 1, -1 do
+        n, m = tostring(cur.log_tail[i]):match("(%d+)/(%d+)")
+        if n then break end
+      end
+    end
+    n, m = tonumber(n), tonumber(m)
+    if n and m and m > 0 then st.progress = n .. " / " .. m end
+    if started and n and m and n > 0 then
+      etaCur = math.max(0, (now - started) * (m - n) / n)
+      eta = eta or os.date("%H:%M", math.floor(now + etaCur))
+    elseif started and last[templateOf(q.id)] then
+      etaCur = math.max(0, last[templateOf(q.id)].d - (now - started))
+      eta = eta or ("~" .. os.date("%H:%M", math.floor(now + etaCur)))
+    end
+    st.eta = eta
+  end
+  local waiting, total, guessed = 0, etaCur, 0
+  for f in hs.fs.dir(JOBS_DIR .. "/queue") do
+    if f:match("%.json$") and not f:match("^%._") then
+      local id = f:sub(1, -6)
+      local s = states[id]
+      if id ~= q.id and (not s or s.state == "queued") then
+        local j = readJson(JOBS_DIR .. "/queue/" .. f)
+        if j and forThisMac(j) then
+          waiting = waiting + 1
+          local l = last[templateOf(id)]
+          if l then total = total + l.d else total = total + 1800; guessed = guessed + 1 end
+        end
+      end
+    end
+  end
+  st.waiting = waiting
+  st.etaAll = os.date("%H:%M", math.floor(now + total)) .. (guessed > 0 and string.format(" (%d guessed at 30 min)", guessed) or "")
+  nowStatsCache = st
+  return st
+end
+local function nowDraw(t, h)
+  local fr = nowScreenFrame()
+  local rect = { x = fr.x, y = fr.y + fr.h - h, w = fr.w, h = h }
+  if not nowCanvas then
+    nowCanvas = hs.canvas.new(rect)
+    nowCanvas:level(hs.canvas.windowLevels.status)
+    nowCanvas:behavior({ "canJoinAllSpaces", "stationary" })
+    nowCanvas:canvasMouseEvents(true, true, false, false)
+    nowCanvas:mouseCallback(function(_, msg, _, x, y)
+      if msg ~= "mouseDown" then return end
+      if y > NOW_GRIP then
+        if x < 60 and y < 40 then                         -- the ▶ / ▼ arrow: unfold / fold the description
+          DORICO_BRIDGE_NOW_EXPANDED = not DORICO_BRIDGE_NOW_EXPANDED
+          nowStamp = nil
+          if not DORICO_BRIDGE_NOW_EXPANDED and nowCanvas then
+            local f = nowScreenFrame(); local hh = nowHeight()
+            nowCanvas:frame({ x = f.x, y = f.y + f.h - hh, w = f.w, h = hh })
+          end
+          if DORICO_BRIDGE_NOW_TICK then DORICO_BRIDGE_NOW_TICK() end
+        end
+        return
+      end
+      -- drag the top edge: follow the mouse until the button is released
+      nowDrag = hs.eventtap.new({ hs.eventtap.event.types.leftMouseDragged, hs.eventtap.event.types.leftMouseUp },
+        function(ev)
+          local f = nowScreenFrame()
+          local p = hs.mouse.absolutePosition()
+          local nh = math.max(NOW_MIN, math.min(NOW_MAX, math.floor(f.y + f.h - p.y)))
+          if nowCanvas then nowCanvas:frame({ x = f.x, y = f.y + f.h - nh, w = f.w, h = nh }) end
+          DORICO_BRIDGE_NOW_STRIP = nh
+          if ev:getType() == hs.eventtap.event.types.leftMouseUp then
+            if nowDrag then nowDrag:stop() end
+            nowDrag = nil
+            nowSaveHeight(nh)
+            nowStamp = nil                                -- redraw the text for the new height
+          end
+          return false
+        end)
+      nowDrag:start()
+    end)
+  else
+    nowCanvas:frame(rect)
+  end
+  local function has(s) return s and s ~= "" end
+  -- 13.12 (Kamil): the description may be long. Click ▶ to unfold the strip to its full text (▼ folds it back);
+  -- a strip made taller by its edge also wraps the text instead of cutting it.
+  local expanded = DORICO_BRIDGE_NOW_EXPANDED == true
+  local big = math.max(13, math.min(22, math.floor(nowHeight() * 0.3)))
+  local small = math.max(11, big - 2)
+  local line1 = (expanded and "▼ " or "▶ ") .. (t.what or "?") .. (has(t.where) and ("    @ " .. t.where) or "")
+  local tail = {}
+  if has(t.why) then tail[#tail + 1] = t.why end
+  if has(t.step) then tail[#tail + 1] = t.step end
+  if has(t.job) then tail[#tail + 1] = t.job end
+  local why = table.concat(tail, "   ·   ")
+  -- right corner first: it decides how wide the text on the left may be
+  local okS, S = pcall(nowStats)
+  local RW, r = 0, {}
+  if okS and S and (S.runs or S.waiting) then
+    if S.runs then r[#r + 1] = "running " .. S.runs .. (S.lastStep and ("  ·  last step " .. S.lastStep) or "") end
+    if S.eta or S.progress then r[#r + 1] = "job ETA " .. (S.eta or "?") .. (S.progress and ("  (" .. S.progress .. ")") or "") end
+    if S.waiting then r[#r + 1] = "queue: " .. S.waiting .. " waiting  ·  all done ~" .. (S.etaAll or "?") end
+    RW = math.min(620, math.floor(fr.w * 0.3))
+  end
+  local textW = fr.w - 24 - (RW > 0 and RW + 16 or 0)
+  local function linesOf(text, size)
+    local ok, sz = pcall(hs.drawing.getTextDrawingSize, text, { size = size })
+    if not ok or not sz or not sz.w then return 1 end
+    return math.max(1, math.ceil(sz.w * 1.04 / textW))
+  end
+  local L1, LH1, LH2 = linesOf(line1, big), big + 5, small + 5
+  local W = has(why) and linesOf(why, small) or 0
+  local hist = DORICO_BRIDGE_NOW_HISTORY
+  local l1, lw
+  if expanded then
+    l1, lw = L1, W
+    local need = 6 + l1 * LH1 + 4 + lw * LH2 + 8
+    if #hist > 0 then need = need + (math.min(#hist, 12) + 1) * (small + 4) + 4 end
+    need = math.max(need, #r * LH2 + 12, h)
+    h = math.min(NOW_MAX, need)
+    rect = { x = fr.x, y = fr.y + fr.h - h, w = fr.w, h = h }
+    nowCanvas:frame(rect)                    -- over the windows for now; DORICO_BRIDGE_NOW_STRIP keeps the folded height
+  else
+    if h < 70 then
+      l1, lw = 1, (W > 0 and 1 or 0)
+    else
+      local rows = h - 12
+      l1 = math.max(1, math.min(L1, math.floor((rows - (W > 0 and LH2 or 0)) / LH1)))
+      lw = math.max(W > 0 and 1 or 0, math.min(W, math.floor((rows - l1 * LH1) / LH2)))
+    end
+  end
+  local els = {
+    { type = "rectangle", action = "fill", fillColor = { white = 0.08, alpha = expanded and 0.96 or 0.9 } },
+    { type = "rectangle", action = "fill", fillColor = { white = 0.35, alpha = 0.9 },    -- the grip (drag to resize)
+      frame = { x = 0, y = 0, w = rect.w, h = 2 } },
+    { type = "text", text = line1, textSize = big, textColor = { white = 1 },
+      frame = { x = 12, y = 4, w = textW, h = l1 * LH1 + 2 },
+      textLineBreak = (l1 > 1) and "wordWrap" or "truncateTail" },
+  }
+  if RW > 0 then
+    local rl = math.max(1, math.min(#r, math.floor((h - 6) / LH2)))
+    local shown = {}
+    for i = 1, rl do shown[i] = r[i] end
+    els[#els + 1] = { type = "text", text = table.concat(shown, "\n"), textSize = small,
+      textColor = { white = 0.85 }, textAlignment = "right",
+      frame = { x = rect.w - RW - 12, y = 6, w = RW, h = h - 8 }, textLineBreak = "truncateTail" }
+  end
+  local y = 4 + l1 * LH1 + 4
+  if lw > 0 then
+    els[#els + 1] = { type = "text", text = why, textSize = small, textColor = { white = 0.75 },
+      frame = { x = 12, y = y, w = textW, h = LH2 * lw + 2 },
+      textLineBreak = (lw > 1) and "wordWrap" or "truncateTail" }
+    y = y + LH2 * lw + 6
+  end
+  if h - y >= small + 6 and #hist > 0 then
+    local hl = {}
+    for i = #hist, 1, -1 do
+      if (#hl + 2) * (small + 4) > h - y - 4 then break end
+      hl[#hl + 1] = hist[i]
+    end
+    els[#els + 1] = { type = "text", text = "earlier:\n" .. table.concat(hl, "\n"), textSize = small - 1,
+      textColor = { white = 0.55 }, frame = { x = 12, y = y, w = textW, h = h - y - 2 },
+      textLineBreak = "truncateTail" }
+  end
+  nowCanvas:replaceElements(table.unpack(els))
+  nowCanvas:show()
+end
+local nowLast = nil
+local function nowTick()
+  if nowDrag then return end
+  local attr = hs.fs.attributes(NOW_PATH)
+  local DB = guardDB()
+  if DB.config().now_strip == false then DORICO_BRIDGE_NOW_STRIP = nil; return nowHide() end
+  local h = nowHeight()
+  DORICO_BRIDGE_NOW_STRIP = h
+  if not readyOn() or not (busy or queueRunning()) then
+    return nowHide()
+  end
+  -- 13.12 (Mac #2): the strip hid itself when the test wrote nothing for 15 min - exactly when a test hung on a dialog
+  -- ("playback template") and the strip was most needed. Now it stays: the queue job's title, how long without news
+  -- and the dialog Dorico waits on (looked up every 30 s).
+  local stale = not attr or os.time() - attr.modification > 900
+  local stamp = (stale and "silent" or tostring(attr.modification)) .. ":" .. math.floor(os.time() / 30)
+  stamp = stamp .. (DORICO_BRIDGE_NOW_EXPANDED and ":open" or "")
+  if nowCanvas and nowStamp == stamp and nowDrawnH == h then return end
+  local t
+  if stale then
+    local q = readJson(queueNowPath) or {}
+    local mins = attr and math.floor((os.time() - attr.modification) / 60) or nil
+    local why = mins and ("no news from the test for " .. mins .. " min") or "the test says nothing about itself"
+    local ok, ds = pcall(DB.dialogs)
+    if ok and ds and ds[1] then
+      why = "DORICO WAITS ON A DIALOG: " .. ds[1].text:sub(1, 160) .. " [" .. table.concat(ds[1].buttons, " / ") .. "]   ·   " .. why
+    end
+    t = { what = q.title or "test running", why = why, job = q.id and ("queue job " .. q.id) or "" }
+  else
+    t = readJson(NOW_PATH) or {}
+  end
+  local fresh = nowStamp ~= stamp
+  nowStamp, nowDrawnH = stamp, h
+  local key = (t.what or "") .. "|" .. (t.where or "")
+  if fresh and nowLast and nowLast.key ~= key then
+    local hist = DORICO_BRIDGE_NOW_HISTORY
+    hist[#hist + 1] = os.date("%H:%M ") .. nowLast.text
+    while #hist > 40 do table.remove(hist, 1) end
+  end
+  nowLast = { key = key, text = (t.what or "?") .. ((t.where and t.where ~= "") and ("  @ " .. t.where) or "") }
+  nowDraw(t, h)
+end
+DORICO_BRIDGE_NOW_TICK = function() local ok, err = pcall(nowTick); if not ok then print("dorico-bridge now strip: " .. tostring(err)) end end
+if DORICO_BRIDGE_NOW_TIMER then DORICO_BRIDGE_NOW_TIMER:stop() end
+DORICO_BRIDGE_NOW_TIMER = hs.timer.doEvery(1, DORICO_BRIDGE_NOW_TICK)
 
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end
 DORICO_BRIDGE_TIMER = hs.timer.doEvery(1, tick)

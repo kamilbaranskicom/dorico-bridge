@@ -1,0 +1,390 @@
+[
+[
+"space between staves",
+"verticalStaveGapOptions\\.(staveToStaveGap|minimumInterStaveGap)"
+],
+[
+"staff spacing",
+"verticalStaveGapOptions\\.staveToStave"
+],
+[
+"odstęp między pięcioliniami",
+"verticalStaveGapOptions\\.(staveToStaveGap|minimumInterStaveGap)"
+],
+[
+"gap between systems",
+"verticalStaveGapOptions\\.(interSystemGap|minimumInterSystemGap)"
+],
+[
+"odległość między systemami",
+"verticalStaveGapOptions\\.(interSystemGap|minimumInterSystemGap)"
+],
+[
+"odstęp między linijkami",
+"verticalStaveGapOptions\\.(interSystemGap|minimumInterSystemGap)"
+],
+[
+"hide empty staves",
+"hideEmptyStavesPolicy"
+],
+[
+"ukryj puste pięciolinie",
+"hideEmptyStavesPolicy"
+],
+[
+"nie pokazuj pustych pięciolinii",
+"hideEmptyStavesPolicy"
+],
+[
+"multirest width",
+"multiRestOptions\\.(multiRestBarWidth|maxMultiRestBarWidth)"
+],
+[
+"szerokość pauzy wielotaktowej",
+"multiRestOptions\\.(multiRestBarWidth|maxMultiRestBarWidth)"
+],
+[
+"old style multi-bar rests",
+"multiRestOptions\\.showOldStyleMultiRests"
+],
+[
+"page margins",
+"pageSizeAndMarginOptions\\.pageMargins"
+],
+[
+"marginesy strony",
+"pageSizeAndMarginOptions\\.pageMargins"
+],
+[
+"górny margines",
+"pageSizeAndMarginOptions\\.pageMargins\\.margins\\.top"
+],
+[
+"page width",
+"pageSizeAndMarginOptions\\.pageWidth"
+],
+[
+"rozmiar strony",
+"pageSizeAndMarginOptions\\.page(Width|Height)"
+],
+[
+"bar numbers every system",
+"barNumberLayoutOptions\\.barNumberFrequency"
+],
+[
+"numery taktów co system",
+"barNumberLayoutOptions\\.barNumberFrequency"
+],
+[
+"jak często numery taktów",
+"barNumberLayoutOptions\\.barNumberFrequency"
+],
+[
+"barlines through all staves",
+"barlineJoin|drawSingleBarlinesBetweenStaves"
+],
+[
+"kreski taktowe przez całą akoladę",
+"barlineJoin|drawSingleBarlinesBetweenStaves"
+],
+[
+"bars per system",
+"castingOffOptions\\.(numberOfBarsPerSystem|fixNumberOfBarsPerSystem)"
+],
+[
+"ile taktów w linijce",
+"castingOffOptions\\.(numberOfBarsPerSystem|fixNumberOfBarsPerSystem)"
+],
+[
+"4 takty na system",
+"castingOffOptions\\.(numberOfBarsPerSystem|fixNumberOfBarsPerSystem)"
+],
+[
+"systems per page",
+"castingOffOptions\\.(numberOfSystemsPerFrame|fixNumberOfSystems)"
+],
+[
+"linijek na stronie",
+"castingOffOptions\\.(numberOfSystemsPerFrame|fixNumberOfSystems)"
+],
+[
+"courtesy accidentals next bar",
+"accidentalStateCalcOptions\\.cautionaryOptions"
+],
+[
+"znaki przypominające w następnym takcie",
+"accidentalStateCalcOptions\\.cautionaryOptions"
+],
+[
+"cautionary accidentals after key change",
+"cautionaryOptions\\.showCautionariesFollowingKeySigChange"
+],
+[
+"beam slant",
+"beamEngravingOptions\\.(desired|maximum).*(Slope|Slant)"
+],
+[
+"nachylenie belki",
+"beamEngravingOptions\\.(desired|maximum).*(Slope|Slant)"
+],
+[
+"tie thickness",
+"tieOptions\\.tieThickness"
+],
+[
+"grubość łuku łączącego",
+"tieOptions\\.tieThickness"
+],
+[
+"note spacing crotchet",
+"noteSpacingOptions\\.crotchetSize"
+],
+[
+"gęstość nut",
+"noteSpacingOptions\\.(crotchetSize|floorSize)"
+],
+[
+"rozstaw nut",
+"noteSpacingOptions\\.(crotchetSize|floorSize)"
+],
+[
+"concert pitch",
+"transpositionType"
+],
+[
+"partytura w C",
+"transpositionType"
+],
+[
+"brzmienie rzeczywiste",
+"transpositionType"
+],
+[
+"transposing score",
+"transpositionType"
+],
+[
+"lyrics distance from staff",
+"lyricOptions\\.idealDistanceFromStave"
+],
+[
+"odległość tekstu od pięciolinii",
+"lyricOptions\\.idealDistanceFromStave"
+],
+[
+"tuplet bracket",
+"tupletOptions\\.tupletBracket"
+],
+[
+"klamra trioli",
+"tupletOptions\\.tupletBracket"
+],
+[
+"enable condensing",
+"condensingLayoutOptions\\.enableCondensing"
+],
+[
+"włącz kondensację",
+"condensingLayoutOptions\\.enableCondensing"
+],
+[
+"rehearsal mark sequence",
+"rehearsalMarkOptions\\.defaultSequenceType"
+],
+[
+"litery prób czy cyfry",
+"rehearsalMarkOptions\\.defaultSequenceType"
+],
+[
+"first page number",
+"pageNumberOptions\\.firstPageNumber"
+],
+[
+"numer pierwszej strony",
+"pageNumberOptions\\.firstPageNumber"
+],
+[
+"vertical justification",
+"verticalJustificationOptions"
+],
+[
+"wypełnij stronę pionowo",
+"verticalJustificationOptions"
+],
+[
+"final system justification",
+"noteSpacingJustificationOptions\\.(finalSystemJustificationThreshold|useFinalSystemJustificationThreshold)"
+],
+[
+"ostatnia linijka do końca strony",
+"noteSpacingJustificationOptions\\.(finalSystemJustificationThreshold|useFinalSystemJustificationThreshold)"
+],
+[
+"bracket width",
+"bracketingOptions\\.bracketWidth"
+],
+[
+"szerokość klamry",
+"bracketingOptions\\.bracketWidth"
+],
+[
+"hairpin aperture",
+"dynamicsOptions\\..*[Aa]perture"
+],
+[
+"rozwarcie widełek",
+"dynamicsOptions\\..*[Aa]perture"
+],
+[
+"flow heading margins",
+"pageSizeAndMarginOptions\\.flowHeadingMargins"
+],
+[
+"export pdf",
+"CMD:Print\\.Export.*PDF"
+],
+[
+"eksportuj do pdf",
+"CMD:Print\\.Export.*PDF"
+],
+[
+"transpose dialog",
+"CMD:Edit\\.TransposeSelection"
+],
+[
+"transponuj o sekundę",
+"CMD:Edit\\.TransposeSelection"
+],
+[
+"project info",
+"CMD:File\\.ScoreInfo"
+],
+[
+"informacje o projekcie",
+"CMD:File\\.ScoreInfo"
+],
+[
+"layout options",
+"CMD:Project\\.Layout\\.Options"
+],
+[
+"opcje układu",
+"CMD:Project\\.Layout\\.Options"
+],
+[
+"engraving options",
+"CMD:Engrave\\.Options"
+],
+[
+"notation options",
+"CMD:Project\\.Flow\\.NotationOptions"
+],
+[
+"insert bars",
+"CMD:NoteInput\\.(CreateBarLine|AddBarAtEndOfFlow)"
+],
+[
+"wstaw takty",
+"CMD:NoteInput\\.(CreateBarLine|AddBarAtEndOfFlow)"
+],
+[
+"system break",
+"CMD:Edit\\.CreateSystemBreak"
+],
+[
+"złam linijkę",
+"CMD:Edit\\.CreateSystemBreak"
+],
+[
+"frame break",
+"CMD:Edit\\.CreateFrameBreak"
+],
+[
+"nowa strona po takcie",
+"CMD:Edit\\.CreateFrameBreak"
+],
+[
+"undo",
+"CMD:Edit\\.Undo"
+],
+[
+"cofnij",
+"CMD:Edit\\.Undo"
+],
+[
+"paste",
+"CMD:Edit\\.Paste"
+],
+[
+"wklej",
+"CMD:Edit\\.Paste"
+],
+[
+"select all",
+"CMD:Edit\\.SelectAll"
+],
+[
+"zaznacz wszystko",
+"CMD:Edit\\.SelectAll"
+],
+[
+"font styles",
+"CMD:Engrave\\.EditFontStyles"
+],
+[
+"style czcionek",
+"CMD:Engrave\\.EditFontStyles"
+],
+[
+"paragraph styles",
+"CMD:Engrave\\.EditParagraphStyles"
+],
+[
+"preferences",
+"CMD:Application\\.Preferences"
+],
+[
+"ustawienia programu",
+"CMD:Application\\.Preferences"
+],
+[
+"usuń takty",
+"CMD:Edit\\.DeleteBars"
+],
+[
+"delete bars",
+"CMD:Edit\\.DeleteBars"
+],
+[
+"dodaj takt na końcu",
+"CMD:NoteInput\\.AddBarAtEndOfFlow"
+],
+[
+"przenieś takty do następnej linijki",
+"CMD:Page\\.MoveBarsToNextSystem"
+],
+[
+"move bars to next system",
+"CMD:Page\\.MoveBarsToNextSystem"
+],
+[
+"reset staff spacing",
+"CMD:Engrave\\.ClearLayoutVerticalSpacingAdjustments"
+],
+[
+"zresetuj odstępy pięciolinii",
+"CMD:Engrave\\.ClearLayoutVerticalSpacingAdjustments"
+],
+[
+"playback options",
+"CMD:Play\\.ShowPlaybackOptions"
+],
+[
+"opcje odtwarzania",
+"CMD:Play\\.ShowPlaybackOptions"
+],
+[
+"note input options",
+"CMD:NoteInput\\.ShowNoteInputOptions"
+]
+]

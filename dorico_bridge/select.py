@@ -1,7 +1,6 @@
 """Block 4 primitive: deterministic selection and Properties inspection in Dorico via Remote Control + Hammerspoon."""
 
 import time
-from urllib.parse import quote
 
 MODES = {
     "setup": "Window.SwitchMode?WindowMode=kSetupMode",
@@ -48,8 +47,19 @@ FILTERS = {
 
 
 def cmd_url(name, **params):
-    """Build a Dorico Remote Control command string with URL-encoded parameters."""
-    parts = [quote(str(k), safe="") + "=" + quote(str(v), safe="") for k, v in params.items() if v is not None]
+    """Build a Dorico Remote Control command string: Name?Param=value&Param2=value.
+
+    Values go in exactly as typed, NOT URL-encoded: Dorico does not decode them, so "Tempo%20di%20gavotte"
+    was written into the score literally (10 December 2026; values with spaces and lists as in LIVE-38).
+    '&' and line breaks cannot be inside a value."""
+    parts = []
+    for k, v in params.items():
+        if v is None:
+            continue
+        v = str(v)
+        if "&" in v or "\n" in v or "\r" in v:
+            raise ValueError("%s: '&' or a line break cannot be sent in a Remote Control value: %r" % (k, v))
+        parts.append("%s=%s" % (k, v))
     return "%s?%s" % (name, "&".join(parts)) if parts else name
 
 

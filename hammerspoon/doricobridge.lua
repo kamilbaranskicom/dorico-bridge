@@ -220,7 +220,14 @@ function M.limitOpen(keep, except)
   if #close > 0 then
     print(os.date("%H:%M:%S") .. " dorico-bridge: closing work copies (" .. #s.all .. " projects open, limit "
       .. tostring(keep) .. " work copies): " .. table.concat(close, ", "))
-    M.closeNamed(close)
+    local ok, err = M.closeNamed(close)
+    -- report only what really closed (it used to return the names it tried, so a failed close looked done)
+    local still = {}
+    for _, n in ipairs(M.openSummary().work) do still[n] = true end
+    local done = {}
+    for _, n in ipairs(close) do if not still[n] then done[#done + 1] = n end end
+    if not ok then print(os.date("%H:%M:%S") .. " dorico-bridge: closing work copies failed: " .. tostring(err)) end
+    return done, (not ok) and err or nil
   end
   return close
 end
@@ -558,6 +565,13 @@ end
 
 -- Close the projects with exactly these names, discarding their changes (the bridge's own work copies).
 -- Every other open project stays open, whatever its state (the user's work is never closed or discarded).
+-- true / false (greyed out) / nil (Dorico not running or no such item)
+function M.closeProjectEnabled()
+  local a = M.app(); if not a then return nil end
+  local ok, mi = pcall(function() return a:findMenuItem({ "File", "Close Project" }) end)
+  if not ok or not mi then return nil end
+  return mi.enabled and true or false
+end
 function M.closeNamed(names)
   local want = {}
   for _, n in ipairs(names or {}) do want[n] = true end
@@ -566,6 +580,11 @@ function M.closeNamed(names)
     for _, q in ipairs(M.projects()) do if want[q.name] then p = q; break end end
     if not p then return true end
     M.activate(); p.w:performAction("AXRaise"); pcall(function() p.w:setAttributeValue("AXMain", true) end); M.sleep(0.7)
+    -- 13.12.2026 (Mac #2): Dorico can keep every File menu item greyed out with no dialog open; clicking then
+    -- does nothing and each round waited 15 s for nothing (closeNamed of 11 copies took 267 s, every 5 min).
+    if not M.closeProjectEnabled() then
+      return false, "File > Close Project is disabled (no dialog open: Dorico's menus are stuck)"
+    end
     M.menu({ "File", "Close Project" })
     for i = 1, 30 do
       M.sleep(0.5)

@@ -876,6 +876,10 @@ local function guardDB()
   return DORICO_BRIDGE_IDLE_DB
 end
 -- a job through the normal queue (a coroutine, never two at once with other jobs)
+local function guardJobPending()
+  for n in hs.fs.dir(jobs) do if n:match("^zz%-guard%-.*%.lua$") then return true end end
+  return false
+end
 local function queueGuardJob(body, label)
   for n in hs.fs.dir(jobs) do if n:match("^zz%-guard%-.*%.lua$") then return end end   -- one at a time
   local n = "zz-guard-" .. os.date("%Y%m%d-%H%M%S") .. "-" .. label .. ".lua"
@@ -952,9 +956,24 @@ local function guardTick()
     saveGuard()
     if busy or lease() or DORICO_BRIDGE_PAUSED then G.idleSince = nil; return end
     if w > max then
+      -- 13.12.2026: closing that fails twice in a row (no fewer copies after a finished guard job), or a greyed-out
+      -- File > Close Project, means Dorico itself is stuck: with only work copies open it is restarted instead of
+      -- queueing a closing job every few minutes forever (Mac #2 had 11 copies open for 5 hours, queue blocked).
+      if not guardJobPending() then
+        if G.lastLimitW and w >= G.lastLimitW then G.limitFails = (G.limitFails or 0) + 1 else G.limitFails = 0 end
+        G.lastLimitW = w
+        local en = DB.closeProjectEnabled and DB.closeProjectEnabled()
+        if en == false then G.limitFails = math.max(G.limitFails, 1) end
+        if G.limitFails >= 2 and #G.known.user == 0 then
+          G.limitFails, G.lastLimitW = 0, nil
+          return restartDorico(string.format("%d work copies open and closing them fails (File > Close Project %s)",
+            w, en == false and "disabled" or "enabled"))
+        end
+      end
       glog(string.format("%d work copies open (limit %d), closing the oldest", w, max))
       return queueGuardJob("return table.concat(DB.limitOpen(" .. max .. "), ', ')", "limit")
     end
+    G.limitFails, G.lastLimitW = 0, nil
     if w == 0 or queueRunning() then G.idleSince = nil; return end
     G.idleSince = G.idleSince or os.time()
     if os.time() - G.idleSince >= idle then

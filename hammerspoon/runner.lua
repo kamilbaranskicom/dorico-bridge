@@ -1019,6 +1019,99 @@ local function nowScreenFrame()
   local scr = (DB.preferredScreen and DB.preferredScreen()) or hs.screen.primaryScreen()
   return scr:frame()
 end
+-- Right corner of the strip (Kamil 13.12): how long the job runs, when it last did something, its ETA and a rough ETA
+-- of the whole queue for this Mac. Read from the share's jobs/ at most once a minute (cached).
+local JOBS_DIR = "/Volumes/kb/dorico/jobs"
+local nowStatsCache, nowStatsAt = nil, 0
+local function parseTime(s)
+  local y, mo, d, h, mi, se = tostring(s or ""):match("(%d+)-(%d+)-(%d+) (%d+):(%d+):(%d+)")
+  if not y then return nil end
+  return os.time({ year = tonumber(y), month = tonumber(mo), day = tonumber(d), hour = tonumber(h), min = tonumber(mi),
+    sec = tonumber(se) })
+end
+local function dur(sec)
+  sec = math.max(0, math.floor(sec or 0))
+  if sec < 60 then return sec .. " s" end
+  if sec < 3600 then return math.floor(sec / 60) .. " min" end
+  return string.format("%d h %02d min", math.floor(sec / 3600), math.floor(sec % 3600 / 60))
+end
+local function templateOf(id) return (tostring(id):gsub("%-%d%d%d%d%d%d%d%d%-%d%d%d%d$", "")) end
+local function forThisMac(j)
+  local host = hs.host.localizedName() or ""
+  for _, x in ipairs(j.hosts or { "any" }) do
+    if x == "any" or x == "mac2" or x == host or x == (hs.host.names() or {})[1] then return true end
+  end
+  return false
+end
+local function nowStats()
+  if nowStatsCache and os.time() - nowStatsAt < 60 then return nowStatsCache end
+  nowStatsAt = os.time()
+  local q = readJson(queueNowPath) or {}
+  local st = {}
+  if hs.fs.attributes(JOBS_DIR .. "/state") == nil then nowStatsCache = st; return st end
+  local states, last = {}, {}
+  for f in hs.fs.dir(JOBS_DIR .. "/state") do
+    if f:match("%.json$") and not f:match("^%._") then
+      local id = f:sub(1, -6)
+      local s = readJson(JOBS_DIR .. "/state/" .. f)
+      if s then
+        states[id] = s
+        local a, b = parseTime(s.started), parseTime(s.finished)
+        if s.state == "done" and a and b and b - a > 120 then           -- under 2 min = failed early, not a duration
+          local k = templateOf(id)
+          if not last[k] or (last[k].at < b) then last[k] = { at = b, d = b - a } end
+        end
+      end
+    end
+  end
+  local now = os.time()
+  local cur = q.id and states[q.id]
+  local etaCur = 0
+  if cur then
+    local started = parseTime(cur.started)
+    if started then st.runs = dur(now - started) end
+    local logf = os.getenv("HOME") .. "/.dorico-bridge/jobs/" .. q.id .. ".log"
+    local la = hs.fs.attributes(logf)
+    if la then st.lastStep = dur(now - la.modification) .. " ago" end
+    local eta = tostring(cur.progress or ""):match("ETA (%d+:%d+)")
+    local n, m = tostring(cur.progress or ""):match("(%d+) / (%d+)")
+    if not n then
+      for i = #(cur.log_tail or {}), 1, -1 do
+        n, m = tostring(cur.log_tail[i]):match("(%d+)/(%d+)")
+        if n then break end
+      end
+    end
+    n, m = tonumber(n), tonumber(m)
+    if n and m and m > 0 then st.progress = n .. " / " .. m end
+    if started and n and m and n > 0 then
+      etaCur = math.max(0, (now - started) * (m - n) / n)
+      eta = eta or os.date("%H:%M", now + etaCur)
+    elseif started and last[templateOf(q.id)] then
+      etaCur = math.max(0, last[templateOf(q.id)].d - (now - started))
+      eta = eta or ("~" .. os.date("%H:%M", now + etaCur))
+    end
+    st.eta = eta
+  end
+  local waiting, total, guessed = 0, etaCur, 0
+  for f in hs.fs.dir(JOBS_DIR .. "/queue") do
+    if f:match("%.json$") and not f:match("^%._") then
+      local id = f:sub(1, -6)
+      local s = states[id]
+      if id ~= q.id and (not s or s.state == "queued") then
+        local j = readJson(JOBS_DIR .. "/queue/" .. f)
+        if j and forThisMac(j) then
+          waiting = waiting + 1
+          local l = last[templateOf(id)]
+          if l then total = total + l.d else total = total + 1800; guessed = guessed + 1 end
+        end
+      end
+    end
+  end
+  st.waiting = waiting
+  st.etaAll = os.date("%H:%M", now + total) .. (guessed > 0 and string.format(" (%d guessed at 30 min)", guessed) or "")
+  nowStatsCache = st
+  return st
+end
 local function nowDraw(t, h)
   local fr = nowScreenFrame()
   local rect = { x = fr.x, y = fr.y + fr.h - h, w = fr.w, h = h }
@@ -1066,11 +1159,27 @@ local function nowDraw(t, h)
     { type = "text", text = line1, textSize = big, textColor = { white = 1 },
       frame = { x = 12, y = 4, w = rect.w - 24, h = big + 6 }, textLineBreak = "truncateTail" },
   }
+  local okS, S = pcall(nowStats)
+  local RW = 0
+  if okS and S and (S.runs or S.waiting) then
+    local r = {}
+    if S.runs then r[#r + 1] = "running " .. S.runs .. (S.lastStep and ("  ·  last step " .. S.lastStep) or "") end
+    if S.eta or S.progress then r[#r + 1] = "job ETA " .. (S.eta or "?") .. (S.progress and ("  (" .. S.progress .. ")") or "") end
+    if S.waiting then r[#r + 1] = "queue: " .. S.waiting .. " waiting  ·  all done ~" .. (S.etaAll or "?") end
+    RW = math.min(620, math.floor(rect.w * 0.3))
+    local rl = math.max(1, math.min(#r, math.floor((h - 6) / (small + 5))))
+    local shown = {}
+    for i = 1, rl do shown[i] = r[i] end
+    els[#els + 1] = { type = "text", text = table.concat(shown, "\n"), textSize = small,
+      textColor = { white = 0.85 }, textAlignment = "right",
+      frame = { x = rect.w - RW - 12, y = 6, w = RW, h = h - 8 }, textLineBreak = "truncateTail" }
+    els[3].frame.w = rect.w - 24 - RW - 16
+  end
   local y = 4 + big + 4
   local whyLines = math.max(1, math.min(4, math.floor((h - y - 4) / (small + 5))))
   if h < 70 then whyLines = 1 end
   els[#els + 1] = { type = "text", text = why, textSize = small, textColor = { white = 0.75 },
-    frame = { x = 12, y = y, w = rect.w - 24, h = (small + 5) * whyLines },
+    frame = { x = 12, y = y, w = rect.w - 24 - (RW > 0 and RW + 16 or 0), h = (small + 5) * whyLines },
     textLineBreak = whyLines > 1 and "wordWrap" or "truncateTail" }
   y = y + (small + 5) * whyLines + 6
   local hist = DORICO_BRIDGE_NOW_HISTORY
@@ -1081,7 +1190,7 @@ local function nowDraw(t, h)
       lines[#lines + 1] = hist[i]
     end
     els[#els + 1] = { type = "text", text = "earlier:\n" .. table.concat(lines, "\n"), textSize = small - 1,
-      textColor = { white = 0.55 }, frame = { x = 12, y = y, w = rect.w - 24, h = h - y - 2 },
+      textColor = { white = 0.55 }, frame = { x = 12, y = y, w = rect.w - 24 - (RW > 0 and RW + 16 or 0), h = h - y - 2 },
       textLineBreak = "truncateTail" }
   end
   nowCanvas:replaceElements(table.unpack(els))
@@ -1102,7 +1211,7 @@ local function nowTick()
   -- ("playback template") and the strip was most needed. Now it stays: the queue job's title, how long without news
   -- and the dialog Dorico waits on (looked up every 30 s).
   local stale = not attr or os.time() - attr.modification > 900
-  local stamp = stale and -math.floor(os.time() / 30) or attr.modification
+  local stamp = (stale and "silent" or tostring(attr.modification)) .. ":" .. math.floor(os.time() / 30)
   if nowCanvas and nowStamp == stamp and nowDrawnH == h then return end
   local t
   if stale then

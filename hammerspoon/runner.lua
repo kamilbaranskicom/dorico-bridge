@@ -989,6 +989,59 @@ DORICO_BRIDGE_CLOSE_COPIES = function() queueGuardJob("return table.concat(DB.li
 if DORICO_BRIDGE_GUARD_TIMER then DORICO_BRIDGE_GUARD_TIMER:stop() end
 DORICO_BRIDGE_GUARD_TIMER = hs.timer.doEvery(20, guardTick)
 
+-- "Now testing" strip (13.12.2026): one dark line at the bottom of Dorico's screen saying what the running test
+-- does now and why, written by the test itself (dorico-lab dorico_lab/now_testing.py ->
+-- ~/.dorico-bridge/now-testing.json). Shown only while Ready for testing is on and a bridge or test-queue job runs;
+-- hidden when the file is older than 15 minutes. DB.placeWindows keeps Dorico's windows above the strip
+-- (DORICO_BRIDGE_NOW_STRIP = its height), so it never covers what the test clicks or reads.
+-- config.json "now_strip": false turns it off.
+local NOW_PATH = bridgeHome .. "/now-testing.json"
+local NOW_H = 40
+DORICO_BRIDGE_NOW_STRIP = NOW_H
+local nowCanvas, nowStamp = nil, nil
+local function nowHide()
+  if nowCanvas then nowCanvas:delete(); nowCanvas = nil end
+  nowStamp = nil
+end
+local function nowTick()
+  local attr = hs.fs.attributes(NOW_PATH)
+  local DB = guardDB()
+  if DB.config().now_strip == false then DORICO_BRIDGE_NOW_STRIP = nil; return nowHide() end
+  DORICO_BRIDGE_NOW_STRIP = NOW_H
+  if not attr or not readyOn() or os.time() - attr.modification > 900 or not (busy or queueRunning()) then
+    return nowHide()
+  end
+  if nowCanvas and nowStamp == attr.modification then return end
+  local t = readJson(NOW_PATH) or {}
+  nowStamp = attr.modification
+  local scr = (DB.preferredScreen and DB.preferredScreen()) or hs.screen.primaryScreen()
+  local fr = scr:frame()
+  local rect = { x = fr.x, y = fr.y + fr.h - NOW_H, w = fr.w, h = NOW_H }
+  if not nowCanvas then
+    nowCanvas = hs.canvas.new(rect)
+    nowCanvas:level(hs.canvas.windowLevels.status)
+    nowCanvas:behavior({ "canJoinAllSpaces", "stationary" })
+  else
+    nowCanvas:frame(rect)
+  end
+  local function has(s) return s and s ~= "" end
+  local line1 = "▶ " .. (t.what or "?") .. (has(t.where) and ("    @ " .. t.where) or "")
+  local tail = {}
+  if has(t.why) then tail[#tail + 1] = t.why end
+  if has(t.step) then tail[#tail + 1] = t.step end
+  if has(t.job) then tail[#tail + 1] = t.job end
+  nowCanvas:replaceElements(
+    { type = "rectangle", action = "fill", fillColor = { white = 0.08, alpha = 0.9 } },
+    { type = "text", text = line1, textSize = 13, textColor = { white = 1 },
+      frame = { x = 12, y = 3, w = rect.w - 24, h = 18 }, textLineBreak = "truncateTail" },
+    { type = "text", text = table.concat(tail, "   ·   "), textSize = 11, textColor = { white = 0.72 },
+      frame = { x = 12, y = 21, w = rect.w - 24, h = 16 }, textLineBreak = "truncateTail" })
+  nowCanvas:show()
+end
+DORICO_BRIDGE_NOW_TICK = function() local ok, err = pcall(nowTick); if not ok then print("dorico-bridge now strip: " .. tostring(err)) end end
+if DORICO_BRIDGE_NOW_TIMER then DORICO_BRIDGE_NOW_TIMER:stop() end
+DORICO_BRIDGE_NOW_TIMER = hs.timer.doEvery(1, DORICO_BRIDGE_NOW_TICK)
+
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end
 DORICO_BRIDGE_TIMER = hs.timer.doEvery(1, tick)
 show(DORICO_BRIDGE_PAUSED and "paused" or "idle")

@@ -72,11 +72,23 @@ function M.preferredScreen()
   return nil                                     -- that screen is not connected now: leave windows alone
 end
 function M.placeWindows()
-  local scr, a = M.preferredScreen(), M.app()
-  if not scr or not a then return false end
+  local a = M.app()
+  if not a then return false end
+  local scr = M.preferredScreen()
+  local strip = tonumber(DORICO_BRIDGE_NOW_STRIP)      -- runner.lua's "now testing" strip: keep it uncovered
+  if not scr and not (strip and strip > 0) then return false end
   local moved = false
   for _, w in ipairs(a:allWindows()) do
-    if w:isStandard() and w:screen() ~= scr then w:moveToScreen(scr, false, true, 0); moved = true end
+    if w:isStandard() then
+      if scr and w:screen() ~= scr then w:moveToScreen(scr, false, true, 0); moved = true end
+      if strip and strip > 0 and not w:isFullScreen() then
+        local sf, wf = w:screen():frame(), w:frame()
+        local limit = sf.y + sf.h - strip
+        if wf.y + wf.h > limit + 1 then
+          wf.h = math.max(300, limit - wf.y); w:setFrame(wf, 0); moved = true
+        end
+      end
+    end
   end
   if moved then M.sleep(0.4) end
   return moved

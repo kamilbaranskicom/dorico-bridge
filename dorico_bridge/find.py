@@ -5,7 +5,9 @@ find: one search over everything the bridge knows, in English or Polish.
     -> verbs with their ways (offline / live, status, ready command) and which way to take,
        capabilities and recipes not attached to a verb,
        findings about driving Dorico (KNOWLEDGE.md rows, LIVE-nn) when the file is next to the package,
-       options from the options atlas (path, label, what it changes) when the atlas folder is configured.
+       options from the options atlas (path, label, what it changes) and Dorico commands (name, menu text,
+       whether it opens a window) when the atlas folder is configured. Words are matched with synonyms,
+       English and Polish (terms.py, data/synonyms.json); `python -m dorico_bridge.find_eval` measures it.
 
 Use it before doing anything by hand: if a verb has a verified way, use that way; screenshots and clicking are the
 last resort. Matching is word-based, ignores accents and letter case, and accepts word stems (Polish endings).
@@ -118,7 +120,7 @@ def find(query, state="unknown", limit=8, atlas=True, atlas_dir=None):
         vocab.update(words(r["text"]))
     qw = known_words(words(query), vocab)
     out = {"query": query, "state": state, "verbs": [], "capabilities": [], "knowledge": [], "options": [],
-           "notes": []}
+           "commands": [], "notes": []}
     used = set()
     for v in all_verbs:
         s = score(qw, v["id"].replace(".", " ").replace("_", " "), v["title"], " ".join(v.get("intent") or []),
@@ -158,11 +160,12 @@ def find(query, state="unknown", limit=8, atlas=True, atlas_dir=None):
             from . import atlas_catalog as AC
             if AC.resolve_atlas_dir(atlas_dir):
                 out["options"] = AC.find_option(query, atlas_dir=atlas_dir, limit=limit)
+                out["commands"] = AC.find_command(query, atlas_dir=atlas_dir, limit=limit)
             else:
                 out["notes"].append("options atlas not configured (discover.json 'atlas' / share): option search skipped")
         except Exception as e:                   # the atlas is optional
             out["notes"].append("options atlas: %s" % e)
-    if not out["verbs"] and not out["capabilities"] and not out["options"]:
+    if not out["verbs"] and not out["capabilities"] and not out["options"] and not out["commands"]:
         out["notes"].append("nothing known: learn it (skill learn-dorico-feature), or look for Dorico commands with "
                             "find_commands, then keep the result as a recipe or plugin")
     return out
@@ -194,6 +197,10 @@ def format_text(res):
         lines.append("options (atlas):")
         for o in res["options"]:
             lines.append("    %-14s %s  %s" % (o.get("phase", ""), o["path"], o.get("label") or o.get("what_it_changes") or ""))
+    if res.get("commands"):
+        lines.append("Dorico commands (atlas/api/commands.json):")
+        for c in res["commands"]:
+            lines.append("    %-44s %s%s" % (c["command"], c.get("menu") or "", "  [opens a window]" if c.get("dialog") else ""))
     for n in res["notes"]:
         lines.append("note: " + n)
     return "\n".join(lines) or "nothing found"

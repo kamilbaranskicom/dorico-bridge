@@ -1,0 +1,858 @@
+{
+ "_about": "Groups of words that mean the same in Dorico requests: English, Dorico's internal names (paths, commands) and Polish. find() treats a query word or phrase from a group as any word of its group. Keep phrases short; one group per concept. Polish without needing diacritics.",
+ "groups": [
+  [
+   "staff",
+   "staves",
+   "stave",
+   "pieciolinia",
+   "pieciolinie",
+   "pieciolinii"
+  ],
+  [
+   "system",
+   "systems",
+   "line of music",
+   "linijka",
+   "linijce",
+   "linijki",
+   "system nut",
+   "akolada"
+  ],
+  [
+   "bar",
+   "bars",
+   "measure",
+   "measures",
+   "takt",
+   "takty",
+   "taktow",
+   "taktu"
+  ],
+  [
+   "barline",
+   "barlines",
+   "bar line",
+   "bar lines",
+   "kreska taktowa",
+   "kreski taktowe",
+   "kresek taktowych"
+  ],
+  [
+   "gap",
+   "spacing",
+   "space",
+   "distance",
+   "padding",
+   "odstep",
+   "odstepy",
+   "odleglosc",
+   "przerwa"
+  ],
+  [
+   "size",
+   "scale",
+   "rastral",
+   "rastral size",
+   "space size",
+   "wielkosc",
+   "rozmiar",
+   "skala"
+  ],
+  [
+   "font",
+   "typeface",
+   "font style",
+   "czcionka",
+   "font tekstu",
+   "krój"
+  ],
+  [
+   "hide",
+   "hidden",
+   "suppress",
+   "don't show",
+   "ukryj",
+   "ukrywanie",
+   "schowaj",
+   "nie pokazuj"
+  ],
+  [
+   "show",
+   "display",
+   "visible",
+   "visibility",
+   "pokaz",
+   "pokazuj",
+   "widocznosc",
+   "wyswietl"
+  ],
+  [
+   "empty",
+   "blank",
+   "unused",
+   "pusty",
+   "puste",
+   "pustych"
+  ],
+  [
+   "multirest",
+   "multi-bar rest",
+   "multi bar rest",
+   "multirests",
+   "multiRest",
+   "pauza wielotaktowa",
+   "pauzy wielotaktowe",
+   "zbiorcza pauza"
+  ],
+  [
+   "rest",
+   "rests",
+   "pauza",
+   "pauzy"
+  ],
+  [
+   "page",
+   "pages",
+   "strona",
+   "strony",
+   "stronie"
+  ],
+  [
+   "margin",
+   "margins",
+   "margines",
+   "marginesy"
+  ],
+  [
+   "bar number",
+   "bar numbers",
+   "measure numbers",
+   "numer taktu",
+   "numery taktow",
+   "numeracja taktow"
+  ],
+  [
+   "frequency",
+   "every",
+   "interval",
+   "co ile",
+   "czestotliwosc",
+   "how often",
+   "jak czesto"
+  ],
+  [
+   "cautionary",
+   "courtesy",
+   "reminder",
+   "przypominajacy",
+   "przypominajace",
+   "znaki przypominajace",
+   "grzecznosciowe"
+  ],
+  [
+   "accidental",
+   "accidentals",
+   "znak chromatyczny",
+   "znaki chromatyczne",
+   "krzyzyk",
+   "bemol",
+   "kasownik"
+  ],
+  [
+   "beam",
+   "beams",
+   "beaming",
+   "belka",
+   "belki",
+   "laczenie nut"
+  ],
+  [
+   "slant",
+   "slope",
+   "angle",
+   "nachylenie",
+   "kat"
+  ],
+  [
+   "stem",
+   "stems",
+   "laska",
+   "laski",
+   "ogonek",
+   "nozka nuty"
+  ],
+  [
+   "length",
+   "long",
+   "dlugosc",
+   "dlugi"
+  ],
+  [
+   "tie",
+   "ties",
+   "luk laczacy",
+   "luki laczace",
+   "ligatura",
+   "luku laczacego",
+   "lukow laczacych"
+  ],
+  [
+   "slur",
+   "slurs",
+   "phrase mark",
+   "luk frazowy",
+   "luki frazowe",
+   "legato"
+  ],
+  [
+   "hairpin",
+   "hairpins",
+   "crescendo",
+   "diminuendo",
+   "wedge",
+   "widelki"
+  ],
+  [
+   "dynamic",
+   "dynamics",
+   "dynamika",
+   "oznaczenia dynamiczne"
+  ],
+  [
+   "lyrics",
+   "lyric",
+   "text under notes",
+   "words",
+   "tekst piosenki",
+   "slowa",
+   "tekst slowny",
+   "sylaby"
+  ],
+  [
+   "chord symbol",
+   "chord symbols",
+   "chords",
+   "chord",
+   "akord",
+   "akordy",
+   "symbole akordow",
+   "funkcje akordowe"
+  ],
+  [
+   "chord diagram",
+   "chord diagrams",
+   "fretboard",
+   "diagram akordu",
+   "chwyty gitarowe",
+   "gryf"
+  ],
+  [
+   "bars per system",
+   "bars in a system",
+   "fixed number of bars",
+   "taktow w linijce",
+   "ile taktow w linijce",
+   "taktow na system"
+  ],
+  [
+   "systems per page",
+   "systems per frame",
+   "linijek na stronie",
+   "systemow na stronie"
+  ],
+  [
+   "note spacing",
+   "horizontal spacing",
+   "density",
+   "gestosc",
+   "rozstaw nut",
+   "odstep miedzy nutami",
+   "rozstrzelenie"
+  ],
+  [
+   "vertical spacing",
+   "staff spacing",
+   "stave gap",
+   "space between staves",
+   "staff distance",
+   "odstep miedzy pieciolinami",
+   "odleglosc pieciolinii"
+  ],
+  [
+   "between",
+   "miedzy",
+   "pomiedzy"
+  ],
+  [
+   "system gap",
+   "inter-system gap",
+   "space between systems",
+   "odstep miedzy systemami",
+   "odleglosc miedzy linijkami"
+  ],
+  [
+   "justification",
+   "justify",
+   "fill page",
+   "wyjustowanie",
+   "wypelnij strone",
+   "rozciagniecie"
+  ],
+  [
+   "concert pitch",
+   "score in c",
+   "sounding pitch",
+   "brzmienie rzeczywiste",
+   "partytura w c",
+   "w stroju c",
+   "transposition type",
+   "nietransponujaca"
+  ],
+  [
+   "transposing",
+   "transposed",
+   "transposition",
+   "transpose",
+   "transpozycja",
+   "transponuj",
+   "transponujacy",
+   "transpozycji"
+  ],
+  [
+   "instrument name",
+   "instrument names",
+   "staff label",
+   "staff labels",
+   "nazwa instrumentu",
+   "nazwy instrumentow",
+   "etykieta pieciolinii"
+  ],
+  [
+   "abbreviated",
+   "short",
+   "shortened",
+   "skrocony",
+   "skrocone",
+   "krotkie"
+  ],
+  [
+   "full",
+   "long name",
+   "pelny",
+   "pelne"
+  ],
+  [
+   "bracket",
+   "brackets",
+   "brace",
+   "braces",
+   "klamra",
+   "klamry",
+   "akolada"
+  ],
+  [
+   "condensing",
+   "condense",
+   "condensed",
+   "a2",
+   "kondensacja",
+   "laczenie glosow na jednej pieciolinii"
+  ],
+  [
+   "divisi",
+   "podzial",
+   "div"
+  ],
+  [
+   "rehearsal mark",
+   "rehearsal marks",
+   "rehearsal letter",
+   "litera proby",
+   "znak proby",
+   "marka",
+   "marki",
+   "litery"
+  ],
+  [
+   "tempo",
+   "metronome mark",
+   "bpm",
+   "metronom",
+   "oznaczenie tempa"
+  ],
+  [
+   "time signature",
+   "meter",
+   "metre",
+   "metrum",
+   "oznaczenie metrum"
+  ],
+  [
+   "key signature",
+   "key",
+   "tonacja",
+   "znaki przykluczowe",
+   "przykluczowe"
+  ],
+  [
+   "clef",
+   "clefs",
+   "klucz",
+   "klucze"
+  ],
+  [
+   "tuplet",
+   "tuplets",
+   "triplet",
+   "triplets",
+   "trioli",
+   "triola",
+   "triole",
+   "grupa niemiarowa"
+  ],
+  [
+   "grace note",
+   "grace notes",
+   "przednutka",
+   "przednutki",
+   "ozdobnik"
+  ],
+  [
+   "ornament",
+   "ornaments",
+   "trill",
+   "tryl",
+   "ozdobniki",
+   "mordent"
+  ],
+  [
+   "articulation",
+   "articulations",
+   "accent",
+   "staccato",
+   "tenuto",
+   "artykulacja",
+   "akcent"
+  ],
+  [
+   "fingering",
+   "fingerings",
+   "palcowanie",
+   "palcowanie gitarowe"
+  ],
+  [
+   "pedal",
+   "pedalling",
+   "sustain pedal",
+   "pedal fortepianowy",
+   "pedalizacja"
+  ],
+  [
+   "cue",
+   "cues",
+   "wskazowka",
+   "cue notes",
+   "nuty wskazowek"
+  ],
+  [
+   "slash",
+   "slashes",
+   "rhythm slashes",
+   "slash region",
+   "slash notation",
+   "ukosniki",
+   "slasze"
+  ],
+  [
+   "repeat",
+   "repeats",
+   "repeat barline",
+   "volta",
+   "voltas",
+   "ending",
+   "powtorka",
+   "repetycja",
+   "volta"
+  ],
+  [
+   "coda",
+   "segno",
+   "d.s.",
+   "d.c.",
+   "da capo",
+   "dal segno",
+   "skok"
+  ],
+  [
+   "voice",
+   "voices",
+   "glos",
+   "glosy"
+  ],
+  [
+   "percussion",
+   "drum",
+   "drums",
+   "drum set",
+   "perkusja",
+   "bebny",
+   "zestaw perkusyjny"
+  ],
+  [
+   "tablature",
+   "tab",
+   "guitar tab",
+   "tabulatura"
+  ],
+  [
+   "notehead",
+   "noteheads",
+   "glowka nuty",
+   "glowki"
+  ],
+  [
+   "dot",
+   "dots",
+   "rhythm dot",
+   "kropka",
+   "kropki",
+   "przedluzenie"
+  ],
+  [
+   "octave line",
+   "ottava",
+   "8va",
+   "linia oktawowa",
+   "oktawa wyzej"
+  ],
+  [
+   "glissando",
+   "gliss",
+   "glissanda"
+  ],
+  [
+   "arpeggio",
+   "arpeggiato",
+   "arpeggio sign"
+  ],
+  [
+   "tremolo",
+   "tremolos",
+   "tremola"
+  ],
+  [
+   "thickness",
+   "thick",
+   "width",
+   "line width",
+   "grubosc",
+   "gruby",
+   "szerokosc linii"
+  ],
+  [
+   "position",
+   "placement",
+   "above",
+   "below",
+   "polozenie",
+   "umiejscowienie",
+   "nad",
+   "pod"
+  ],
+  [
+   "collision",
+   "collisions",
+   "avoid",
+   "overlap",
+   "kolizja",
+   "kolizje",
+   "nachodzenie"
+  ],
+  [
+   "title",
+   "project title",
+   "flow title",
+   "tytul",
+   "tytul utworu",
+   "naglowek"
+  ],
+  [
+   "flow heading",
+   "flow headings",
+   "heading",
+   "naglowek flow",
+   "naglowki"
+  ],
+  [
+   "page number",
+   "page numbers",
+   "numer strony",
+   "numeracja stron"
+  ],
+  [
+   "first page",
+   "pierwsza strona",
+   "strona tytulowa"
+  ],
+  [
+   "part",
+   "parts",
+   "part layout",
+   "partia",
+   "partie",
+   "glos orkiestrowy"
+  ],
+  [
+   "full score",
+   "score",
+   "partytura",
+   "partytury"
+  ],
+  [
+   "layout",
+   "layouts",
+   "uklad",
+   "uklady"
+  ],
+  [
+   "export",
+   "save as",
+   "eksport",
+   "eksportuj",
+   "zapisz jako"
+  ],
+  [
+   "pdf",
+   "graphics",
+   "print to pdf",
+   "grafika"
+  ],
+  [
+   "midi",
+   "musicxml",
+   "xml",
+   "audio",
+   "mp3",
+   "wav"
+  ],
+  [
+   "print",
+   "printing",
+   "drukuj",
+   "druk",
+   "wydruk"
+  ],
+  [
+   "import",
+   "importuj",
+   "wczytaj"
+  ],
+  [
+   "playback",
+   "play",
+   "odtwarzanie",
+   "odtwarzaj"
+  ],
+  [
+   "note input",
+   "input",
+   "entry",
+   "wpisywanie",
+   "wprowadzanie nut"
+  ],
+  [
+   "insert",
+   "add",
+   "dodaj",
+   "wstaw",
+   "wstawianie",
+   "create",
+   "utworz",
+   "stworz"
+  ],
+  [
+   "delete",
+   "remove",
+   "usun",
+   "usuwanie",
+   "skasuj"
+  ],
+  [
+   "select",
+   "selection",
+   "zaznacz",
+   "zaznaczenie",
+   "wybierz"
+  ],
+  [
+   "player",
+   "players",
+   "instrument",
+   "instruments",
+   "muzyk",
+   "gracz",
+   "instrumenty"
+  ],
+  [
+   "project info",
+   "project information",
+   "metadata",
+   "composer",
+   "informacje o projekcie",
+   "kompozytor",
+   "autor"
+  ],
+  [
+   "preferences",
+   "settings",
+   "ustawienia",
+   "preferencje"
+  ],
+  [
+   "library",
+   "biblioteka",
+   "styles",
+   "style"
+  ],
+  [
+   "paragraph style",
+   "character style",
+   "text style",
+   "styl akapitu",
+   "styl tekstu"
+  ],
+  [
+   "text",
+   "texts",
+   "tekst",
+   "napis",
+   "napisy"
+  ],
+  [
+   "system break",
+   "line break",
+   "new line",
+   "lamanie linii",
+   "przejscie do nowej linii",
+   "lamanie systemu",
+   "zlamanie"
+  ],
+  [
+   "frame break",
+   "page break",
+   "new page",
+   "lamanie strony",
+   "nowa strona"
+  ],
+  [
+   "orientation",
+   "landscape",
+   "portrait",
+   "orientacja",
+   "pozioma",
+   "pionowa"
+  ],
+  [
+   "paper",
+   "page size",
+   "a4",
+   "letter",
+   "papier",
+   "format strony",
+   "rozmiar strony"
+  ],
+  [
+   "indent",
+   "indentation",
+   "wciecie"
+  ],
+  [
+   "first system",
+   "pierwszy system",
+   "pierwsza linijka"
+  ],
+  [
+   "solo",
+   "soloist",
+   "solista"
+  ],
+  [
+   "tacet",
+   "tacet al fine",
+   "pauzuje"
+  ],
+  [
+   "copy",
+   "kopiuj",
+   "skopiuj",
+   "duplicate",
+   "powiel"
+  ],
+  [
+   "paste",
+   "wklej",
+   "wklejanie"
+  ],
+  [
+   "undo",
+   "cofnij",
+   "cofnięcie"
+  ],
+  [
+   "redo",
+   "ponow"
+  ],
+  [
+   "barline join",
+   "barline joins",
+   "barlines through",
+   "barlines across staves",
+   "kreski przez akolade",
+   "kreski przez wszystkie pieciolinie",
+   "laczenie kresek"
+  ],
+  [
+   "sequence",
+   "sequence type",
+   "letters or numbers",
+   "litery czy cyfry",
+   "cyfry",
+   "kolejnosc oznaczen"
+  ],
+  [
+   "aperture",
+   "opening",
+   "rozwarcie",
+   "otwarcie",
+   "rozwartosc"
+  ],
+  [
+   "options",
+   "opcje"
+  ],
+  [
+   "end",
+   "at the end",
+   "na koncu",
+   "koniec",
+   "ostatni"
+  ],
+  [
+   "reset",
+   "clear",
+   "zresetuj",
+   "resetuj",
+   "wyczysc",
+   "przywroc",
+   "przywroc domyslne"
+  ],
+  [
+   "frequency",
+   "every system",
+   "each system",
+   "kazdy system",
+   "na kazdej linijce"
+  ]
+ ]
+}

@@ -989,54 +989,126 @@ DORICO_BRIDGE_CLOSE_COPIES = function() queueGuardJob("return table.concat(DB.li
 if DORICO_BRIDGE_GUARD_TIMER then DORICO_BRIDGE_GUARD_TIMER:stop() end
 DORICO_BRIDGE_GUARD_TIMER = hs.timer.doEvery(20, guardTick)
 
--- "Now testing" strip (13.12.2026): one dark line at the bottom of Dorico's screen saying what the running test
--- does now and why, written by the test itself (dorico-lab dorico_lab/now_testing.py ->
--- ~/.dorico-bridge/now-testing.json). Shown only while Ready for testing is on and a bridge or test-queue job runs;
--- hidden when the file is older than 15 minutes. DB.placeWindows keeps Dorico's windows above the strip
+-- "Now testing" strip (13.12.2026): a dark band at the bottom of Dorico's screen saying what the running test does
+-- now and why, written by the test itself (dorico-lab dorico_lab/now_testing.py -> ~/.dorico-bridge/now-testing.json).
+-- Shown only while Ready for testing is on and a bridge or test-queue job runs; hidden when the file is older than
+-- 15 minutes. Its height is set like a taskbar: drag its top edge (kept in config.json "now_strip_height",
+-- 24-600 px); a taller band also lists the trials before. DB.placeWindows keeps Dorico's windows above it
 -- (DORICO_BRIDGE_NOW_STRIP = its height), so it never covers what the test clicks or reads.
 -- config.json "now_strip": false turns it off.
 local NOW_PATH = bridgeHome .. "/now-testing.json"
-local NOW_H = 40
-DORICO_BRIDGE_NOW_STRIP = NOW_H
-local nowCanvas, nowStamp = nil, nil
+local NOW_MIN, NOW_MAX, NOW_GRIP = 24, 600, 7
+local nowCanvas, nowStamp, nowDrag = nil, nil, nil
+DORICO_BRIDGE_NOW_HISTORY = DORICO_BRIDGE_NOW_HISTORY or {}
+local function nowHeight()
+  local h = tonumber(guardDB().config().now_strip_height) or 40
+  return math.max(NOW_MIN, math.min(NOW_MAX, math.floor(h)))
+end
+local function nowSaveHeight(h)
+  local DB = guardDB()
+  if not DB.base then return end
+  local c = DB.config(); c.now_strip_height = h
+  pcall(hs.json.write, c, DB.base .. "/config.json", true, true)
+end
 local function nowHide()
-  if nowCanvas then nowCanvas:delete(); nowCanvas = nil end
+  if nowCanvas and not nowDrag then nowCanvas:delete(); nowCanvas = nil end
   nowStamp = nil
 end
+local function nowScreenFrame()
+  local DB = guardDB()
+  local scr = (DB.preferredScreen and DB.preferredScreen()) or hs.screen.primaryScreen()
+  return scr:frame()
+end
+local function nowDraw(t, h)
+  local fr = nowScreenFrame()
+  local rect = { x = fr.x, y = fr.y + fr.h - h, w = fr.w, h = h }
+  if not nowCanvas then
+    nowCanvas = hs.canvas.new(rect)
+    nowCanvas:level(hs.canvas.windowLevels.status)
+    nowCanvas:behavior({ "canJoinAllSpaces", "stationary" })
+    nowCanvas:canvasMouseEvents(true, true, false, false)
+    nowCanvas:mouseCallback(function(_, msg, _, _, y)
+      if msg ~= "mouseDown" or y > NOW_GRIP then return end
+      -- drag the top edge: follow the mouse until the button is released
+      nowDrag = hs.eventtap.new({ hs.eventtap.event.types.leftMouseDragged, hs.eventtap.event.types.leftMouseUp },
+        function(ev)
+          local f = nowScreenFrame()
+          local p = hs.mouse.absolutePosition()
+          local nh = math.max(NOW_MIN, math.min(NOW_MAX, math.floor(f.y + f.h - p.y)))
+          if nowCanvas then nowCanvas:frame({ x = f.x, y = f.y + f.h - nh, w = f.w, h = nh }) end
+          DORICO_BRIDGE_NOW_STRIP = nh
+          if ev:getType() == hs.eventtap.event.types.leftMouseUp then
+            if nowDrag then nowDrag:stop() end
+            nowDrag = nil
+            nowSaveHeight(nh)
+            nowStamp = nil                                -- redraw the text for the new height
+          end
+          return false
+        end)
+      nowDrag:start()
+    end)
+  else
+    nowCanvas:frame(rect)
+  end
+  local function has(s) return s and s ~= "" end
+  local big = math.max(13, math.min(22, math.floor(h * 0.3)))
+  local small = math.max(11, big - 2)
+  local line1 = "▶ " .. (t.what or "?") .. (has(t.where) and ("    @ " .. t.where) or "")
+  local tail = {}
+  if has(t.why) then tail[#tail + 1] = t.why end
+  if has(t.step) then tail[#tail + 1] = t.step end
+  if has(t.job) then tail[#tail + 1] = t.job end
+  local why = table.concat(tail, "   ·   ")
+  local els = {
+    { type = "rectangle", action = "fill", fillColor = { white = 0.08, alpha = 0.9 } },
+    { type = "rectangle", action = "fill", fillColor = { white = 0.35, alpha = 0.9 },    -- the grip (drag to resize)
+      frame = { x = 0, y = 0, w = rect.w, h = 2 } },
+    { type = "text", text = line1, textSize = big, textColor = { white = 1 },
+      frame = { x = 12, y = 4, w = rect.w - 24, h = big + 6 }, textLineBreak = "truncateTail" },
+  }
+  local y = 4 + big + 4
+  local whyLines = math.max(1, math.min(4, math.floor((h - y - 4) / (small + 5))))
+  if h < 70 then whyLines = 1 end
+  els[#els + 1] = { type = "text", text = why, textSize = small, textColor = { white = 0.75 },
+    frame = { x = 12, y = y, w = rect.w - 24, h = (small + 5) * whyLines },
+    textLineBreak = whyLines > 1 and "wordWrap" or "truncateTail" }
+  y = y + (small + 5) * whyLines + 6
+  local hist = DORICO_BRIDGE_NOW_HISTORY
+  if h - y >= small + 6 and #hist > 0 then
+    local lines = {}
+    for i = #hist, 1, -1 do
+      if (#lines + 1) * (small + 4) > h - y - 4 then break end
+      lines[#lines + 1] = hist[i]
+    end
+    els[#els + 1] = { type = "text", text = "earlier:\n" .. table.concat(lines, "\n"), textSize = small - 1,
+      textColor = { white = 0.55 }, frame = { x = 12, y = y, w = rect.w - 24, h = h - y - 2 },
+      textLineBreak = "truncateTail" }
+  end
+  nowCanvas:replaceElements(table.unpack(els))
+  nowCanvas:show()
+end
+local nowLast = nil
 local function nowTick()
+  if nowDrag then return end
   local attr = hs.fs.attributes(NOW_PATH)
   local DB = guardDB()
   if DB.config().now_strip == false then DORICO_BRIDGE_NOW_STRIP = nil; return nowHide() end
-  DORICO_BRIDGE_NOW_STRIP = NOW_H
+  local h = nowHeight()
+  DORICO_BRIDGE_NOW_STRIP = h
   if not attr or not readyOn() or os.time() - attr.modification > 900 or not (busy or queueRunning()) then
     return nowHide()
   end
   if nowCanvas and nowStamp == attr.modification then return end
   local t = readJson(NOW_PATH) or {}
   nowStamp = attr.modification
-  local scr = (DB.preferredScreen and DB.preferredScreen()) or hs.screen.primaryScreen()
-  local fr = scr:frame()
-  local rect = { x = fr.x, y = fr.y + fr.h - NOW_H, w = fr.w, h = NOW_H }
-  if not nowCanvas then
-    nowCanvas = hs.canvas.new(rect)
-    nowCanvas:level(hs.canvas.windowLevels.status)
-    nowCanvas:behavior({ "canJoinAllSpaces", "stationary" })
-  else
-    nowCanvas:frame(rect)
+  local key = (t.what or "") .. "|" .. (t.where or "")
+  if nowLast and nowLast.key ~= key then
+    local hist = DORICO_BRIDGE_NOW_HISTORY
+    hist[#hist + 1] = os.date("%H:%M ") .. nowLast.text
+    while #hist > 40 do table.remove(hist, 1) end
   end
-  local function has(s) return s and s ~= "" end
-  local line1 = "▶ " .. (t.what or "?") .. (has(t.where) and ("    @ " .. t.where) or "")
-  local tail = {}
-  if has(t.why) then tail[#tail + 1] = t.why end
-  if has(t.step) then tail[#tail + 1] = t.step end
-  if has(t.job) then tail[#tail + 1] = t.job end
-  nowCanvas:replaceElements(
-    { type = "rectangle", action = "fill", fillColor = { white = 0.08, alpha = 0.9 } },
-    { type = "text", text = line1, textSize = 13, textColor = { white = 1 },
-      frame = { x = 12, y = 3, w = rect.w - 24, h = 18 }, textLineBreak = "truncateTail" },
-    { type = "text", text = table.concat(tail, "   ·   "), textSize = 11, textColor = { white = 0.72 },
-      frame = { x = 12, y = 21, w = rect.w - 24, h = 16 }, textLineBreak = "truncateTail" })
-  nowCanvas:show()
+  nowLast = { key = key, text = (t.what or "?") .. ((t.where and t.where ~= "") and ("  @ " .. t.where) or "") }
+  nowDraw(t, h)
 end
 DORICO_BRIDGE_NOW_TICK = function() local ok, err = pcall(nowTick); if not ok then print("dorico-bridge now strip: " .. tostring(err)) end end
 if DORICO_BRIDGE_NOW_TIMER then DORICO_BRIDGE_NOW_TIMER:stop() end

@@ -1085,10 +1085,10 @@ local function nowStats()
     if n and m and m > 0 then st.progress = n .. " / " .. m end
     if started and n and m and n > 0 then
       etaCur = math.max(0, (now - started) * (m - n) / n)
-      eta = eta or os.date("%H:%M", now + etaCur)
+      eta = eta or os.date("%H:%M", math.floor(now + etaCur))
     elseif started and last[templateOf(q.id)] then
       etaCur = math.max(0, last[templateOf(q.id)].d - (now - started))
-      eta = eta or ("~" .. os.date("%H:%M", now + etaCur))
+      eta = eta or ("~" .. os.date("%H:%M", math.floor(now + etaCur)))
     end
     st.eta = eta
   end
@@ -1108,7 +1108,7 @@ local function nowStats()
     end
   end
   st.waiting = waiting
-  st.etaAll = os.date("%H:%M", now + total) .. (guessed > 0 and string.format(" (%d guessed at 30 min)", guessed) or "")
+  st.etaAll = os.date("%H:%M", math.floor(now + total)) .. (guessed > 0 and string.format(" (%d guessed at 30 min)", guessed) or "")
   nowStatsCache = st
   return st
 end

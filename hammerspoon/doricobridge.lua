@@ -30,6 +30,10 @@ M.logfile = os.getenv("HOME") .. "/Library/Application Support/Steinberg/Dorico 
 
 -------------------------------------------------------------------------- queue
 local function write(path, text) local f = io.open(path, "w"); if f then f:write(text); f:close() end end
+-- One shell word: in single quotes, a ' inside as '\'' (13.12.2026: in double quotes a project named
+-- "x $(...).dorico" ran the command between the parentheses when the bridge opened it).
+local function shq(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
+M.shq = shq
 
 function M.start(base)
   M.base = base
@@ -539,7 +543,7 @@ function M.open(path, answers, launch)
       end
     end
   end
-  if launch ~= false and not (M.app() and win()) then hs.execute('open -b ' .. M.bundle .. ' "' .. path .. '"') end
+  if launch ~= false and not (M.app() and win()) then hs.execute("open -b " .. shq(M.bundle) .. " " .. shq(path)) end
   local unknown, since = nil, 0
   for i = 1, 180 do
     M.sleep(1)

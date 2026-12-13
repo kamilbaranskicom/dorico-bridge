@@ -799,9 +799,10 @@ local function ensureWatcher()
   if not www then return end
   local out = hs.execute("/usr/bin/pgrep -f 'dorico_lab.cli dashboard watch'")
   if out and out:match("%d") then return end
-  local cmd = string.format("cd %q && PYTHONPATH=%q PATH=%q PYTHONUNBUFFERED=1 nohup %q -m dorico_lab.cli dashboard watch "
-    .. "--www %q >> %q 2>&1 < /dev/null &", c.labpath, c.labpath .. ":" .. c.pythonpath,
-    c.path or os.getenv("PATH") or "/usr/bin:/bin", c.python, www, dDir .. "/dashboard-watch.log")
+  -- sq, not %q: Lua's %q leaves $ and ` to the shell
+  local cmd = string.format("cd %s && PYTHONPATH=%s PATH=%s PYTHONUNBUFFERED=1 nohup %s -m dorico_lab.cli dashboard watch "
+    .. "--www %s >> %s 2>&1 < /dev/null &", sq(c.labpath), sq(c.labpath .. ":" .. c.pythonpath),
+    sq(c.path or os.getenv("PATH") or "/usr/bin:/bin"), sq(c.python), sq(www), sq(dDir .. "/dashboard-watch.log"))
   hs.execute(cmd)
   print(os.date("%H:%M:%S") .. " dorico-bridge: started dorico-lab dashboard watch (test queue, updater)")
 end

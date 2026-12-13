@@ -7,7 +7,10 @@ description: Carry out a user's task on Dorico projects with dorico-bridge (anal
 
 1. **Understand the request** in musical terms (which project, players, bars, layouts). Bars are Dorico's
    displayed numbers (`model.Project.bars`, labels like `0a`).
-2. **Find the capability**: `caps` / `capabilities`. Prefer, in order:
+2. **Find the way**: `find "<task in words>" --state <state>` (MCP `find`; English or Polish). It returns the
+   verb, its offline (file) and live (Dorico) ways, the way to take for the project's state, and the check.
+   Never edit the file of a project that is open with unsaved work (`choose_way` answers live or ask).
+   If nothing fits, `caps` / `capabilities` lists everything. Prefer, in order:
    - `file` layer, status verified (no Dorico needed, exact, fast);
    - `live` layer, status verified (Dorico does the musical work: transposition, respelling, layout);
    - a `recipe` or a learned command/dialog: tell the user it is less tested;

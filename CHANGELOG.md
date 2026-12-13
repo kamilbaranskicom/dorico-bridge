@@ -5,6 +5,19 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Security: candidate code from agents (`discover check`, `discover_check`, `experiment_edit`) could leave the
+  restricted process (`operator.attrgetter("__globals__")` passed the static guard and reached `subprocess`).
+  Now the sandbox is the boundary and is required: macOS `sandbox-exec` denies by default (reads only Python,
+  this package and the corpus; writes only an edit's temporary folder; no network, no other programs or
+  services), Linux bubblewrap hides the home folders, `/tmp`, `/run` and `/mnt`. Without a working sandbox
+  (Windows, Linux without bubblewrap) candidate code is not run unless `DORICO_BRIDGE_UNSANDBOXED=1`.
+  The guard also refuses reflection (frames, `mro`, class patterns, attribute access by name), and allowed
+  modules are given as stand-ins without the modules they import (`fractions.sys`). `discover sandbox` says
+  why there is no sandbox.
+- Security: the bridge opened projects with `open -b … "PATH"`, so a project named `x $(…).dorico` ran the
+  command in the parentheses. File names are now passed in single quotes (`DB.shq`); the runner's watcher start
+  quotes the same way.
+
 - `dorico_bridge.modes`: barlines (`NoteInput.CreateBarLine?Definition=start|end|single|double|tick|short`) work only in Write mode; in Engrave mode Dorico shows a message about adding bars and creates nothing (`dotted`, `startend` work in both; KNOWLEDGE LIVE-46). Rows not from the mode probe carry a `source`, marked in `docs/command-modes-6.2.md`.
 - `find` knows more of what we already do: new verbs `bars.select`, `bars.delete`, `clef.set`, `mode.switch`,
   `view.galley_page`, `layout.system_width`, `project.open` / `close` / `save` / `status`, and a live way for

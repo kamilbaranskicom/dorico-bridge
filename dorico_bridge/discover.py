@@ -13,9 +13,14 @@ check for dorico-file-format/experiments/run.py, to be shared with `contribute` 
     promote(session_dir, n)                   # draft for SPEC.md + run.py from candidate n of a session
 
 Checks use the API of dorico-file-format's experiments/run.py (Ctx, expect, Skip), so a promoted check runs
-there unchanged. They are read-only: a static guard rejects file, network and write access, the check runs
-with restricted built-ins in a separate process, and inside a sandbox where the system offers one
-(macOS sandbox-exec, Linux bubblewrap): no network, no writes.
+there unchanged. A check is code written by an agent, so it is treated as untrusted:
+  1. a static guard rejects file, network and write access, reflection and private attributes;
+  2. it runs in a separate process with restricted built-ins and stripped-down modules;
+  3. that process runs in the system's sandbox (macOS sandbox-exec, deny by default; Linux bubblewrap with the
+     home folders, /tmp and /run hidden): no network, no writes, reads only Python, this package and the
+     corpus. Only this layer is a security boundary: 1 and 2 catch mistakes, a determined check can get past
+     them. Without a sandbox (Windows, Linux without bubblewrap) checks are not run at all, unless
+     DORICO_BRIDGE_UNSANDBOXED=1 says that the code is trusted (e.g. the tests).
 
 Status: what holds on every file of a corpus is at most `Observed` (SPEC.md, Status levels). `Confirmed`
 needs an experiment in Dorico; public reproduction needs a fixture.
@@ -84,71 +89,248 @@ ALLOWED_IMPORTS = {"re", "math", "fractions", "collections", "itertools", "struc
                    "string", "operator", "bisect", "heapq"}
 BAN_NAMES = {"open", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "getattr", "setattr",
              "delattr", "input", "breakpoint", "exit", "quit", "help", "memoryview", "type", "object", "super",
-             "classmethod", "staticmethod", "property", "Ctx", "Doc"}
+             "classmethod", "staticmethod", "property", "Ctx", "Doc", "dir", "hasattr",
+             # attribute access by name (13.12.2026: operator.attrgetter("__globals__") left the restricted process)
+             "attrgetter", "methodcaller", "Formatter"}
 BAN_ATTRS = {"save", "set", "write", "writestr", "extract", "extractall", "bump_id_generators", "system", "popen",
              "remove", "unlink", "rmtree", "to_bytes", "clone", "list_of", "Node", "A", "E", "key", "value", "open",
              "mkdir", "makedirs", "rename", "replace"}
+# Reflection: frames, code objects, the class hierarchy and attribute access by name. Never needed by a check
+# (or an edit), so banned for both.
+BAN_REFLECTION = {"gi_frame", "gi_code", "gi_yieldfrom", "cr_frame", "cr_code", "cr_await", "cr_origin", "ag_frame",
+                  "ag_code", "ag_await", "f_back", "f_globals", "f_locals", "f_builtins", "f_code", "f_trace",
+                  "tb_frame", "tb_next", "co_consts", "co_code", "co_names", "func_globals", "mro", "with_traceback",
+                  "attrgetter", "methodcaller", "call", "get_field", "Formatter", "modules"}
 
 
-def validate(code):
-    """Why the code may not run (None = it may). The sandbox is the second layer, not this."""
-    try:
-        tree = ast.parse(code)
-    except SyntaxError as e:
-        return "syntax error: %s" % e
-    has_check = False
+def guard_problem(tree, banned_attrs):
+    """The first construct of a parsed check or edit that the static guard refuses, or None. Shared by
+    validate (checks) and experiments.validate_edit (edits)."""
     for n in ast.walk(tree):
         if isinstance(n, (ast.Import, ast.ImportFrom)):
             mods = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""]
             for m in mods:
                 if m.split(".")[0] not in ALLOWED_IMPORTS:
                     return "import of %s is not allowed (allowed: %s)" % (m, ", ".join(sorted(ALLOWED_IMPORTS)))
-        elif isinstance(n, ast.Name) and n.id in BAN_NAMES:
+            for a in n.names:                            # from operator import attrgetter (as x)
+                for name in (a.name, a.asname or ""):
+                    if name.startswith("_") or name in BAN_NAMES or name in BAN_REFLECTION:
+                        return "import of %s is not allowed" % name
+        elif isinstance(n, ast.Name) and (n.id in BAN_NAMES or n.id.startswith("__")):
             return "use of %s is not allowed" % n.id
-        elif isinstance(n, ast.Attribute) and (n.attr.startswith("_") or n.attr in BAN_ATTRS):
+        elif isinstance(n, ast.Attribute) and (n.attr.startswith("_") or n.attr in banned_attrs
+                                               or n.attr in BAN_REFLECTION):
             return "attribute .%s is not allowed (read-only API, no private attributes)" % n.attr
+        elif hasattr(ast, "MatchClass") and isinstance(n, ast.MatchClass) and any(
+                k.startswith("_") or k in banned_attrs or k in BAN_REFLECTION for k in n.kwd_attrs):
+            return "class pattern with a private or forbidden attribute is not allowed"
         elif isinstance(n, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.Await, ast.ClassDef)):
             return "%s is not allowed" % type(n).__name__
-        elif isinstance(n, ast.FunctionDef) and n.name == "check" and len(n.args.args) == 1:
-            has_check = True
-    if not has_check:
+    return None
+
+
+def validate(code):
+    """Why the code may not run (None = it may). It catches mistakes; the sandbox is the security boundary."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        return "syntax error: %s" % e
+    problem = guard_problem(tree, BAN_ATTRS)
+    if problem:
+        return problem
+    if not any(isinstance(n, ast.FunctionDef) and n.name == "check" and len(n.args.args) == 1
+               for n in ast.walk(tree)):
         return "no function check(c) with one argument"
     return None
 
 
 # ------------------------------------------------------------------ sandbox and run
 
-_MAC_PROFILE = ('(version 1)(allow default)(deny network*)(deny file-write*)'
-                '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (subpath "/private/var/folders"))')
+UNSANDBOXED_ENV = "DORICO_BRIDGE_UNSANDBOXED"    # "1": run candidate code without a sandbox (trusted code only)
+_PKG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+# macOS: what any Python needs to start (system libraries, frameworks, Homebrew/MacPorts, time zones)
+_MAC_SYSTEM_READ = ("/System", "/usr", "/Library/Frameworks", "/Library/Developer/CommandLineTools",
+                    "/Applications/Xcode.app/Contents/Developer", "/opt/homebrew", "/opt/local",
+                    "/private/var/db/timezone", "/private/var/db/dyld")
+# Linux: hidden inside bubblewrap (credentials, sockets of other services, other users' and temporary files)
+_LINUX_HIDE = ("/home", "/root", "/run", "/var/run", "/tmp", "/var/tmp", "/mnt", "/media", "/srv")
 _sandbox_cache = []
 
 
+class SandboxUnavailable(RuntimeError):
+    """No working sandbox on this system, and running without one was not asked for."""
+
+
+def _home():
+    return os.path.realpath(os.path.expanduser("~"))
+
+
+def _too_wide(p):
+    """A read root that would open the home folder (or the whole disk): never granted as a folder."""
+    home = _home()
+    p = p.rstrip(os.sep) or os.sep
+    return p == os.sep or p == home or home.startswith(p + os.sep)
+
+
+def _cover(paths):
+    """The shortest list of folders that contains every path in `paths` (sub-folders of a listed one dropped)."""
+    out = []
+    for p in sorted({x.rstrip(os.sep) or os.sep for x in paths if x}, key=len):
+        if not any(p == q or p.startswith(q.rstrip(os.sep) + os.sep) for q in out):
+            out.append(p)
+    return out
+
+
+def _python_roots():
+    """Folders a worker needs to read: this Python (prefixes, executable) and this package."""
+    exe = os.path.abspath(sys.executable)
+    cands = {sys.prefix, sys.base_prefix, sys.exec_prefix, getattr(sys, "base_exec_prefix", sys.base_prefix),
+             os.path.dirname(exe), os.path.dirname(os.path.dirname(exe)), _PKG_ROOT,
+             os.path.dirname(os.path.realpath(exe)), os.path.dirname(os.path.dirname(os.path.realpath(exe)))}
+    out = set()
+    for p in cands:
+        if p:
+            for q in (os.path.abspath(p), os.path.realpath(p)):
+                if not _too_wide(q):
+                    out.add(q)
+    return _cover(out)
+
+
+def _data_roots(files):
+    """(folders, single files) that give read access to `files` without opening the home folder."""
+    dirs, single = set(), set()
+    for f in files:
+        f = os.path.realpath(f)
+        d = os.path.dirname(f)
+        if _too_wide(d):
+            single.add(f)
+        else:
+            dirs.add(d)
+    return _cover(dirs), sorted(single)
+
+
+def _sb(s):
+    return '"%s"' % s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def mac_profile(read_dirs=(), read_files=(), write_dirs=()):
+    """sandbox-exec profile: deny by default; read Python, this package and the given data; write only to
+    `write_dirs` (and /dev/null); no network, no other programs, no services (open, AppleEvents).
+    Python aborts at start without reading "/" itself (macOS 26, Homebrew Python 3.15: SIGABRT)."""
+    py = _python_roots()
+    reads = _cover(list(_MAC_SYSTEM_READ) + py + [os.path.realpath(d) for d in read_dirs])
+    lines = [
+        "(version 1)",
+        "(deny default)",
+        "(allow process-exec %s)" % " ".join("(subpath %s)" % _sb(p) for p in py),
+        "(allow file-read-metadata)",
+        "(allow file-read* %s)" % " ".join(["(subpath %s)" % _sb(p) for p in reads]
+                                         + ["(literal %s)" % _sb(os.path.realpath(f)) for f in read_files]
+                                         + ['(literal "/")', '(literal "/private/etc/localtime")', '(literal "/dev/null")',
+                                            '(literal "/dev/urandom")', '(literal "/dev/random")']),
+        "(allow file-map-executable %s)" % " ".join("(subpath %s)" % _sb(p) for p in _cover(list(_MAC_SYSTEM_READ) + py)),
+        '(allow file-write-data (literal "/dev/null"))',
+        '(allow file-read* file-write-data file-ioctl (literal "/dev/dtracehelper"))',   # dyld, else log noise
+        "(allow sysctl-read)",
+        "(allow signal (target self))",
+        '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))',
+    ]
+    if write_dirs:
+        lines.append("(allow file-write* %s)" % " ".join("(subpath %s)" % _sb(os.path.realpath(d)) for d in write_dirs))
+    return "\n".join(lines) + "\n"
+
+
+def _bwrap_args(read_dirs=(), read_files=(), write_dirs=()):
+    """bubblewrap: the system read-only, the home folders, /tmp and /run hidden, back only what is needed."""
+    a = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+    hidden = []
+    for p in _cover([x for x in _LINUX_HIDE + (_home(),) if os.path.isdir(x) and not os.path.islink(x)]):
+        a += ["--tmpfs", p]
+        hidden.append(p)
+
+    def under_hidden(p):
+        return any(p == h or p.startswith(h + os.sep) for h in hidden)
+    for p in _cover(_python_roots() + [os.path.realpath(d) for d in read_dirs]):
+        if under_hidden(p):
+            a += ["--ro-bind", p, p]
+    for f in read_files:
+        f = os.path.realpath(f)
+        if under_hidden(f):
+            a += ["--ro-bind", f, f]
+    for w in write_dirs:
+        w = os.path.realpath(w)
+        a += ["--bind", w, w]
+    return a + ["--unshare-all", "--new-session", "--die-with-parent", "--chdir", "/", "--"]
+
+
+def _probe(prefix):
+    """None if this Python starts and imports the worker inside `prefix`, else the error."""
+    code = "import sys; sys.path.insert(0, %r); import dorico_bridge.discover_worker; print('ok')" % _PKG_ROOT
+    try:
+        p = subprocess.run(prefix + [sys.executable, "-I", "-B", "-c", code], capture_output=True, text=True,
+                           timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    return None if p.returncode == 0 and "ok" in p.stdout else ((p.stderr or p.stdout or "").strip()[-300:]
+                                                                 or "exit %d" % p.returncode)
+
+
 def sandbox():
-    """(name, command prefix) of the sandbox this system offers: macOS sandbox-exec, Linux bubblewrap, or none."""
+    """(name, problem) of the sandbox this system offers: "sandbox-exec" (macOS), "bubblewrap" (Linux) or "none".
+    The sandbox is tried once (Python must start inside it); problem says why there is none."""
     if _sandbox_cache:
         return _sandbox_cache[0]
-    found = ("none", [])
+    found = ("none", "no sandbox on this system (macOS sandbox-exec or Linux bubblewrap is needed)")
     if sys.platform == "darwin" and shutil.which("sandbox-exec"):
-        found = ("sandbox-exec", ["sandbox-exec", "-p", _MAC_PROFILE])
+        err = _probe(["sandbox-exec", "-p", mac_profile()])
+        found = ("sandbox-exec", None) if err is None else ("none", "sandbox-exec does not work here: %s" % err)
     elif sys.platform.startswith("linux") and shutil.which("bwrap"):
-        pre = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-net",
-               "--die-with-parent", "--"]
-        try:                                   # user namespaces may be disabled (e.g. some Ubuntu setups)
-            if subprocess.run(pre + ["true"], capture_output=True, timeout=20).returncode == 0:
-                found = ("bubblewrap", pre)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        err = _probe(_bwrap_args())            # user namespaces may be disabled (e.g. some Ubuntu setups)
+        found = ("bubblewrap", None) if err is None else ("none", "bubblewrap does not work here: %s" % err)
     _sandbox_cache.append(found)
     return found
 
 
-def _run_worker_shard(code, files, per_file, budget, name, prefix, worker):
-    args = json.dumps({"code": code, "files": [os.path.abspath(p) for p in files], "per_file": per_file})
+def sandboxed(cmd, read_files=(), write_dirs=()):
+    """(name, full command, temporary files to delete afterwards) running `cmd` (this Python) in the sandbox,
+    able to read `read_files` (and their folders, unless that would open the home folder) and to write in
+    `write_dirs`. Raises SandboxUnavailable when there is no sandbox and DORICO_BRIDGE_UNSANDBOXED is not 1."""
+    name, problem = sandbox()
+    dirs, single = _data_roots(read_files)
+    if name == "sandbox-exec":
+        prof = mac_profile(dirs, single, write_dirs)
+        if len(prof) < 100000:
+            return name, ["sandbox-exec", "-p", prof] + list(cmd), []
+        fd, path = tempfile.mkstemp(prefix="dorico-sandbox-", suffix=".sb")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(prof)
+        return name, ["sandbox-exec", "-f", path] + list(cmd), [path]
+    if name == "bubblewrap":
+        return name, _bwrap_args(dirs, single, write_dirs) + list(cmd), []
+    if os.environ.get(UNSANDBOXED_ENV) == "1":
+        return "none (%s=1)" % UNSANDBOXED_ENV, list(cmd), []
+    raise SandboxUnavailable("%s; candidate code is not run without one. Set %s=1 to run it anyway, only for "
+                             "code you wrote or checked yourself." % (problem, UNSANDBOXED_ENV))
+
+
+def _run_worker_shard(code, files, per_file, budget, worker):
+    files = [os.path.realpath(p) for p in files]   # inside the sandbox, paths through hidden folders do not exist
+    args = json.dumps({"code": code, "files": files, "per_file": per_file})
+    try:
+        name, cmd, tmp = sandboxed([sys.executable, "-I", "-B", worker], read_files=files)
+    except SandboxUnavailable as e:
+        return {"rejected": str(e)}
     try:                                       # arguments on stdin: the sandbox may hide temporary folders
-        p = subprocess.run(prefix + [sys.executable, "-I", "-B", worker], input=args, capture_output=True,
-                           text=True, encoding="utf-8", timeout=budget, cwd=tempfile.gettempdir())
+        p = subprocess.run(cmd, input=args, capture_output=True, text=True, encoding="utf-8", timeout=budget,
+                           cwd=tempfile.gettempdir())
     except subprocess.TimeoutExpired:
         return {"rejected": "the check took longer than %d s on %d files" % (budget, len(files))}
+    finally:
+        for t in tmp:
+            try:
+                os.remove(t)
+            except OSError:
+                pass
     lines = (p.stdout or "").strip().splitlines()
     try:
         r = json.loads(lines[-1])
@@ -169,22 +351,22 @@ def run_check(code, files, per_file=20, budget=600, jobs=None):
     if problem:
         return {"rejected": problem}
     files = list(files)
-    name, prefix = sandbox()
     worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discover_worker.py")
     jobs = max(1, int(jobs or 1))      # parallel only when asked (--jobs): several workers can push a 16 GB Mac into swap
     if jobs == 1 or len(files) < 8:
-        return _run_worker_shard(code, files, per_file, budget, name, prefix, worker)
+        return _run_worker_shard(code, files, per_file, budget, worker)
     n_shards = min(jobs, len(files) // 2)
     shards = [files[i::n_shards] for i in range(n_shards)]
     t0 = time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=n_shards) as ex:
-        results = list(ex.map(lambda s: _run_worker_shard(code, s, per_file, budget, name, prefix, worker), shards))
+        results = list(ex.map(lambda s: _run_worker_shard(code, s, per_file, budget, worker), shards))
     for r in results:
         if "rejected" in r:
             return r
     versions = set()
     merged = {"pass": 0, "fail": 0, "skip": 0, "error": 0, "examined": 0, "files": len(files),
-              "fails": [], "errors": [], "versions": [], "seconds": round(time.time() - t0, 1), "sandbox": name}
+              "fails": [], "errors": [], "versions": [], "seconds": round(time.time() - t0, 1),
+              "sandbox": results[0].get("sandbox")}
     for r in results:
         for k in ("pass", "fail", "skip", "error", "examined"):
             merged[k] += r.get(k, 0)

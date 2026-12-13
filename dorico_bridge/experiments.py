@@ -46,27 +46,17 @@ EDIT_WRITE_OK = {"set", "list_of", "A", "E", "Node", "key", "value", "clone"}
 
 def validate_edit(code):
     """Like discover.validate, for a function edit(d, lib) that may change the trees in memory."""
-    banned = D.BAN_ATTRS - EDIT_WRITE_OK
+    import ast
     try:
-        import ast
         tree = ast.parse(code)
     except SyntaxError as e:
         return "syntax error: %s" % e
-    ok = False
-    for n in ast.walk(tree):
-        if isinstance(n, (ast.Import, ast.ImportFrom)):
-            mods = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""]
-            if any(m.split(".")[0] not in D.ALLOWED_IMPORTS for m in mods):
-                return "import not allowed"
-        elif isinstance(n, ast.Name) and n.id in D.BAN_NAMES:
-            return "use of %s is not allowed" % n.id
-        elif isinstance(n, ast.Attribute) and (n.attr.startswith("_") or n.attr in banned):
-            return "attribute .%s is not allowed" % n.attr
-        elif isinstance(n, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.ClassDef)):
-            return "%s is not allowed" % type(n).__name__
-        elif isinstance(n, ast.FunctionDef) and n.name == "edit" and len(n.args.args) == 2:
-            ok = True
-    return None if ok else "no function edit(d, lib) with two arguments"
+    problem = D.guard_problem(tree, D.BAN_ATTRS - EDIT_WRITE_OK)
+    if problem:
+        return problem
+    if not any(isinstance(n, ast.FunctionDef) and n.name == "edit" and len(n.args.args) == 2 for n in ast.walk(tree)):
+        return "no function edit(d, lib) with two arguments"
+    return None
 
 
 def run_edit(code, src, out, budget=120):
@@ -75,19 +65,27 @@ def run_edit(code, src, out, budget=120):
     problem = validate_edit(code)
     if problem:
         return problem
-    name, prefix = D.sandbox()
     tmp = tempfile.mkdtemp(prefix="dorico-edit-")
     try:
         target = os.path.join(tmp, "edited.dorico")
-        args = json.dumps({"code": code, "src": os.path.abspath(src), "out": target, "edit": True})
+        src = os.path.realpath(src)
+        args = json.dumps({"code": code, "src": src, "out": os.path.realpath(target), "edit": True})
         worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discover_worker.py")
-        if name == "bubblewrap":
-            prefix = prefix[:-1] + ["--bind", tmp, tmp, "--"]
         try:
-            p = subprocess.run(prefix + [sys.executable, "-I", "-B", worker], input=args, capture_output=True,
-                               text=True, encoding="utf-8", timeout=budget, cwd=tmp)
+            name, cmd, sb_tmp = D.sandboxed([sys.executable, "-I", "-B", worker], read_files=[src], write_dirs=[tmp])
+        except D.SandboxUnavailable as e:
+            return str(e)
+        try:
+            p = subprocess.run(cmd, input=args, capture_output=True, text=True, encoding="utf-8", timeout=budget,
+                               cwd=tmp)
         except subprocess.TimeoutExpired:
             return "the edit took longer than %d s" % budget
+        finally:
+            for t in sb_tmp:
+                try:
+                    os.remove(t)
+                except OSError:
+                    pass
         try:
             r = json.loads((p.stdout or "").strip().splitlines()[-1])
         except (IndexError, ValueError):

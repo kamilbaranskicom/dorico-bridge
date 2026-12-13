@@ -953,7 +953,9 @@ def _discover(a):
     corpus = a.corpus or conf.get("corpus") or []
     files = lambda: D.corpus_files(corpus, spec, not a.no_fixtures)  # noqa: E731
     if a.action == "sandbox":
-        print("sandbox: %s" % D.sandbox()[0])
+        name, problem = D.sandbox()
+        print("sandbox: %s" % name + ("" if not problem else "\n  %s\n  candidate code runs only with %s=1"
+                                      % (problem, D.UNSANDBOXED_ENV)))
     elif a.action == "agents":
         agents = D.load_agents(a.agents)
         if not agents:

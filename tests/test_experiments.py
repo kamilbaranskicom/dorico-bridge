@@ -8,11 +8,12 @@ import tempfile
 import unittest
 
 from dorico_bridge import experiments as X
-from dorico_bridge.discover import Agent
+from dorico_bridge.discover import UNSANDBOXED_ENV, Agent
 from dorico_bridge.dtn import Doc
 
 SPEC = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "dorico-file-format"))
 FX = os.path.join(SPEC, "fixtures")
+os.environ.setdefault(UNSANDBOXED_ENV, "1")      # edits in these tests are ours (no sandbox on Windows CI)
 
 
 class FakeDorico:

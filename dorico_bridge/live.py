@@ -11,8 +11,9 @@ RemoteControl   Dorico's built-in Remote Control API (WebSocket, ws://127.0.0.1:
                 Must run on the Mac that runs Dorico (localhost only).
 
 Hammerspoon     A file queue run by hammerspoon/doricobridge.lua. Works from anywhere that can write into the
-                bridge folder (a VM, a sandbox, a synced folder). Besides Dorico commands it can open and
-                close projects, answer dialogs and export PDFs.
+                bridge folder (a VM or a sandbox on this Mac). Every job is code run on the Mac: keep the
+                folder private, not in a shared or synced folder others can write to (SECURITY.md). Besides
+                Dorico commands it can open and close projects, answer dialogs and export PDFs.
 
 Both expose .command(*cmds). Use whichever is available; for opening/closing projects use Hammerspoon.
 """

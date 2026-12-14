@@ -30,6 +30,7 @@ import tempfile
 import time
 import uuid
 
+from . import announce
 from . import discover as D
 from .diff import diff as tree_diff
 
@@ -494,7 +495,12 @@ class Lab:
 
     def command_experiment(self, fixture, commands, select=("Edit.SelectAll",), setup=()):
         """Run select + commands on a copy of the fixture; returns a result dict (see module doc). setup:
-        commands run first without the checks of allowed() (e.g. a mode switch from a trusted catalogue)."""
+        commands run first without the checks of allowed() (e.g. a mode switch from a trusted catalogue).
+        One experiment = one step for the bridge: res["disturbed"] when the user's input fell into it."""
+        return announce.experiment("experiment %s: %s" % (fixture, " ; ".join(list(setup or []) + list(select or []) + list(commands))),
+                                   lambda: self._command_experiment(fixture, commands, select, setup))
+
+    def _command_experiment(self, fixture, commands, select=("Edit.SelectAll",), setup=()):
         for c in list(select or []) + list(commands):
             why = self.allowed(c)
             if why:
@@ -743,7 +749,11 @@ class Bench:
 
     def experiment(self, commands, select=(), setup=(), creates=0):
         """Like Lab.command_experiment, on the open copy. creates: how many undo steps the context's own
-        commands add (items created for the experiment)."""
+        commands add (items created for the experiment). One experiment = one step for the bridge."""
+        return announce.experiment("experiment %s: %s" % (self.fixture, " ; ".join(list(setup) + list(select) + list(commands))),
+                                   lambda: self._experiment(commands, select, setup, creates))
+
+    def _experiment(self, commands, select=(), setup=(), creates=0):
         for c in list(select or []) + list(commands):
             why = self.lab.allowed(c)
             if why:

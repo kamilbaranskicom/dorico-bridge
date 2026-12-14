@@ -1,20 +1,25 @@
 """
-Who drives Dorico right now - said by the bridge, not by the test (Kamil, 14.12.2026).
+Who drives Dorico right now, and was the user's hand in it - said by the bridge, not by the test (Kamil, 14.12.2026).
 
-Every queue job runs with DORICO_JOB_ID in its environment (dorico-lab jobs.py). Inside such a job the bridge
-lets nothing through to Dorico (Remote Control requests, Hammerspoon Lua) until the test has said what it tests:
-dorico-lab now_testing.say(what, why=, where=, step=) from the same process (or its parent). Undeclared, the
-bridge raises UndeclaredTest and puts "REFUSED" on the "now testing" strip. Declared, every command the bridge
-sends is written into ~/.dorico-bridge/now-testing.json ("bridge": last command, count, time), so the strip shows
-what really goes to Dorico and how long ago, whatever the test says or forgets to say.
+Identity. Every queue job runs with DORICO_JOB_ID (dorico-lab jobs.py). Inside such a job the bridge lets nothing
+through to Dorico (Remote Control requests, Hammerspoon Lua) until the process that sends it has said what it tests:
+dorico-lab now_testing.say(what, why=, where=, step=) in the same process (a declaration by a parent counts only if
+the parent is a test, not the queue). Undeclared: UndeclaredTest, and "REFUSED" on the strip.
+
+What goes to Dorico. Every call is written into ~/.dorico-bridge/now-testing.json ("bridge": last command, count,
+time), so the strip shows what really reaches Dorico.
+
+The user's hand. Hammerspoon (runner.lua) records the user's own mouse/keyboard input in
+~/.dorico-bridge/user-input.json (events the tests post are skipped). The bridge checks it on every call and writes
+~/.dorico-bridge/jobs/<job id>.disturbed.jsonl, whatever the test does:
+  {"type": "input", ...}  every burst of input once, with the bridge calls just before it and the next call -
+                          the exact place in any test, also one that never declares steps;
+  {"type": "step", ...}   every step that had input. A step starts at each now_testing.say() of the test and at
+                          each experiment the bridge runs (experiments.py: Lab.command_experiment, Bench.experiment),
+                          so an atlas or sweep job is marked per experiment, not as one block.
+Experiment results carry it themselves: res["disturbed"] = True and res["user_input"] = [bursts].
+jobs.py counts the entries into the job's state; the dashboard shows a warning; the strip says it while it happens.
 Outside queue jobs (Kamil, MCP, other agents) nothing is gated or written.
-
-Disturbed steps (Kamil, 14.12): a step is what a test declared with one now_testing.say() until the next one.
-Hammerspoon (runner.lua) records the user's own mouse/keyboard input in ~/.dorico-bridge/user-input.json (events
-the tests post are skipped). When a step had such input, the bridge appends it to
-~/.dorico-bridge/jobs/<job id>.disturbed.jsonl ({"job", "step", "from", "to", "input": [bursts]}); jobs.py counts
-them into the job's state ("disturbed") and the dashboard shows a warning. The strip says it while it happens.
-Results recorded during a marked step should not count as proof (user_input(t0, t1) answers it for any window).
 """
 import atexit
 import json
@@ -24,55 +29,9 @@ import time
 PATH = os.path.expanduser("~/.dorico-bridge/now-testing.json")
 UI_PATH = os.path.expanduser("~/.dorico-bridge/user-input.json")
 _sent = 0
-_step = {"key": None, "start": None, "what": "", "atexit": False}
-
-
-def user_input(t0, t1):
-    """The user's own mouse/keyboard bursts (runner.lua) that overlap [t0, t1] (epoch seconds)."""
-    try:
-        with open(UI_PATH, encoding="utf-8") as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        return []
-    return [b for b in (d.get("bursts") or []) if isinstance(b, dict)
-            and float(b.get("to") or 0) >= t0 and float(b.get("from") or 0) <= t1]
-
-
-def disturbed_log(jid=None):
-    return os.path.expanduser("~/.dorico-bridge/jobs/%s.disturbed.jsonl" % (jid or job_id()))
-
-
-def _kinds(bursts):
-    k = {}
-    for b in bursts:
-        for n, c in (b.get("kinds") or {}).items():
-            k[n] = k.get(n, 0) + int(c)
-    return ", ".join("%s %d" % (n, c) for n, c in sorted(k.items()))
-
-
-def _close_step(now=None):
-    """The step that just ended: if the user's input fell into it, write it down."""
-    if _step["key"] is None or not job_id():
-        return
-    now = now or time.time()
-    hits = user_input(_step["start"], now)
-    if hits:
-        rec = {"job": job_id(), "step": _step["what"], "from": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(_step["start"])),
-               "to": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "input": hits}
-        try:
-            os.makedirs(os.path.dirname(disturbed_log()), exist_ok=True)
-            with open(disturbed_log(), "a", encoding="utf-8") as f:
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        except OSError:
-            pass
-    _step["key"] = None
-
-
-def _step_start(d, now):
-    try:
-        return time.mktime(time.strptime(str(d.get("time"))[:19], "%Y-%m-%d %H:%M:%S"))
-    except (ValueError, OverflowError):
-        return now
+_step = {"decl": None, "start": None, "what": "", "open": False, "atexit": False}
+_calls = []          # (epoch, kind, what) of the last bridge calls
+_logged = set()      # bursts already written (their start time)
 
 
 class UndeclaredTest(RuntimeError):
@@ -105,7 +64,111 @@ def _write(d):
 
 def declared(d=None):
     d = _read() if d is None else d
-    return d.get("pid") in (os.getpid(), os.getppid())
+    if d.get("pid") == os.getpid():
+        return True
+    # the queue's own line ("queue job <id>", written by jobs.py) does not declare the test it starts
+    return d.get("pid") == os.getppid() and not str(d.get("job") or "").startswith("queue job ")
+
+
+def user_input(t0, t1):
+    """The user's own mouse/keyboard bursts (runner.lua) that overlap [t0, t1] (epoch seconds)."""
+    try:
+        with open(UI_PATH, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [b for b in (d.get("bursts") or []) if isinstance(b, dict)
+            and float(b.get("to") or 0) >= t0 and float(b.get("from") or 0) <= t1]
+
+
+def disturbed_log(jid=None):
+    return os.path.expanduser("~/.dorico-bridge/jobs/%s.disturbed.jsonl" % (jid or job_id()))
+
+
+def _ts(t):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+
+
+def _append(rec):
+    try:
+        os.makedirs(os.path.dirname(disturbed_log()), exist_ok=True)
+        with open(disturbed_log(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def _kinds(bursts):
+    k = {}
+    for b in bursts:
+        for n, c in (b.get("kinds") or {}).items():
+            k[n] = k.get(n, 0) + int(c)
+    return ", ".join("%s %d" % (n, c) for n, c in sorted(k.items()))
+
+
+def _close_step(now=None):
+    """The step that just ended: if the user's input fell into it, write it down."""
+    if not _step["open"] or not job_id():
+        return
+    now = now or time.time()
+    hits = user_input(_step["start"], now)
+    if hits:
+        _append({"type": "step", "job": job_id(), "step": _step["what"], "from": _ts(_step["start"]), "to": _ts(now),
+                 "input": hits})
+    _step["open"] = False
+
+
+def _open_step(what, start):
+    _step.update(start=start, what=" ".join(str(what or "").split())[:200], open=True)
+    if not _step["atexit"]:
+        atexit.register(_close_step)
+        _step["atexit"] = True
+
+
+def step(what):
+    """The bridge starts a step of its own (one experiment). Ends the step before it."""
+    if not job_id():
+        return
+    now = time.time()
+    _close_step(now)
+    _open_step(what, now)
+    d = _read()
+    if declared(d):
+        d["step"] = " ".join(str(what or "").split())[:200]
+        _write(d)
+
+
+def experiment(label, run):
+    """Run one experiment as one step; its result dict gets "disturbed" and "user_input" when the user's input
+    fell into it (queue jobs only)."""
+    t0 = time.time()
+    step(label)
+    res = run()
+    if job_id() and isinstance(res, dict):
+        hits = user_input(t0, time.time())
+        if hits:
+            res["disturbed"], res["user_input"] = True, hits
+    return res
+
+
+def _decl_start(d, now):
+    try:
+        return min(now, time.mktime(time.strptime(str(d.get("time"))[:19], "%Y-%m-%d %H:%M:%S")))
+    except (ValueError, OverflowError):
+        return now
+
+
+def _bursts_once(now, what):
+    """Each burst of input once, with the bridge calls around it: the exact place, for any test."""
+    for b in user_input(now - 600, now):
+        key = round(float(b.get("from") or 0), 3)
+        if key in _logged:
+            continue
+        _logged.add(key)
+        before = [{"time": _ts(t), "kind": k, "what": w} for t, k, w in _calls if t <= float(b.get("from") or 0)][-5:]
+        _append({"type": "input", "job": job_id(), "step": _step["what"], "from": _ts(float(b["from"])),
+                 "to": _ts(float(b.get("to") or b["from"])), "kinds": b.get("kinds"), "src": b.get("src"),
+                 "calls_before": before, "next_call": what})
 
 
 def gate(kind, what):
@@ -128,13 +191,14 @@ def gate(kind, what):
                              "dorico_lab/now_testing.py)." % (jid, kind, what[:120]))
     _sent += 1
     now = time.time()
-    key = (d.get("what"), d.get("time"), d.get("step"))
-    if key != _step["key"]:
+    decl = (d.get("what"), d.get("time"), d.get("pid"))
+    if decl != _step["decl"]:                     # the test declared a new step
         _close_step(now)
-        _step.update(key=key, start=min(now, _step_start(d, now)), what=" ".join(str(d.get("what") or "").split())[:200])
-        if not _step["atexit"]:
-            atexit.register(_close_step)
-            _step["atexit"] = True
+        _step["decl"] = decl
+        _open_step(d.get("what"), _decl_start(d, now))
+    _bursts_once(now, what)
+    _calls.append((now, kind, what))
+    del _calls[:-20]
     hits = user_input(_step["start"], now)
     if hits:
         d["disturbed"] = ("YOUR MOUSE/KEYBOARD during this step (%s) - the step is marked as disturbed"
@@ -142,7 +206,7 @@ def gate(kind, what):
     else:
         d.pop("disturbed", None)
     b = d.get("bridge") if isinstance(d.get("bridge"), dict) else {}
-    b.update(n=_sent, epoch=int(time.time()), time=time.strftime("%H:%M:%S"), kind=kind)
+    b.update(n=_sent, epoch=int(now), time=time.strftime("%H:%M:%S"), kind=kind)
     b["command" if kind == "command" else "other"] = what
     d["bridge"], d["job_id"] = b, jid
     _write(d)

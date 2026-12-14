@@ -1175,6 +1175,7 @@ local function nowDraw(t, h)
   if has(t.step) then tail[#tail + 1] = t.step end
   if has(t.job) then tail[#tail + 1] = t.job end
   if has(t.job_id) and not (t.job or ""):find(t.job_id, 1, true) then tail[#tail + 1] = "job " .. t.job_id end
+  if has(t.disturbed) then table.insert(tail, 1, "⚠ " .. t.disturbed) end
   if type(t.bridge) == "table" and (t.bridge.command or t.bridge.other) then
     local ago = t.bridge.epoch and math.max(0, os.time() - t.bridge.epoch) or nil
     tail[#tail + 1] = "bridge -> Dorico: " .. (t.bridge.command or t.bridge.other)
@@ -1307,4 +1308,63 @@ DORICO_BRIDGE_NOW_TIMER = hs.timer.doEvery(1, DORICO_BRIDGE_NOW_TICK)
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end
 DORICO_BRIDGE_TIMER = hs.timer.doEvery(1, tick)
 show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
+
+-- 14.12 (Kamil): mark the test steps during which the user touched the mouse or keyboard, so the computer can be
+-- used while tests run and the disturbed results are known. A passive event tap (it never blocks or changes an
+-- event) records bursts of input whose source is not a test: events posted by Hammerspoon itself (clicks, keys,
+-- scrolls of the tests) and by dialogwatch carry their process id and are skipped; hardware events and remote
+-- control (Screen Sharing) count. ~/.dorico-bridge/user-input.json, written at most once a second; dorico-bridge
+-- announce.py reads it for every step of a queue job.
+local USER_INPUT_PATH = bridgeHome .. "/user-input.json"
+DORICO_BRIDGE_UI = DORICO_BRIDGE_UI or { bursts = {}, dirty = false, names = {} }
+local UI = DORICO_BRIDGE_UI
+local uiOwnPid = hs.processInfo.processID
+local UI_T, UI_P = hs.eventtap.event.types, hs.eventtap.event.properties
+local UI_SYNTHETIC = { Hammerspoon = true, dialogwatch = true }
+local UI_KIND = { [UI_T.mouseMoved] = "mouse", [UI_T.leftMouseDragged] = "mouse", [UI_T.rightMouseDragged] = "mouse",
+  [UI_T.leftMouseDown] = "click", [UI_T.rightMouseDown] = "click", [UI_T.otherMouseDown] = "click",
+  [UI_T.scrollWheel] = "scroll", [UI_T.keyDown] = "key", [UI_T.flagsChanged] = "key" }
+local function uiSource(pid)
+  if not pid or pid == 0 then return "hardware" end
+  if UI.names[pid] == nil then
+    local out = hs.execute("/bin/ps -p " .. math.floor(pid) .. " -o comm= 2>/dev/null") or ""
+    UI.names[pid] = (out:gsub("%s+$", "")):match("([^/]+)$") or ("pid " .. pid)
+  end
+  return UI.names[pid]
+end
+local function uiEvent(e)
+  local ok, pid = pcall(function() return e:getProperty(UI_P.eventSourceUnixProcessID) end)
+  pid = ok and pid or 0
+  if pid == uiOwnPid then return end
+  local src = uiSource(pid)
+  if UI_SYNTHETIC[src] then return end
+  local kind = UI_KIND[e:getType()] or "other"
+  local now = hs.timer.secondsSinceEpoch()
+  local b = UI.bursts[#UI.bursts]
+  if not b or now - b.to > 3 then
+    b = { from = now, to = now, kinds = {}, src = src }
+    UI.bursts[#UI.bursts + 1] = b
+    while #UI.bursts > 300 do table.remove(UI.bursts, 1) end
+  end
+  b.to = now
+  b.kinds[kind] = (b.kinds[kind] or 0) + 1
+  if not (b.src or ""):find(src, 1, true) then b.src = (b.src or "") .. "," .. src end
+  UI.dirty = true
+end
+local function uiFlush()
+  if UI.tap and not UI.tap:isEnabled() then UI.tap:start() end     -- macOS disables a tap that was too slow once
+  if not UI.dirty then return end
+  UI.dirty = false
+  local last = UI.bursts[#UI.bursts]
+  hs.json.write({ updated = hs.timer.secondsSinceEpoch(), last = last and last.to or nil, bursts = UI.bursts },
+    USER_INPUT_PATH, false, true)
+end
+if UI.tap then UI.tap:stop() end
+UI.tap = hs.eventtap.new({ UI_T.mouseMoved, UI_T.leftMouseDragged, UI_T.rightMouseDragged, UI_T.leftMouseDown,
+  UI_T.rightMouseDown, UI_T.otherMouseDown, UI_T.scrollWheel, UI_T.keyDown, UI_T.flagsChanged },
+  function(e) pcall(uiEvent, e); return false end)
+UI.tap:start()
+if UI.timer then UI.timer:stop() end
+UI.timer = hs.timer.doEvery(1, function() pcall(uiFlush) end)
+
 write("_bridge", "runner loaded " .. os.date("%Y-%m-%d %H:%M:%S") .. " accessibility=" .. tostring(hs.accessibilityState()) .. "\n")

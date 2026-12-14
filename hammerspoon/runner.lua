@@ -1174,6 +1174,12 @@ local function nowDraw(t, h)
   if has(t.why) then tail[#tail + 1] = t.why end
   if has(t.step) then tail[#tail + 1] = t.step end
   if has(t.job) then tail[#tail + 1] = t.job end
+  if has(t.job_id) and not (t.job or ""):find(t.job_id, 1, true) then tail[#tail + 1] = "job " .. t.job_id end
+  if type(t.bridge) == "table" and (t.bridge.command or t.bridge.other) then
+    local ago = t.bridge.epoch and math.max(0, os.time() - t.bridge.epoch) or nil
+    tail[#tail + 1] = "bridge -> Dorico: " .. (t.bridge.command or t.bridge.other)
+      .. (ago and ("  (" .. ago .. " s ago, " .. tostring(t.bridge.n or "?") .. " sent)") or "")
+  end
   local why = table.concat(tail, "   ·   ")
   -- right corner first: it decides how wide the text on the left may be
   local okS, S = pcall(nowStats)
@@ -1269,12 +1275,17 @@ local function nowTick()
   if stale then
     local q = readJson(queueNowPath) or {}
     local mins = attr and math.floor((os.time() - attr.modification) / 60) or nil
-    local why = mins and ("no news from the test for " .. mins .. " min") or "the test says nothing about itself"
+    -- 14.12 (Kamil): the bridge, not the test, says what goes to Dorico (dorico_bridge/announce.py refreshes
+    -- now-testing.json with every command), so a stale file means nothing went to Dorico at all.
+    local cur = readJson(NOW_PATH) or {}
+    local last = type(cur.bridge) == "table" and (cur.bridge.command or cur.bridge.other) or nil
+    local why = mins and ("nothing sent to Dorico through the bridge for " .. mins .. " min"
+      .. (last and ("  (last: " .. last .. ")") or "")) or "the test has not said what it tests (the bridge refuses it)"
     local ok, ds = pcall(DB.dialogs)
     if ok and ds and ds[1] then
       why = "DORICO WAITS ON A DIALOG: " .. ds[1].text:sub(1, 160) .. " [" .. table.concat(ds[1].buttons, " / ") .. "]   ·   " .. why
     end
-    t = { what = q.title or "test running", why = why, job = q.id and ("queue job " .. q.id) or "" }
+    t = { what = q.title or cur.what or "test running", why = why, job = q.id and ("queue job " .. q.id) or "" }
   else
     t = readJson(NOW_PATH) or {}
   end

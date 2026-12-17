@@ -5,6 +5,7 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- The window "Override Flow Headings – <layout>" is no longer taken for an open project (KNOWLEDGE LIVE-53).
 - Opening a project: the VST Audio Engine dialog "Cannot locate Impulse Response File" (REVerence impulse responses
   missing) is answered with Cancel All, or Cancel, instead of holding the open up; Locate is never pressed. README
   explains the dialog and how to make it go away (KNOWLEDGE LIVE-47).

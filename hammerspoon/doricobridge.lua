@@ -156,6 +156,8 @@ end
 local TOOL_WINDOWS = { ["Steinberg Hub"] = true, ["Mixer"] = true, ["Transport"] = true, ["Video"] = true, ["Key Editor"] = true }
 function M.projectName(title)
   if not title or title == "" or TOOL_WINDOWS[title] then return nil end
+  -- Layouts > Override Flow Headings opens a standard window titled "Override Flow Headings – <layout>" (6.2.40, KNOWLEDGE LIVE-53)
+  if title == "Override Flow Headings" or title:sub(1, #"Override Flow Headings – ") == "Override Flow Headings – " then return nil end
   local name = title:match("^Flow %d+ in (.+)$") or title
   return (name:gsub(" %– %d+$", ""))
 end

@@ -5,6 +5,8 @@ from fractions import Fraction
 
 KINDS = {"engraving": "kEngraving", "layout": "kLayout", "notation": "kNotation"}
 SKIPPED_TYPES = ("EntityID", "kPositionOnStave", "kPun", "kIntervalDegree", "kOptionalValue")
+# Setting customPlayerOrder through Project.Layout.SetOptions crashes Dorico 6.2.40 (KNOWLEDGE LIVE-38).
+SKIPPED_PATHS = frozenset({"customPlayerOrder"})
 
 
 def _num(s):
@@ -63,7 +65,9 @@ def set_command(kind, path, value_type, value, score_id, layout_id=0, flow_id=0)
     if kind == "engraving":
         return "Engrave.SetEngravingOptions?%s&OpenScoreID=%s" % (d, score_id)
     if kind == "layout":
-        return "Project.Layout.SetOptions?%s&LayoutIDArray=list: {int: %s}&OpenScoreID=%s" % (d, layout_id, score_id)
+        # a plain id ("3") or several ("1\\, 2"); "list: {int: 3}" is answered kOK but changes layout 0 (LIVE-38)
+        ids = "\\, ".join(str(i) for i in layout_id) if isinstance(layout_id, (list, tuple)) else layout_id
+        return "Project.Layout.SetOptions?%s&LayoutIDArray=%s&OpenScoreID=%s" % (d, ids, score_id)
     if kind == "notation":
         return "Project.Flow.SetNotationOptions?FlowIDArray=%s&%s&OpenScoreID=%s" % (flow_id, d, score_id)
     raise ValueError(kind)

@@ -5,6 +5,11 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Layout Options set live for a part went to the full score: the id was sent as `list: {int: N}`, which Dorico answers
+  with kOK and applies to layout 0. It is sent as a plain id now, and several ids can be given (KNOWLEDGE LIVE-38).
+- `options_api.trial_values` failed with a NameError (`SKIPPED_PATHS` was missing); `customPlayerOrder`, which crashes
+  Dorico when set this way, is not tried.
+- KNOWLEDGE: LIVE-30, LIVE-35 and LIVE-38 corrected; LIVE-54 to LIVE-74 from the live editing tests of 14-20 December 2026.
 - The window "Override Flow Headings – <layout>" is no longer taken for an open project (KNOWLEDGE LIVE-53).
 - Opening a project: the VST Audio Engine dialog "Cannot locate Impulse Response File" (REVerence impulse responses
   missing) is answered with Cancel All, or Cancel, instead of holding the open up; Locate is never pressed. README

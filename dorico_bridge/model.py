@@ -132,6 +132,9 @@ class Dynamic:
     subito: bool = False
     group_id: str = ""
     event_id: str = ""
+    linked: bool = False
+    linked_count: int = 1
+    intensity_modifier: str = ""
 
 
 @dataclass
@@ -153,6 +156,84 @@ class Clef:
     position: Fraction
     clef_id: str
     non_transposing_clef_id: str = ""
+    event_id: str = ""
+
+
+@dataclass
+class Barline:
+    position: Fraction
+    barline_type: str
+    event_id: str = ""
+    element_id: str = ""
+
+
+@dataclass
+class RepeatMarker:
+    position: Fraction
+    kind: str
+    qualification: str = ""
+    is_jump: bool = False
+    event_id: str = ""
+
+
+@dataclass
+class RepeatEnding:
+    position: Fraction
+    duration: Fraction
+    event_id: str = ""
+
+
+@dataclass
+class Pause:
+    position: Fraction
+    pause_type: str
+    style: str = ""
+    instrument_id: str = ""
+    stave: int = 0
+    event_id: str = ""
+
+
+@dataclass
+class Ottava:
+    instrument_id: str
+    stave: int
+    position: Fraction
+    duration: Fraction
+    shift: str
+    entity_id: str = ""
+    event_id: str = ""
+
+
+@dataclass
+class PlayingTechnique:
+    instrument_id: str
+    voice_stream_id: str
+    position: Fraction
+    duration: Fraction
+    name: str
+    entity_id: str = ""
+    appearance_type: str = ""
+    event_id: str = ""
+
+
+@dataclass
+class PedalLine:
+    instrument_id: str
+    stave: int
+    position: Fraction
+    duration: Fraction
+    pedal_type: str = ""
+    event_id: str = ""
+
+
+@dataclass
+class Tuplet:
+    instrument_id: str
+    voice_stream_id: str
+    position: Fraction
+    duration: Fraction
+    num: int
+    den: int
     event_id: str = ""
 
 
@@ -209,6 +290,49 @@ def _parse_beat_unit(bu_str):
     unit = _BEAT_UNITS.get(nums[0], "unit=%d" % nums[0])
     dots = nums[1] if len(nums) > 1 and nums[1] > 0 else 0
     return unit + ("." * dots)
+
+
+def _parse_combined_dynamic(direction, start_s, end_s):
+    try:
+        s_cnt = max(1, int(start_s or 1))
+        e_cnt = max(1, int(end_s or 1))
+    except ValueError:
+        return direction or "combined"
+    if direction == "kDown":
+        return "f" * s_cnt + "p" * e_cnt
+    if direction == "kUp":
+        return "p" * s_cnt + "f" * e_cnt
+    return "%s(%d->%d)" % (direction or "combined", s_cnt, e_cnt)
+
+
+def _parse_force_dynamic(dtype, level_s):
+    try:
+        lvl = max(1, int(level_s or 1))
+    except ValueError:
+        lvl = 1
+    if dtype == "kForceDynamicSfz":
+        return "s" + ("f" * lvl) + "z"
+    if dtype == "kForceDynamicFz":
+        return ("f" * lvl) + "z"
+    if dtype == "kForceDynamicRfz":
+        return "r" + ("f" * lvl) + "z"
+    return dtype or "force"
+
+
+_OTTAVA_LABELS = {
+    "line.ottava.up.8": "8va",
+    "line.ottava.down.8": "8vb",
+    "line.ottava.up.15": "15ma",
+    "line.ottava.down.15": "15mb",
+}
+_REPEAT_BARLINES = {"kStartRepeat", "kEndRepeat", "kEndAndStartRepeat"}
+
+
+def _parse_tuplet(tdef):
+    nums = [int(x) for x in re.findall(r"\{int:\s*(-?\d+)\}", tdef or "")]
+    if len(nums) >= 2 and nums[1] != 0:
+        return nums[0], nums[1]
+    return (nums[0], 1) if nums else (3, 2)
 
 
 @dataclass
@@ -533,13 +657,16 @@ class Project:
         return out
 
     def dynamics(self, instrument_id=None):
-        """Immediate and gradual dynamics from DynamicGroupEventDefinition in staff and voice streams."""
+        """Immediate, gradual, combined, and force dynamics from DynamicGroupEventDefinition in staff and voice streams."""
         if self.flow is None:
             return []
         d, f = self.doc, self.flow
         groups = {}
+        ref_counts = {}
         for el in d.find("DynamicGroupElementDefinition", f):
             gid = d.get(el, "elementID")
+            refs = [x for x in (d.get(el, "referencingEventIDs") or "").split(",") if x.strip()]
+            ref_counts[gid] = max(1, len(refs))
             subs = []
             for sub in d.children(d.child(el, "subElements")):
                 snm = d.name(sub)
@@ -548,11 +675,15 @@ class Project:
                 subito = (d.get(cd, "subito") == "true") if cd is not None else False
                 if snm == "ImmediateChangeDynamicDefinition":
                     custom_after = ""
-                    for en in d.children(d.child(d.child(sub, "propertyTable"), "entries")):
+                    pt = d.child(sub, "propertyTable")
+                    ent = d.child(pt, "entries") if pt is not None else None
+                    for en in d.children(ent) if ent is not None else ():
                         if d.get(en, "propertyType") == "kDynamicCustomTextAfter":
                             custom_after = _unquote_prop(d.get(en, "value"))
                     marking = _parse_intensity(d.get(sub, "intensity") or "", custom_after)
-                    subs.append((spos, Fraction(0), "immediate", marking, subito))
+                    raw_mod = d.get(sub, "intensityModifier") or ""
+                    mod = "" if raw_mod in ("", "steamVariantList:list: {}, {}") else raw_mod
+                    subs.append((spos, Fraction(0), "immediate", marking, subito, mod))
                 elif snm == "GradualChangeDynamicDefinition":
                     gdir = d.get(sub, "direction") or ""
                     gtype = d.get(sub, "type") or "kCrescOrDim"
@@ -562,7 +693,17 @@ class Project:
                     if d.get(sub, "hasNiente") == "true":
                         marking = (marking + " (niente)").strip()
                     gdur = Fraction(d.get(sub, "duration") or "0")
-                    subs.append((spos, gdur, "gradual", marking, subito))
+                    subs.append((spos, gdur, "gradual", marking, subito, ""))
+                elif snm == "CombinedDynamicDefinition":
+                    marking = _parse_combined_dynamic(
+                        d.get(sub, "direction") or "",
+                        d.get(sub, "startIntensity"),
+                        d.get(sub, "endIntensity"),
+                    )
+                    subs.append((spos, Fraction(0), "combined", marking, subito, ""))
+                elif snm == "ForceDynamicDefinition":
+                    marking = _parse_force_dynamic(d.get(sub, "type") or "", d.get(sub, "intensityLevel"))
+                    subs.append((spos, Fraction(0), "force", marking, subito, ""))
             groups[gid] = subs
 
         out = []
@@ -591,12 +732,14 @@ class Project:
                 seen_ev.add(ev_id)
                 gid = d.get(e, "dynamicGroupID") or ""
                 ev_dur = Fraction(d.get(e, "duration") or "0")
-                subs = groups.get(gid) or [(Fraction(0), ev_dur, "group", "", False)]
-                for spos, sdur, kind, marking, subito in subs:
+                rc = ref_counts.get(gid, 1)
+                subs = groups.get(gid) or [(Fraction(0), ev_dur, "group", "", False, "")]
+                for spos, sdur, kind, marking, subito, mod in subs:
                     out.append(Dynamic(
                         instrument_id=iid, stave=st_idx, position=pos + spos,
                         duration=sdur if sdur else ev_dur, kind=kind, marking=marking,
                         subito=subito, group_id=gid, event_id=ev_id,
+                        linked=rc > 1, linked_count=rc, intensity_modifier=mod,
                     ))
         out.sort(key=lambda x: (x.instrument_id, x.position, x.stave))
         return out
@@ -658,8 +801,178 @@ class Project:
         out.sort(key=lambda c: (c.instrument_id, c.position, c.stave))
         return out
 
+    def barlines(self):
+        """Non-default barline changes from BarDivisionEventDefinition in the flow's timebase stream."""
+        if self.flow is None or self.timebase is None:
+            return []
+        d, f = self.doc, self.flow
+        btypes = {}
+        for bd in d.find("BarDivisionElementDefinition", f):
+            bc = d.child(d.child(bd, "barDivisionData"), "barlineChangeIfAny")
+            if bc is not None:
+                bt = d.get(bc, "type") or ""
+                if bt:
+                    btypes[d.get(bd, "elementID")] = bt
+        out = []
+        for e in d.children(d.child(self.timebase, "events")):
+            if d.name(e) != "BarDivisionEventDefinition":
+                continue
+            el_id = d.get(e, "barDivisionElementID") or ""
+            bt = btypes.get(el_id)
+            if bt:
+                out.append(Barline(
+                    position=Fraction(d.get(e, "position") or "0"),
+                    barline_type=bt,
+                    event_id=d.get(e, "eventID") or "",
+                    element_id=el_id,
+                ))
+        out.sort(key=lambda x: x.position)
+        return out
+
+    def repeats(self):
+        """Repeat barlines, repeat markers (Segno/Coda/Fine/D.S./D.C./To Coda), and repeat endings."""
+        rep_bars = [b for b in self.barlines() if b.barline_type in _REPEAT_BARLINES]
+        markers, endings = [], []
+        if self.timebase is not None:
+            d = self.doc
+            for e in d.children(d.child(self.timebase, "events")):
+                nm = d.name(e)
+                pos = Fraction(d.get(e, "position") or "0")
+                ev_id = d.get(e, "eventID") or ""
+                if nm == "RepeatMarkerEventDefinition":
+                    st = d.get(e, "sectionType") or ""
+                    jq = d.child(e, "jumpTypeAndQualification")
+                    jt = (d.get(jq, "jumpType") or "") if jq is not None else ""
+                    qual = (d.get(jq, "jumpQualification") or "") if jq is not None else ""
+                    if st or jt:
+                        markers.append(RepeatMarker(
+                            position=pos, kind=st or jt, qualification=qual, is_jump=bool(jt), event_id=ev_id,
+                        ))
+                elif nm == "RepeatEndingLineEventDefinition":
+                    endings.append(RepeatEnding(
+                        position=pos, duration=Fraction(d.get(e, "duration") or "0"), event_id=ev_id,
+                    ))
+        markers.sort(key=lambda x: x.position)
+        endings.sort(key=lambda x: x.position)
+        return {"barlines": rep_bars, "markers": markers, "endings": endings}
+
+    def pauses(self, instrument_id=None):
+        """Fermatas, breath marks, and caesuras from PauseEventDefinition (timebase and staff streams)."""
+        d = self.doc
+        out = []
+
+        def _parse_pause(pos, e, iid, stave_idx):
+            pd = d.child(e, "pauseData")
+            ptype = (d.get(pd, "pauseType") or "") if pd is not None else ""
+            style = ""
+            if pd is not None:
+                style = (d.get(pd, "fermataDuration") or d.get(pd, "breathMarkAppearance")
+                         or d.get(pd, "caesuraAppearance") or "")
+            out.append(Pause(
+                position=pos, pause_type=ptype, style=style, instrument_id=iid,
+                stave=stave_idx, event_id=d.get(e, "eventID") or "",
+            ))
+
+        if self.timebase is not None and instrument_id is None:
+            for e in d.children(d.child(self.timebase, "events")):
+                if d.name(e) == "PauseEventDefinition":
+                    _parse_pause(Fraction(d.get(e, "position") or "0"), e, "", 0)
+        for iid, stave_list in self.stave_streams.items():
+            if instrument_id is not None and iid != instrument_id:
+                continue
+            for stave_idx, ssid, _ in stave_list:
+                for pos, e in self.events(ssid):
+                    if d.name(e) == "PauseEventDefinition":
+                        _parse_pause(pos, e, iid, stave_idx)
+        out.sort(key=lambda x: (x.position, x.instrument_id, x.stave))
+        return out
+
+    def ottavas(self, instrument_id=None):
+        """Octave lines (8va/8vb/15ma/15mb) from OttavaLineEventDefinition in staff streams."""
+        d = self.doc
+        out = []
+        for iid, stave_list in self.stave_streams.items():
+            if instrument_id is not None and iid != instrument_id:
+                continue
+            for stave_idx, ssid, _ in stave_list:
+                for pos, e in self.events(ssid):
+                    if d.name(e) == "OttavaLineEventDefinition":
+                        eid = d.get(e, "entityID") or ""
+                        out.append(Ottava(
+                            instrument_id=iid, stave=stave_idx, position=pos,
+                            duration=Fraction(d.get(e, "duration") or "0"),
+                            shift=_OTTAVA_LABELS.get(eid, eid), entity_id=eid,
+                            event_id=d.get(e, "eventID") or "",
+                        ))
+        out.sort(key=lambda x: (x.instrument_id, x.position, x.stave))
+        return out
+
+    def playing_techniques(self, instrument_id=None):
+        """Playing techniques from PlayingTechniqueEventDefinition in voice streams."""
+        d = self.doc
+        names = {}
+        for ent in d.find("PlayingTechniqueAppearanceEntityDefinition"):
+            eid = d.get(ent, "entityID")
+            if eid:
+                names[eid] = d.get(ent, "name") or eid
+        out = []
+        for iid, sids in self.voice_streams.items():
+            if instrument_id is not None and iid != instrument_id:
+                continue
+            for sid in sids:
+                for pos, e in self.events(sid):
+                    if d.name(e) == "PlayingTechniqueEventDefinition":
+                        eid = d.get(e, "appearanceEntityID") or d.get(e, "entityID") or ""
+                        out.append(PlayingTechnique(
+                            instrument_id=iid, voice_stream_id=sid or "", position=pos,
+                            duration=Fraction(d.get(e, "duration") or "0"),
+                            name=names.get(eid, eid.rsplit(".", 1)[-1] if "." in eid else eid),
+                            entity_id=eid, appearance_type=d.get(e, "appearanceType") or "",
+                            event_id=d.get(e, "eventID") or "",
+                        ))
+        out.sort(key=lambda x: (x.instrument_id, x.position))
+        return out
+
+    def pedal_lines(self, instrument_id=None):
+        """Pedal lines from PedalLineEventDefinition in staff streams."""
+        d = self.doc
+        out = []
+        for iid, stave_list in self.stave_streams.items():
+            if instrument_id is not None and iid != instrument_id:
+                continue
+            for stave_idx, ssid, _ in stave_list:
+                for pos, e in self.events(ssid):
+                    if d.name(e) == "PedalLineEventDefinition":
+                        out.append(PedalLine(
+                            instrument_id=iid, stave=stave_idx, position=pos,
+                            duration=Fraction(d.get(e, "duration") or "0"),
+                            pedal_type=d.get(e, "pedalLineType") or "",
+                            event_id=d.get(e, "eventID") or "",
+                        ))
+        out.sort(key=lambda x: (x.instrument_id, x.position, x.stave))
+        return out
+
+    def tuplets(self, instrument_id=None):
+        """Tuplets from TupletEventDefinition in voice streams."""
+        d = self.doc
+        out = []
+        for iid, sids in self.voice_streams.items():
+            if instrument_id is not None and iid != instrument_id:
+                continue
+            for sid in sids:
+                for pos, e in self.events(sid):
+                    if d.name(e) == "TupletEventDefinition":
+                        num, den = _parse_tuplet(d.get(e, "tupletDefinition"))
+                        out.append(Tuplet(
+                            instrument_id=iid, voice_stream_id=sid or "", position=pos,
+                            duration=Fraction(d.get(e, "duration") or "0"),
+                            num=num, den=den, event_id=d.get(e, "eventID") or "",
+                        ))
+        out.sort(key=lambda x: (x.instrument_id, x.position))
+        return out
+
     def markings(self, kind="all", instrument_id=None, first_pos=None, last_pos=None):
-        """Combined musical markings (keys, tempos, dynamics, slurs, clefs) with displayed bar:beat labels."""
+        """Combined musical markings (keys, tempos, dynamics, slurs, clefs, repeats, pauses, ottavas, techniques, pedals, tuplets)."""
         def _in_range(pos):
             return (first_pos is None or pos >= first_pos) and (last_pos is None or pos < last_pos)
 
@@ -685,7 +998,7 @@ class Project:
             res["dynamics"] = [
                 {"instrument": _inst_name(x.instrument_id), "stave": x.stave, "where": self.where(x.position),
                  "position": str(x.position), "duration": str(x.duration), "kind": x.kind,
-                 "marking": x.marking, "subito": x.subito}
+                 "marking": x.marking, "subito": x.subito, "linked": x.linked}
                 for x in self.dynamics(instrument_id) if _in_range(x.position)
             ]
         if kind in ("all", "slurs"):
@@ -702,10 +1015,60 @@ class Project:
                  "clef": c.clef_id, "non_transposing_clef": c.non_transposing_clef_id}
                 for c in self.clefs(instrument_id) if _in_range(c.position)
             ]
+        if kind in ("all", "repeats"):
+            rep = self.repeats()
+            items = (
+                [{"type": "barline", "where": self.where(b.position), "position": str(b.position), "kind": b.barline_type}
+                 for b in rep["barlines"] if _in_range(b.position)]
+                + [{"type": "jump" if m.is_jump else "marker", "where": self.where(m.position),
+                    "position": str(m.position), "kind": m.kind, "qualification": m.qualification}
+                   for m in rep["markers"] if _in_range(m.position)]
+                + [{"type": "ending", "where": self.where(e.position), "position": str(e.position),
+                    "duration": str(e.duration)}
+                   for e in rep["endings"] if _in_range(e.position)]
+            )
+            items.sort(key=lambda x: Fraction(x["position"]))
+            res["repeats"] = items
+        if kind in ("all", "pauses"):
+            res["pauses"] = [
+                {"instrument": _inst_name(p.instrument_id) if p.instrument_id else "global", "stave": p.stave,
+                 "where": self.where(p.position), "position": str(p.position),
+                 "pause_type": p.pause_type, "style": p.style}
+                for p in self.pauses(instrument_id) if _in_range(p.position)
+            ]
+        if kind in ("all", "ottavas"):
+            res["ottavas"] = [
+                {"instrument": _inst_name(o.instrument_id), "stave": o.stave,
+                 "where": self.where(o.position), "position": str(o.position),
+                 "duration": str(o.duration), "shift": o.shift, "entity": o.entity_id}
+                for o in self.ottavas(instrument_id) if _in_range(o.position)
+            ]
+        if kind in ("all", "techniques"):
+            res["techniques"] = [
+                {"instrument": _inst_name(t.instrument_id), "voice_stream": t.voice_stream_id,
+                 "where": self.where(t.position), "position": str(t.position),
+                 "duration": str(t.duration), "name": t.name, "entity": t.entity_id}
+                for t in self.playing_techniques(instrument_id) if _in_range(t.position)
+            ]
+        if kind in ("all", "pedals"):
+            res["pedals"] = [
+                {"instrument": _inst_name(p.instrument_id), "stave": p.stave,
+                 "where": self.where(p.position), "position": str(p.position),
+                 "duration": str(p.duration), "pedal_type": p.pedal_type}
+                for p in self.pedal_lines(instrument_id) if _in_range(p.position)
+            ]
+        if kind in ("all", "tuplets"):
+            res["tuplets"] = [
+                {"instrument": _inst_name(t.instrument_id), "voice_stream": t.voice_stream_id,
+                 "where": self.where(t.position), "position": str(t.position),
+                 "duration": str(t.duration), "ratio": "%d:%d" % (t.num, t.den)}
+                for t in self.tuplets(instrument_id) if _in_range(t.position)
+            ]
         return res
 
     def summary(self):
         b = self.bars
+        rep = self.repeats()
         return {
             "file": self.path,
             "flow_index": self.flow_index,
@@ -729,4 +1092,9 @@ class Project:
                 {"bar": self.bar_at(t.position).label, "kind": t.kind, "text": t.text, "bpm": t.bpm, "beat_unit": t.beat_unit}
                 for t in self.tempos()
             ],
+            "repeat_markers": [
+                {"bar": self.bar_at(m.position).label, "kind": m.kind}
+                for m in rep["markers"]
+            ],
+            "repeat_barlines": len(rep["barlines"]),
         }

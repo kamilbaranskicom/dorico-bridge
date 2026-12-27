@@ -5,6 +5,16 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Extended `dorico-bridge markings` (and `list_markings`): now reads `CombinedDynamicDefinition` (`fp`, `ffp`),
+  `ForceDynamicDefinition` (`sfz`, `sffz`, `rfz`, `fz`), linked dynamic flags (`DYN-3`), repeat markers,
+  repeat endings and barlines (`REP-1`), fermatas/breath marks/caesuras (`PAUSE-1`), octave lines (`OTT-1`),
+  playing techniques (`PT-1`), pedal lines (`PED-1`), and tuplets (`NOTE-4`).
+- New `dorico-bridge audit PROJECT` (and MCP tool `audit_score`): read-only score consistency audit checking
+  repeat jumps/markers, missing or unlinked dynamics, instrument ranges (annotated with active ottava lines),
+  lyric issues, and dangling user library references. Tuned before merging (27.12.2026): one dynamics warning per
+  instrument name (a player with dynamics on any of its instruments counts as covered); a user-library entity used
+  directly (a layout's page set, a playback template) is a warning, ids named only inside other library definitions
+  (kit maps, score orders) are one info line per kind; kit names with line breaks print on one line.
 - `dorico-bridge dorico status|snapshot|install|verify|rollback` and MCP `dorico_app_*`: update Dorico without losing a
   working setup (a copy of the settings and the application first, Steinberg's installer, a check that Dorico starts
   and answers, and a way back). Never downloads installers, never handles the administrator password.

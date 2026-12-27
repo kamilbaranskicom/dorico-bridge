@@ -63,6 +63,7 @@ verified way; check the result as the verb says.
 | Id | Layer | Status | Tested | What |
 |---|---|---|---|---|
 | `file.apply` | file | implemented | 6.2.40 | Bring a project to a planned state (marks, breaks, layout/engraving/notation options, page size, Project Info, chord settings): only what differs, saved as the next version and read back; what still differs is reported (and sent to the problem list) |
+| `file.audit` | file | implemented | 6.1.10-6.2.40 | Read-only score consistency audit: repeat structure, dynamics coverage (missing/unlinked/tutti gaps), ranges with ottavas, lyrics, and dangling user library references |
 | `file.barlines.set` | file | verified | 6.2.40 | Barline type at the start of a displayed bar (double, thick, final, repeat...): reuses the bar's division or copies the element in force with a hidden time signature |
 | `file.bars` | file | verified | 6.2.31-6.2.40 | Displayed bar labels incl. bar-number changes and subordinate numbers (0a) |
 | `file.breaks.add` | file | verified | 6.2.31-6.2.40 | System/frame breaks at displayed bars in one layout (incl. wait_for_next / kWaitForSystemBreak) |
@@ -84,7 +85,7 @@ verified way; check the result as the verb says.
 | `file.lyrics.hyphenation_style` | file | implemented | 6.2.40 | Language-dependent division of sung words: divisions wrong in the language; optionally a stricter convention as suggestions (pl: divide after a vowel) |
 | `file.lyrics.move_delete` | file | verified | 6.2.40 | Move a syllable to a position or to the next note; delete a syllable |
 | `file.lyrics.orphans` | file | verified | 6.2.40 | Syllables that print but belong to no note (no note of their instrument starts under them) |
-| `file.markings` | file | implemented | 6.1.10-6.2.40 | Key signatures, tempos, dynamics, slurs, clefs, voices and note articulations across flows |
+| `file.markings` | file | implemented | 6.1.10-6.2.40 | Key signatures, tempos, dynamics (incl. combined/force/linked), slurs, clefs, repeats, pauses, ottavas, playing techniques, pedals, tuplets, voices and note articulations across flows |
 | `file.notes` | file | verified | 6.2.31-6.2.40 | Notes of an instrument with displayed bar:beat positions (concert pitch) and velocity overrides |
 | `file.notes.shift_octave` | file | implemented | 6.2.40 | Move an instrument's notes by octaves in a bar range (optionally only out-of-range notes) |
 | `file.notes.velocity` | file | verified | 6.2.40 | Read, set or clear per-note MIDI playback velocity overrides (1..127) |

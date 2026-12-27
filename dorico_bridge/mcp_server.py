@@ -21,7 +21,7 @@ except ImportError:                     # mcp 1.x
     from mcp.server.fastmcp import FastMCP as _Server
 
 from .model import Project, pitch_name
-from . import ranges as _ranges, edit as _edit
+from . import ranges as _ranges, edit as _edit, audit as _audit
 
 mcp = _Server("dorico-bridge")
 _cache = {}
@@ -80,7 +80,7 @@ def list_notes(path: str, instrument: str, first_bar: str = "", last_bar: str = 
 @mcp.tool()
 def list_markings(path: str, kind: str = "all", instrument: str = "", first_bar: str = "", last_bar: str = "",
                   flow: int = 1) -> str:
-    """Musical markings (key_signatures, tempos, dynamics, slurs, clefs) in one flow; kind: all|dynamics|slurs|tempos|keys|clefs."""
+    """Musical markings in one flow; kind: all|dynamics|slurs|tempos|keys|clefs|repeats|pauses|ottavas|techniques|pedals|tuplets."""
     p = _project(path, flow_index=flow - 1)
     iid = _inst(p, instrument).id if instrument else None
     lo = _edit.bar_position(p, first_bar) if first_bar else None
@@ -89,6 +89,13 @@ def list_markings(path: str, kind: str = "all", instrument: str = "", first_bar:
         b = next(x for x in p.bars if x.label == str(last_bar))
         hi = b.start + b.length
     return json.dumps(p.markings(kind=kind, instrument_id=iid, first_pos=lo, last_pos=hi), ensure_ascii=False)
+
+
+@mcp.tool()
+def audit_score(path: str, flow: int = 1, include_ranges: bool = True, include_lyrics: bool = True) -> str:
+    """Read-only musical & engraving consistency audit (repeat structure, dynamics coverage, ranges with ottavas, lyrics, user library references)."""
+    p = _project(path, flow_index=flow - 1)
+    return json.dumps(_audit.audit_score(p, include_ranges=include_ranges, include_lyrics=include_lyrics), ensure_ascii=False)
 
 
 @mcp.tool()

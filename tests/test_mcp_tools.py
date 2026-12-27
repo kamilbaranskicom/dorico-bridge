@@ -39,6 +39,15 @@ class McpTools(unittest.TestCase):
                 ok = p.annotation in simple or str(p.annotation).startswith(("list[", "dict["))
                 self.assertTrue(ok, "%s(%s: %s)" % (name, p.name, p.annotation))
 
+    def test_docs_list_every_tool(self):
+        import os
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        sys.path.insert(0, os.path.join(root, "tools"))
+        import mcp_tools_doc
+        with open(os.path.join(root, "docs", "mcp-tools.md"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), mcp_tools_doc.markdown(),
+                             "docs/mcp-tools.md is out of date: python3 tools/mcp_tools_doc.py > docs/mcp-tools.md")
+
 
 if __name__ == "__main__":
     unittest.main()

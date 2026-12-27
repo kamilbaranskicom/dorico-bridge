@@ -444,8 +444,13 @@ local function runDashboardCli(args, label)
   env.PYTHONPATH = (c.labpath and (c.labpath .. ":") or "") .. c.pythonpath
   env.PATH = c.path or env.PATH
   env.PYTHONUNBUFFERED = "1"
+  -- the dashboard is a dorico-lab command (moved out of dorico-bridge): without "labpath" there is nothing to run
+  if not c.labpath then
+    hs.alert.show("dorico-bridge: the dashboard needs dorico-lab (\"labpath\" in discover.json)", 3)
+    return false
+  end
   if label then hs.alert.show("dorico-bridge: " .. label .. "...", 2) end
-  local fullArgs = { "-m", c.labpath and "dorico_lab.cli" or "dorico_bridge.cli", "dashboard" }
+  local fullArgs = { "-m", "dorico_lab.cli", "dashboard" }
   for _, a in ipairs(args) do fullArgs[#fullArgs + 1] = a end
   local t = hs.task.new(c.python, function(code, stdOut, stdErr)
     dashCmdTask = nil
@@ -753,7 +758,7 @@ local function pollDashboard()
   local www = dashWww()
   if not www then return end
   local c = dConf()
-  if not (c.python and c.pythonpath) then return end
+  if not (c.python and c.pythonpath and c.labpath) then return end   -- the dashboard is part of dorico-lab
 
   local req = www .. "/requests/" .. dashHost .. ".req"
   if hs.fs.attributes(req) then
@@ -767,7 +772,7 @@ local function pollDashboard()
       if code ~= 0 then print("dorico-bridge dashboard screenshot failed (" .. tostring(code) .. "): " .. tostring(err)) end
       dashTask, dashBusy = nil, false
     end, {
-      "-m", c.labpath and "dorico_lab.cli" or "dorico_bridge.cli", "dashboard", "screenshot", "--www", www
+      "-m", "dorico_lab.cli", "dashboard", "screenshot", "--www", www
     })
     if t then
       t:setEnvironment(env)
@@ -1319,6 +1324,9 @@ show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
 -- scrolls of the tests) and by dialogwatch carry their process id and are skipped; hardware events and remote
 -- control (Screen Sharing) count. ~/.dorico-bridge/user-input.json, written at most once a second; dorico-bridge
 -- announce.py reads it for every step of a queue job.
+-- Only on a test computer: when discover.json has "labpath" (the dorico-lab test queue runs here) and does not say
+-- "user_input": false. It stores only kinds and counts of events (mouse, click, scroll, key) and the name of the
+-- process that posted them, never which keys or where; nothing leaves the computer. Elsewhere it is off.
 local USER_INPUT_PATH = bridgeHome .. "/user-input.json"
 DORICO_BRIDGE_UI = DORICO_BRIDGE_UI or { bursts = {}, dirty = false, names = {} }
 local UI = DORICO_BRIDGE_UI
@@ -1364,11 +1372,15 @@ local function uiFlush()
     USER_INPUT_PATH, false, true)
 end
 if UI.tap then UI.tap:stop() end
+if UI.timer then UI.timer:stop() end
+UI.tap, UI.timer = nil, nil
+local uiConf = dConf()
+if uiConf.labpath and uiConf.user_input ~= false then
 UI.tap = hs.eventtap.new({ UI_T.mouseMoved, UI_T.leftMouseDragged, UI_T.rightMouseDragged, UI_T.leftMouseDown,
   UI_T.rightMouseDown, UI_T.otherMouseDown, UI_T.scrollWheel, UI_T.keyDown, UI_T.flagsChanged },
   function(e) pcall(uiEvent, e); return false end)
 UI.tap:start()
-if UI.timer then UI.timer:stop() end
 UI.timer = hs.timer.doEvery(1, function() pcall(uiFlush) end)
+end
 
 write("_bridge", "runner loaded " .. os.date("%Y-%m-%d %H:%M:%S") .. " accessibility=" .. tostring(hs.accessibilityState()) .. "\n")

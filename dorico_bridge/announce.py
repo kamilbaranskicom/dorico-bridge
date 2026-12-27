@@ -66,7 +66,8 @@ def declared(d=None):
     d = _read() if d is None else d
     if d.get("pid") == os.getpid():
         return True
-    # the queue's own line ("queue job <id>", written by jobs.py) does not declare the test it starts
+    # the queue's own line ("queue job <id>", written by jobs.py) does not declare the test it starts; a script job
+    # whose queue entry says what it tests is written as "script job <id>" and counts as the parent's declaration
     return d.get("pid") == os.getppid() and not str(d.get("job") or "").startswith("queue job ")
 
 

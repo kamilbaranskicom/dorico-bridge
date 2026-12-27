@@ -5,6 +5,15 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `dorico-bridge dorico status|snapshot|install|verify|rollback` and MCP `dorico_app_*`: update Dorico without losing a
+  working setup (a copy of the settings and the application first, Steinberg's installer, a check that Dorico starts
+  and answers, and a way back). Never downloads installers, never handles the administrator password.
+- Hammerspoon: the dashboard watcher is started without hanging Hammerspoon (the shell kept the read pipe open).
+- Hammerspoon: input recording (kinds and counts of mouse/keyboard events, to mark disturbed test steps) runs only
+  where a test queue runs (`labpath` in discover.json) and can be turned off with `"user_input": false`; the
+  dashboard commands are not offered without dorico-lab.
+- `docs/mcp-tools.md`: every MCP tool with its parameters, generated (`tools/mcp_tools_doc.py`) and checked by a test.
+- README: the file format is an unofficial description of an undocumented format that may change in any release.
 - Layout Options set live for a part went to the full score: the id was sent as `list: {int: N}`, which Dorico answers
   with kOK and applies to layout 0. It is sent as a plain id now, and several ids can be given (KNOWLEDGE LIVE-38).
 - `options_api.trial_values` failed with a NameError (`SKIPPED_PATHS` was missing); `customPlayerOrder`, which crashes
@@ -34,7 +43,7 @@ a minor version may change command-line options or MCP tool arguments.
   lists matching findings from KNOWLEDGE.md, and query words the bridge knows nothing about ("the trumpet part")
   no longer hide a match ("transponuj partię trąbki" finds `transpose.score`). More Polish intents.
 - Plugins: a plugin file called `dorico_bridge_plugin.py` is reported under the name of its folder
-  (`plugin:koledy-pipeline`), so several repositories' plugins can be told apart in `caps` and `find`.
+  (`plugin:<repository>`), so several repositories' plugins can be told apart in `caps` and `find`.
 - `dorico_bridge.modes`: which Remote Control commands work only in Write or only in Engrave mode (`required_mode(cmd)`, `switch_command(cmd, current)`), measured on Dorico 6.2 (KNOWLEDGE LIVE-42); `docs/command-modes-6.2.md`, and a Mode column in `sweep.commands_doc`.
 - Runner: you can step in while a job works. Bring another app to the front and the job waits (menu bar 🎼💤) before
   its next keystroke, click or activation of Dorico, so nothing is typed into your app; it goes on when Dorico is in

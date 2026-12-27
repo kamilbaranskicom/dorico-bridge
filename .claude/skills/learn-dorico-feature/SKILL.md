@@ -46,7 +46,8 @@ with parameters; dialog commands without — LIVE-2) and every changed path in t
 
 - Format finding → new property in dorico-file-format/SPEC.md (status **Hypothesis**, Dorico version,
   verification method, fixture), plus a check in `experiments/run.py` (skill `add-format-property` there).
-- Behaviour finding (something surprising about Dorico) → row in KNOWLEDGE.md (`LIVE-n`, Observed).
+- Behaviour finding (something surprising about Dorico) → row in KNOWLEDGE.md (`LIVE-n`, Observed, with the
+  Dorico version: the log and the file may change in any release).
 - Repeat once on another file. Same result → Observed. Predict a change, make it with the tool, Dorico
   shows exactly that → Confirmed.
 

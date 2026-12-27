@@ -799,9 +799,13 @@ local function ensureWatcher()
   if not www then return end
   local out = hs.execute("/usr/bin/pgrep -f 'dorico_lab.cli dashboard watch'")
   if out and out:match("%d") then return end
-  -- sq, not %q: Lua's %q leaves $ and ` to the shell
-  local cmd = string.format("cd %s && PYTHONPATH=%s PATH=%s PYTHONUNBUFFERED=1 nohup %s -m dorico_lab.cli dashboard watch "
-    .. "--www %s >> %s 2>&1 < /dev/null &", sq(c.labpath), sq(c.labpath .. ":" .. c.pythonpath),
+  -- sq, not %q: Lua's %q leaves $ and ` to the shell.
+  -- hs.execute outside a job is io.popen + read to EOF on the main thread. With "cd X && nohup ... &" the "&" puts the
+  -- whole list in a subshell that keeps the popen pipe as its stdout while it waits for Python, so the read never
+  -- ends and Hammerspoon hangs (Mac #2, 27.12.2026). The group "( ... ) > /dev/null 2>&1 < /dev/null &" gives the
+  -- subshell no handle on the pipe, so the read returns at once.
+  local cmd = string.format("( cd %s && PYTHONPATH=%s PATH=%s PYTHONUNBUFFERED=1 exec nohup %s -m dorico_lab.cli dashboard watch "
+    .. "--www %s >> %s 2>&1 ) > /dev/null 2>&1 < /dev/null &", sq(c.labpath), sq(c.labpath .. ":" .. c.pythonpath),
     sq(c.path or os.getenv("PATH") or "/usr/bin:/bin"), sq(c.python), sq(www), sq(dDir .. "/dashboard-watch.log"))
   hs.execute(cmd)
   print(os.date("%H:%M:%S") .. " dorico-bridge: started dorico-lab dashboard watch (test queue, updater)")

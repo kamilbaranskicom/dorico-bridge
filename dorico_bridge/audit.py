@@ -29,7 +29,8 @@ def _inst_label(project, iid):
     ins = project.instruments.get(iid)
     if ins is None:
         return iid
-    return ins.player_name or ins.name or iid
+    # a kit's name can hold line breaks ("Percussion\nTriangle\n..."): one line in a report
+    return " / ".join(x.strip() for x in (ins.player_name or ins.name or iid).splitlines() if x.strip())
 
 
 def _audit_repeats(project):
@@ -85,13 +86,23 @@ def _audit_dynamics(project):
     for n in notes:
         onsets_by_pos[n.position].add(n.instrument_id)
 
+    # One warning per name, not per instrument: a player's other instruments (a kit, a doubling) count as covered
+    # when the player has dynamics anywhere, and several players with the same name are reported together.
+    player_has_dyn = {ins.player_id for i, ins in project.instruments.items() if dyn_by_inst[i]}
+    uncovered = collections.defaultdict(lambda: [0, 0])          # label -> [notes, instruments]
     for iid, ins in project.instruments.items():
-        if not ins.unpitched and note_counts[iid] > 0 and dyn_by_inst[iid] == 0:
-            issues.append(_issue(
-                "warning", "dynamics_coverage", "", _inst_label(project, iid),
-                "Instrument plays %d note(s) with no dynamic markings in the flow" % note_counts[iid],
-                note_count=note_counts[iid],
-            ))
+        if ins.unpitched or note_counts[iid] == 0 or dyn_by_inst[iid] or ins.player_id in player_has_dyn:
+            continue
+        u = uncovered[_inst_label(project, iid)]
+        u[0] += note_counts[iid]
+        u[1] += 1
+    for label, (count, n_inst) in sorted(uncovered.items()):
+        issues.append(_issue(
+            "warning", "dynamics_coverage", "", label,
+            "%s %d note(s) with no dynamic markings in the flow" % (
+                "Instrument plays" if n_inst == 1 else "%d instruments of this name play" % n_inst, count),
+            note_count=count, instruments=n_inst,
+        ))
 
     # Simultaneous dynamics at the same position: unlinked identical markings & tutti gaps
     at_pos = collections.defaultdict(list)
@@ -174,17 +185,32 @@ def _audit_lyrics(project):
 
 
 def _audit_library_refs(project):
-    by_id = collections.defaultdict(list)
+    """User-library entities the project names but does not store. Used directly (a layout's page set, an
+    endpoint) -> a warning per id: Dorico falls back to a default. Named inside other library definitions (drum kit
+    maps, kit definitions, score orders, instrument families) -> one info line per kind of definition: harmless
+    while nothing in the music uses them. score.dtn and scorelibrary.dtn hold the same definitions; count once."""
+    direct, inside = collections.defaultdict(set), collections.defaultdict(set)
     for ref in entities.check_references(project.path):
-        by_id[ref["id"]].append(ref)
+        owner = ref["owner"] or ""
+        if owner:
+            inside[owner.split(".")[0]].add((ref["id"], ref["attribute"]))
+        else:
+            direct[ref["id"]].add((ref["member"], ref["attribute"]))
     issues = []
-    for eid, refs in sorted(by_id.items()):
-        first = refs[0]
-        owners = sorted({r["owner"] or r["attribute"] for r in refs})
+    for eid, where in sorted(direct.items()):
+        attrs = sorted({a for _, a in where})
         issues.append(_issue(
-            "warning", "library_references", first["member"], ", ".join(owners[:3]),
-            "Dangling user library reference %r (%d occurrence(s))" % (eid, len(refs)),
-            id=eid, count=len(refs), owners=owners,
+            "warning", "library_references", sorted({m for m, _ in where})[0], ", ".join(attrs),
+            "Dangling user library reference %r (%s): Dorico uses its default instead" % (eid, ", ".join(attrs)),
+            id=eid, attributes=attrs,
+        ))
+    for kind, refs in sorted(inside.items()):
+        ids = sorted({i for i, _ in refs})
+        issues.append(_issue(
+            "info", "library_references", "", kind,
+            "%d user-library id(s) named inside %s definitions but not stored, e.g. %s (harmless unless used)"
+            % (len(ids), kind, ids[0]),
+            ids=ids[:20], count=len(ids),
         ))
     return issues
 

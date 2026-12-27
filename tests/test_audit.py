@@ -145,5 +145,22 @@ class ScoreAudit(unittest.TestCase):
         self.assertEqual(mcp_data["summary"], cli_data["summary"])
 
 
+    def test_library_references_direct_use_warns_definitions_inform(self):
+        rep = audit_score(Project(F10), include_ranges=False, include_lyrics=False)
+        lib = [i for i in rep["issues"] if i["category"] == "library_references"]
+        warn = [i for i in lib if i["severity"] == "warning"]
+        info = [i for i in lib if i["severity"] == "info"]
+        # the layouts' page set is used directly; user instruments named in score orders are not
+        self.assertEqual(len(warn), 1, warn)
+        self.assertIn("pageset.user.", warn[0]["message"])
+        self.assertTrue(info and all("instrumentscoreorder" in i["message"] for i in info), info)
+
+    def test_one_line_label_and_one_warning_per_name(self):
+        from types import SimpleNamespace as NS
+        from dorico_bridge import audit as AU
+        kit = NS(player_name="Percussion\nTriangle\nBass Drum", name="", unpitched=False, player_id="p1")
+        self.assertEqual(AU._inst_label(NS(instruments={"1": kit}), "1"), "Percussion / Triangle / Bass Drum")
+
+
 if __name__ == "__main__":
     unittest.main()

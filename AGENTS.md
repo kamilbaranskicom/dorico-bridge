@@ -18,7 +18,9 @@ in `KNOWLEDGE.md` (ids `LIVE-n`). Read both before changing anything that touche
 - Do not type into Dorico unless focus is confirmed in a dialog field: in a score, keys are shortcuts
   (space = play). Use menu items, dialog controls (AXIdentifier) and commands.
 - An action counts as done only when its command appears in Dorico's log, and a result only when the
-  saved file shows it (see LIVE-15).
+  saved file shows it (see LIVE-15). Neither the log nor the file format is a stable interface of Dorico: name
+  the Dorico version with every finding, and where the Remote Control API can read the result (`getoptions`,
+  `getlayouts`, `getflows`, the `selectionchanged` notification), read it there as well.
 - Status words mean the same everywhere: Confirmed (controlled experiment), Observed, Hypothesis; plus
   verified / implemented / recipe / learned for capabilities (`dorico_bridge/catalog.py`).
 
@@ -37,7 +39,14 @@ in `KNOWLEDGE.md` (ids `LIVE-n`). Read both before changing anything that touche
 | `dorico_bridge/knowledge.py` | learned menus/commands/dialogs/notes (JSON, `~/.dorico-bridge/knowledge`) |
 | `dorico_bridge/lyrics.py` | lyrics: read, compare, typos, orphans, move/delete, language rules (`HYPHENATION_RULES`) |
 | `dorico_bridge/contribute.py` | checks before sharing; branch, commit, push (fork), pull request |
-| `dorico_bridge/mcp_server.py`, `cli.py` | the two front ends; keep them in step |
+| `dorico_bridge/verbs.py`, `find.py` | verbs (one name per task, offline and live ways, check); `find` answers with them |
+| `dorico_bridge/apply.py` | plans: bring a project to a described state, then check it |
+| `dorico_bridge/options_api.py` | option values and SetOptions syntax through the Remote Control API |
+| `dorico_bridge/experiments.py`, `discover.py` | live experiments (Observed -> Confirmed), agent-written checks in a sandbox |
+| `dorico_bridge/announce.py`, `ready.py` | test-queue gate ("say what you test"), Ready for testing |
+| `dorico_bridge/dorico_app.py` | updating Dorico: snapshot, install, verify, rollback |
+| `hammerspoon/runner.lua` | the Hammerspoon side: job runner, menu bar, strips, watcher of a test queue |
+| `dorico_bridge/mcp_server.py`, `cli.py` | the two front ends; keep them in step (`docs/mcp-tools.md` is generated) |
 | `tests/` | unit tests without Dorico (`python3 -m unittest discover -s tests`) |
 
 ## Common tasks
@@ -53,7 +62,11 @@ in `KNOWLEDGE.md` (ids `LIVE-n`). Read both before changing anything that touche
 - Teach the bridge a new Dorico feature → skill `learn-dorico-feature`.
 - Share what was learned → skill `contribute`. After every `learn end`, and when a new capability or
   property works, invite the user visibly to share it (see Rules for changes); send only after their yes.
-- After changing Lua: Hammerspoon loads `doricobridge.lua` fresh for every job; no reload needed.
+- After changing Lua: Hammerspoon loads `doricobridge.lua` fresh for every job; no reload needed. A change in
+  `runner.lua` needs a reload (menu *Reload Config*, or `<bridge folder>/_reload.req` between jobs).
+- A new Dorico version on a computer → `dorico-bridge dorico snapshot`, `install`, `verify --launch` (MCP
+  `dorico_app_*`; install and rollback only after the user's yes), then `learn_command_names` and, in
+  dorico-file-format, skill `check-dorico-version`. One computer at a time; on a failed check, `rollback`.
 - Test file-layer changes on a copy, then open the result in Dorico and check `application.log` and a PDF.
 
 ## Procedures
@@ -73,6 +86,8 @@ skill support should read the matching file before such a task.
 - **Invitations to share** must be seen: after a finding, end the reply with a short block of its own (a
   bold line or small heading) that says what would be shared, that sharing is optional, and how (`contribute`).
   Once per finding, not in every reply; nothing is sent without the user's yes.
+- **Test queues** (computers with `labpath` in discover.json): a queue job must say what it tests before the
+  bridge lets it reach Dorico (`announce.py`); never work around a refusal.
 - **Tests that need fixtures** read them from a dorico-file-format checkout next to this one (GitHub clones
   it), so they run on every pull request; do not make them skip silently.
 - **Sharing Dorico with other agents.** Several agents may work at once (one reviewing pull requests, another

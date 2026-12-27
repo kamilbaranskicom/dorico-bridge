@@ -29,15 +29,15 @@ class CommandText(unittest.TestCase):
 
 class NeverCloseTheUsersProject(unittest.TestCase):
     def test_close_all_closes_only_work_copies(self):
-        hs = FakeHS(["Nie bylo miejsca_k06", "exp-20261210-191500-bench-abc123", "mac1.local-F08-chords"])
+        hs = FakeHS(["Song A_k06", "exp-20261210-191500-bench-abc123", "mac1.local-F08-chords"])
         hs.close_all(discard=True)
         self.assertIn('"exp-20261210-191500-bench-abc123"', hs.sent[0])
         self.assertIn('"mac1.local-F08-chords"', hs.sent[0])
         self.assertNotIn("Nie bylo", hs.sent[0])
-        self.assertEqual(hs.user_projects(), ["Nie bylo miejsca_k06"])
+        self.assertEqual(hs.user_projects(), ["Song A_k06"])
 
     def test_nothing_to_close(self):
-        hs = FakeHS(["Nie bylo miejsca_k06"])
+        hs = FakeHS(["Song A_k06"])
         self.assertEqual(hs.close_all(discard=True), (True, "closed"))
         self.assertEqual(hs.sent, [])
 
@@ -68,7 +68,7 @@ class OpenProjectsGuard(unittest.TestCase):
     def test_work_copy_names(self):
         for n in ("exp-20261212-1-x", "atlas-chords", "mac2-F08-chords", "host-A3-chords", "F01-basic"):
             self.assertTrue(live.WORK_COPY.search(n), n)
-        for n in ("Koleda 12", "Untitled Project", "Survey A1", "FF01-x"):
+        for n in ("Song 12", "Untitled Project", "Survey A1", "FF01-x"):
             self.assertFalse(live.WORK_COPY.search(n), n)
 
     def test_tidy_returns_closed_names(self):

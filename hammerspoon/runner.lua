@@ -444,8 +444,13 @@ local function runDashboardCli(args, label)
   env.PYTHONPATH = (c.labpath and (c.labpath .. ":") or "") .. c.pythonpath
   env.PATH = c.path or env.PATH
   env.PYTHONUNBUFFERED = "1"
+  -- the dashboard is a dorico-lab command (moved out of dorico-bridge): without "labpath" there is nothing to run
+  if not c.labpath then
+    hs.alert.show("dorico-bridge: the dashboard needs dorico-lab (\"labpath\" in discover.json)", 3)
+    return false
+  end
   if label then hs.alert.show("dorico-bridge: " .. label .. "...", 2) end
-  local fullArgs = { "-m", c.labpath and "dorico_lab.cli" or "dorico_bridge.cli", "dashboard" }
+  local fullArgs = { "-m", "dorico_lab.cli", "dashboard" }
   for _, a in ipairs(args) do fullArgs[#fullArgs + 1] = a end
   local t = hs.task.new(c.python, function(code, stdOut, stdErr)
     dashCmdTask = nil
@@ -753,7 +758,7 @@ local function pollDashboard()
   local www = dashWww()
   if not www then return end
   local c = dConf()
-  if not (c.python and c.pythonpath) then return end
+  if not (c.python and c.pythonpath and c.labpath) then return end   -- the dashboard is part of dorico-lab
 
   local req = www .. "/requests/" .. dashHost .. ".req"
   if hs.fs.attributes(req) then
@@ -767,7 +772,7 @@ local function pollDashboard()
       if code ~= 0 then print("dorico-bridge dashboard screenshot failed (" .. tostring(code) .. "): " .. tostring(err)) end
       dashTask, dashBusy = nil, false
     end, {
-      "-m", c.labpath and "dorico_lab.cli" or "dorico_bridge.cli", "dashboard", "screenshot", "--www", www
+      "-m", "dorico_lab.cli", "dashboard", "screenshot", "--www", www
     })
     if t then
       t:setEnvironment(env)
@@ -799,9 +804,13 @@ local function ensureWatcher()
   if not www then return end
   local out = hs.execute("/usr/bin/pgrep -f 'dorico_lab.cli dashboard watch'")
   if out and out:match("%d") then return end
-  -- sq, not %q: Lua's %q leaves $ and ` to the shell
-  local cmd = string.format("cd %s && PYTHONPATH=%s PATH=%s PYTHONUNBUFFERED=1 nohup %s -m dorico_lab.cli dashboard watch "
-    .. "--www %s >> %s 2>&1 < /dev/null &", sq(c.labpath), sq(c.labpath .. ":" .. c.pythonpath),
+  -- sq, not %q: Lua's %q leaves $ and ` to the shell.
+  -- hs.execute outside a job is io.popen + read to EOF on the main thread. With "cd X && nohup ... &" the "&" puts the
+  -- whole list in a subshell that keeps the popen pipe as its stdout while it waits for Python, so the read never
+  -- ends and Hammerspoon hangs (Mac #2, 27.12.2026). The group "( ... ) > /dev/null 2>&1 < /dev/null &" gives the
+  -- subshell no handle on the pipe, so the read returns at once.
+  local cmd = string.format("( cd %s && PYTHONPATH=%s PATH=%s PYTHONUNBUFFERED=1 exec nohup %s -m dorico_lab.cli dashboard watch "
+    .. "--www %s >> %s 2>&1 ) > /dev/null 2>&1 < /dev/null &", sq(c.labpath), sq(c.labpath .. ":" .. c.pythonpath),
     sq(c.path or os.getenv("PATH") or "/usr/bin:/bin"), sq(c.python), sq(www), sq(dDir .. "/dashboard-watch.log"))
   hs.execute(cmd)
   print(os.date("%H:%M:%S") .. " dorico-bridge: started dorico-lab dashboard watch (test queue, updater)")
@@ -1174,6 +1183,13 @@ local function nowDraw(t, h)
   if has(t.why) then tail[#tail + 1] = t.why end
   if has(t.step) then tail[#tail + 1] = t.step end
   if has(t.job) then tail[#tail + 1] = t.job end
+  if has(t.job_id) and not (t.job or ""):find(t.job_id, 1, true) then tail[#tail + 1] = "job " .. t.job_id end
+  if has(t.disturbed) then table.insert(tail, 1, "⚠ " .. t.disturbed) end
+  if type(t.bridge) == "table" and (t.bridge.command or t.bridge.other) then
+    local ago = t.bridge.epoch and math.max(0, os.time() - t.bridge.epoch) or nil
+    tail[#tail + 1] = "bridge -> Dorico: " .. (t.bridge.command or t.bridge.other)
+      .. (ago and ("  (" .. ago .. " s ago, " .. tostring(t.bridge.n or "?") .. " sent)") or "")
+  end
   local why = table.concat(tail, "   ·   ")
   -- right corner first: it decides how wide the text on the left may be
   local okS, S = pcall(nowStats)
@@ -1269,12 +1285,17 @@ local function nowTick()
   if stale then
     local q = readJson(queueNowPath) or {}
     local mins = attr and math.floor((os.time() - attr.modification) / 60) or nil
-    local why = mins and ("no news from the test for " .. mins .. " min") or "the test says nothing about itself"
+    -- 14.12 (Kamil): the bridge, not the test, says what goes to Dorico (dorico_bridge/announce.py refreshes
+    -- now-testing.json with every command), so a stale file means nothing went to Dorico at all.
+    local cur = readJson(NOW_PATH) or {}
+    local last = type(cur.bridge) == "table" and (cur.bridge.command or cur.bridge.other) or nil
+    local why = mins and ("nothing sent to Dorico through the bridge for " .. mins .. " min"
+      .. (last and ("  (last: " .. last .. ")") or "")) or "the test has not said what it tests (the bridge refuses it)"
     local ok, ds = pcall(DB.dialogs)
     if ok and ds and ds[1] then
       why = "DORICO WAITS ON A DIALOG: " .. ds[1].text:sub(1, 160) .. " [" .. table.concat(ds[1].buttons, " / ") .. "]   ·   " .. why
     end
-    t = { what = q.title or "test running", why = why, job = q.id and ("queue job " .. q.id) or "" }
+    t = { what = q.title or cur.what or "test running", why = why, job = q.id and ("queue job " .. q.id) or "" }
   else
     t = readJson(NOW_PATH) or {}
   end
@@ -1296,4 +1317,70 @@ DORICO_BRIDGE_NOW_TIMER = hs.timer.doEvery(1, DORICO_BRIDGE_NOW_TICK)
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end
 DORICO_BRIDGE_TIMER = hs.timer.doEvery(1, tick)
 show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
+
+-- 14.12 (Kamil): mark the test steps during which the user touched the mouse or keyboard, so the computer can be
+-- used while tests run and the disturbed results are known. A passive event tap (it never blocks or changes an
+-- event) records bursts of input whose source is not a test: events posted by Hammerspoon itself (clicks, keys,
+-- scrolls of the tests) and by dialogwatch carry their process id and are skipped; hardware events and remote
+-- control (Screen Sharing) count. ~/.dorico-bridge/user-input.json, written at most once a second; dorico-bridge
+-- announce.py reads it for every step of a queue job.
+-- Only on a test computer: when discover.json has "labpath" (the dorico-lab test queue runs here) and does not say
+-- "user_input": false. It stores only kinds and counts of events (mouse, click, scroll, key) and the name of the
+-- process that posted them, never which keys or where; nothing leaves the computer. Elsewhere it is off.
+local USER_INPUT_PATH = bridgeHome .. "/user-input.json"
+DORICO_BRIDGE_UI = DORICO_BRIDGE_UI or { bursts = {}, dirty = false, names = {} }
+local UI = DORICO_BRIDGE_UI
+local uiOwnPid = hs.processInfo.processID
+local UI_T, UI_P = hs.eventtap.event.types, hs.eventtap.event.properties
+local UI_SYNTHETIC = { Hammerspoon = true, dialogwatch = true }
+local UI_KIND = { [UI_T.mouseMoved] = "mouse", [UI_T.leftMouseDragged] = "mouse", [UI_T.rightMouseDragged] = "mouse",
+  [UI_T.leftMouseDown] = "click", [UI_T.rightMouseDown] = "click", [UI_T.otherMouseDown] = "click",
+  [UI_T.scrollWheel] = "scroll", [UI_T.keyDown] = "key", [UI_T.flagsChanged] = "key" }
+local function uiSource(pid)
+  if not pid or pid == 0 then return "hardware" end
+  if UI.names[pid] == nil then
+    local out = hs.execute("/bin/ps -p " .. math.floor(pid) .. " -o comm= 2>/dev/null") or ""
+    UI.names[pid] = (out:gsub("%s+$", "")):match("([^/]+)$") or ("pid " .. pid)
+  end
+  return UI.names[pid]
+end
+local function uiEvent(e)
+  local ok, pid = pcall(function() return e:getProperty(UI_P.eventSourceUnixProcessID) end)
+  pid = ok and pid or 0
+  if pid == uiOwnPid then return end
+  local src = uiSource(pid)
+  if UI_SYNTHETIC[src] then return end
+  local kind = UI_KIND[e:getType()] or "other"
+  local now = hs.timer.secondsSinceEpoch()
+  local b = UI.bursts[#UI.bursts]
+  if not b or now - b.to > 3 then
+    b = { from = now, to = now, kinds = {}, src = src }
+    UI.bursts[#UI.bursts + 1] = b
+    while #UI.bursts > 300 do table.remove(UI.bursts, 1) end
+  end
+  b.to = now
+  b.kinds[kind] = (b.kinds[kind] or 0) + 1
+  if not (b.src or ""):find(src, 1, true) then b.src = (b.src or "") .. "," .. src end
+  UI.dirty = true
+end
+local function uiFlush()
+  if UI.tap and not UI.tap:isEnabled() then UI.tap:start() end     -- macOS disables a tap that was too slow once
+  if not UI.dirty then return end
+  UI.dirty = false
+  local last = UI.bursts[#UI.bursts]
+  hs.json.write({ updated = hs.timer.secondsSinceEpoch(), last = last and last.to or nil, bursts = UI.bursts },
+    USER_INPUT_PATH, false, true)
+end
+if UI.tap then UI.tap:stop() end
+if UI.timer then UI.timer:stop() end
+UI.tap, UI.timer = nil, nil
+local uiConf = dConf()
+if uiConf.labpath and uiConf.user_input ~= false then
+UI.tap = hs.eventtap.new({ UI_T.mouseMoved, UI_T.leftMouseDragged, UI_T.rightMouseDragged, UI_T.leftMouseDown,
+  UI_T.rightMouseDown, UI_T.otherMouseDown, UI_T.scrollWheel, UI_T.keyDown, UI_T.flagsChanged },
+  function(e) pcall(uiEvent, e); return false end)
+UI.tap:start()
+UI.timer = hs.timer.doEvery(1, function() pcall(uiFlush) end)
+end
+
 write("_bridge", "runner loaded " .. os.date("%Y-%m-%d %H:%M:%S") .. " accessibility=" .. tostring(hs.accessibilityState()) .. "\n")

@@ -5,6 +5,8 @@ dorico-bridge command line.
     dorico-bridge setup [--check] [--mcp DIR]     what is ready / missing; creates folders and the Hammerspoon hook
     dorico-bridge update [--check]                newer version from GitHub
     dorico-bridge ready [on|off|status]           "Ready for testing": may a test queue use Dorico here now?
+    dorico-bridge dorico status|snapshot|install INSTALLER|verify|rollback [SNAPSHOT]
+                                                  update Dorico safely: copy, install, check, roll back
 
   File (no Dorico needed):
     dorico-bridge info     PROJECT [--flow N] [--json]
@@ -206,6 +208,15 @@ def main(argv=None):
     s = sub.add_parser("ready", description="Ready for testing: may automated runs (a test queue) use Dorico on "
                        "this computer now? Also in the Hammerspoon menu.")
     s.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
+    s = sub.add_parser("dorico", description="Update Dorico on this computer without losing a working setup: "
+                       "snapshot (settings and the application) -> install (Steinberg's installer file) -> verify "
+                       "(version, signature, settings; --launch: Dorico starts and answers) -> rollback if needed.")
+    s.add_argument("action", choices=["status", "snapshot", "install", "verify", "rollback", "list"])
+    s.add_argument("target", nargs="?", help="install: the installer (.dmg/.pkg/.exe/.msi); rollback/verify: a snapshot id")
+    s.add_argument("--yes", action="store_true", help="install/rollback: really do it")
+    s.add_argument("--no-app", action="store_true", help="snapshot/install: keep only the settings, not a copy of the application")
+    s.add_argument("--launch", action="store_true", help="verify: start Dorico and wait until it answers the Remote Control API")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("anonymize"); s.add_argument("src"); s.add_argument("dst"); s.add_argument("--title", default="Untitled Project")
     s = sub.add_parser("private-terms"); s.add_argument("action", choices=["add", "list", "path"]); s.add_argument("projects", nargs="*")
     s = sub.add_parser("entities", description="Library entities: list, what they need, copy between projects, "
@@ -683,6 +694,29 @@ def main(argv=None):
                              agent_instructions=a.agent_instructions, made_with=a.made_with)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else C.format_report(r))
         sys.exit(0 if r["ok"] else 1)
+    elif a.cmd == "dorico":
+        from . import dorico_app as DA
+        try:
+            if a.action == "status":
+                out = DA.status()
+            elif a.action == "list":
+                out = DA.snapshots()
+            elif a.action == "snapshot":
+                out = DA.snapshot(with_app=not a.no_app)
+            elif a.action == "install":
+                if not a.target:
+                    raise DA.AppError("install needs the installer file")
+                out = DA.install(a.target, confirm=a.yes, with_app=not a.no_app)
+            elif a.action == "verify":
+                out = DA.verify(launch=a.launch, snapshot_id=a.target)
+            else:
+                out = DA.rollback(a.target, confirm=a.yes)
+        except DA.AppError as e:
+            print("refused: %s" % e, file=sys.stderr)
+            return 2
+        print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+        if isinstance(out, dict) and out.get("ok") is False:
+            return 1
     elif a.cmd == "ready":
         from . import discover as D
         from . import ready as R

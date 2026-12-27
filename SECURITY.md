@@ -14,6 +14,14 @@
   mistakes. Without a sandbox (Windows, Linux without bubblewrap) such code is not run; `DORICO_BRIDGE_UNSANDBOXED=1`
   overrides that, for code you wrote or checked yourself only. `dorico-bridge discover sandbox` shows what this
   computer has.
+- **Input recording on test computers only.** With `labpath` set in `~/.dorico-bridge/discover.json` (a test
+  queue runs on that Mac), the Hammerspoon runner records kinds and counts of mouse and keyboard events with the
+  name of the process that sent them in `~/.dorico-bridge/user-input.json`, to mark test steps you disturbed. It
+  never records which keys or where, and nothing leaves the computer. Without `labpath`, or with
+  `"user_input": false`, it is off.
+- **Updating Dorico** (`dorico-bridge dorico …`) copies the application and Dorico's settings before it installs
+  anything, and installs only an installer file you name. On macOS the installer asks for an administrator
+  password itself; the bridge never stores or types it.
 - **Agents act with your permissions.** An AI assistant connected through the MCP server can open, edit and
   export projects. File edits always go to new files and live work happens on copies, but review what an
   agent proposes before you let it run long tasks unattended.

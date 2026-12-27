@@ -27,6 +27,11 @@ import time
 import uuid
 import re
 
+try:
+    from . import announce
+except ImportError:          # live.py loaded as a top-level module
+    import announce  # noqa
+
 # ------------------------------------------------------------------ Remote Control API
 
 
@@ -163,6 +168,8 @@ class RemoteControl:
     def request(self, message, **fields):
         """Send a request ('getstatus', 'getappinfo', 'getcommands', 'getflows', 'getlayouts', ...) and return the reply.
         For a command, only a message "response" is its reply: anything else Dorico pushes is kept aside."""
+        announce.gate("command" if message == "command" else "request",
+                      fields.get("command") if message == "command" else message)
         self._send(dict(message=message, **fields))
         partial = 0
         while True:
@@ -343,6 +350,8 @@ class Hammerspoon:
         the runner does one job at a time, so a long one makes the reserving agent wait."""
         if self.state() == "paused":
             return False, "PAUSED: the user paused the bridge in the menu bar; nothing was sent to Dorico"
+        announce.gate("lua", next((x.strip() for x in str(lua_body).splitlines()
+                                   if x.strip() and not x.strip().startswith(("--", "local DB"))), ""))
         l = self.lease()
         if dorico and l and l["owner"] != self.owner:
             return False, busy_message(l)
@@ -717,6 +726,9 @@ class Hammerspoon:
         Returns the list of responses. First use: Dorico shows "Allow" once. On the Mac with Dorico the
         connection is direct (see direct()).
         """
+        cmds = [r.get("command") for r in requests if isinstance(r, dict) and r.get("command")]
+        announce.gate("command" if cmds else "request",
+                      " ; ".join(cmds) if cmds else " ; ".join(str((r or {}).get("message")) for r in requests))
         if self.direct():
             try:
                 return self._rc_direct(requests, timeout=min(timeout, 60))

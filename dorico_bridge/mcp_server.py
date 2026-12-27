@@ -987,6 +987,46 @@ def run_recipe(name: str, path: str = "", out_path: str = "", params_json: str =
     return json.dumps(REC.run_recipe(name, path=path or None, out_path=out_path or None, params=params, hs=hs), ensure_ascii=False)
 
 
+# ------------------------------------------------------------------ the Dorico installation (updates)
+
+def _app(call):
+    from . import dorico_app as DA
+    try:
+        return json.dumps(call(DA), ensure_ascii=False, default=str)
+    except DA.AppError as e:
+        return json.dumps({"refused": str(e)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def dorico_app_status() -> str:
+    """The Dorico installation on the computer that runs the bridge: versions and builds, is Dorico running, settings folders, snapshots, the last known good version, Ready for testing. Start here before an update."""
+    return _app(lambda DA: DA.status())
+
+
+@mcp.tool()
+def dorico_app_snapshot(with_app: bool = True) -> str:
+    """Copy Dorico's settings (preferences, key commands, user library) and, by default, the application itself, so an update can be rolled back. Takes minutes and several GB with the application."""
+    return _app(lambda DA: DA.snapshot(with_app=with_app))
+
+
+@mcp.tool()
+def dorico_app_install(installer: str, confirm: bool = False) -> str:
+    """Install a Dorico update from Steinberg's installer file (.dmg/.pkg on macOS, .exe/.msi on Windows) that the user downloaded. Refuses while Dorico runs; makes a snapshot first; switches Ready for testing off. The installer asks the user for the administrator password itself. Only with confirm=True, after the user said yes to this update on this computer."""
+    return _app(lambda DA: DA.install(installer, confirm=confirm))
+
+
+@mcp.tool()
+def dorico_app_verify(launch: bool = False, snapshot_id: str = "") -> str:
+    """After an update: version, code signature and settings compared with the snapshot; with launch=True Dorico is started and must answer the Remote Control API. Lists problems and the next step (rollback or run the checks)."""
+    return _app(lambda DA: DA.verify(launch=launch, snapshot_id=snapshot_id or None))
+
+
+@mcp.tool()
+def dorico_app_rollback(snapshot_id: str = "", confirm: bool = False) -> str:
+    """Put back the Dorico application and settings of a snapshot (default: the newest); the current ones are moved aside, not deleted. Refuses while Dorico runs. Only with confirm=True, after the user said yes."""
+    return _app(lambda DA: DA.rollback(snapshot_id or None, confirm=confirm))
+
+
 def main():
     mcp.run()
 

@@ -99,9 +99,9 @@ def changed_lines(res, limit=40):
 
 class Sweep:
     def __init__(self, agent, lab, catalogue, out, share=None, log=None, status=None, keep_awake=False,
-                 only=None, fast=True, describe=False):
+                 only=None, fast=True, describe=False, open_report=False):
         self.agent, self.lab, self.cat, self.out, self.share = agent, lab, catalogue, out, share
-        self.fast, self.describe_now = fast, describe          # describe=False: `discover describe` later
+        self.fast, self.describe_now, self.open_report = fast, describe, open_report          # describe=False: `discover describe` later
         self.benches = {}
         self.only = [a.strip() for a in only.split(",")] if isinstance(only, str) else only
         self._print, self.status_path, self.keep_awake = log, status, keep_awake
@@ -374,6 +374,9 @@ class Sweep:
             self.agent.made_with if self.agent else "none", len(self.cat["tasks"]), len(todo),
             ", ".join("%d %s" % (v, k) for k, v in skipped.items() if v) or "none skipped"))
         self.status("running", "%d commands to run" % len(todo))
+        self.report()
+        if self.open_report:
+            D.open_in_browser(os.path.join(self.out, "report.html"))
         why = None
         awake = live._keep_awake() if todo else None
         session = None
@@ -561,6 +564,11 @@ def write_sweep_report(out, stats=None, finished=None, share=None, note=None, li
     for name, body in (("report.md", text), ("report.html", html)):
         with open(os.path.join(out, name), "w", encoding="utf-8") as f:
             f.write(body)
+    try:
+        from . import dashboard as DB
+        DB.publish_discover_report("sweep", share=share, stats=stats, finished=finished, note=note)
+    except Exception:
+        pass
     return os.path.join(out, "report.md")
 
 
@@ -574,6 +582,12 @@ def _weight(kind):
     if _BOILER.search(kind):
         return 3
     return 0 if kind.startswith("~") else 1 if "/value" in kind or kind.startswith("+") else 2
+
+
+def _mode_cell(command):
+    """Write / Engrave only (dorico_bridge.modes, docs/command-modes-6.2.md), empty when it works in both or untested."""
+    from . import modes
+    return {"engrave": "Engrave only", "write": "Write only"}.get(modes.mode_of(command) or "", "")
 
 
 def commands_doc(paths, title="Dorico commands: what they write"):
@@ -596,12 +610,14 @@ def commands_doc(paths, title="Dorico commands: what they write"):
           "that differ between Dorico's saves before and after the command (`+` added, `-` removed, `~` changed; "
           "`(xN)`: on N objects). \"unchanged\" means Dorico ran the command and saved, and nothing but the save "
           "date changed; \"not run\" means Dorico did not run it in that context." % (
-              len(recs), ", ".join("%d %s" % (v, k) for k, v in sorted(counts.items()))), ""]
+              len(recs), ", ".join("%d %s" % (v, k) for k, v in sorted(counts.items()))),
+          "", "\"Mode\": the command does something only in that window mode (`dorico_bridge.modes`, "
+          "[command-modes-6.2.md](command-modes-6.2.md)); switch first with `Window.SwitchMode`.", ""]
     by_area = {}
     for r in recs.values():
         by_area.setdefault(r.get("area", "?"), []).append(r)
     for area in sorted(by_area):
-        md += ["## " + area, "", "| Command | Context | Result | What changed in the file |", "|---|---|---|---|"]
+        md += ["## " + area, "", "| Command | Context | Result | Mode | What changed in the file |", "|---|---|---|---|---|"]
         for r in sorted(by_area[area], key=lambda r: (ORDER.get(r["result"], 9), r["command"])):
             what = []
             for m, dd in (r.get("diff") or {}).items():
@@ -614,6 +630,7 @@ def commands_doc(paths, title="Dorico commands: what they write"):
                 what.append("Dorico quit")
             if "ms" in r:
                 what.append("ran in %d ms" % r["ms"])
-            md.append("| `%s` | %s | %s | %s |" % (r["command"], r.get("context", ""), r["result"], "<br>".join(what)))
+            md.append("| `%s` | %s | %s | %s | %s |" % (r["command"], r.get("context", ""), r["result"],
+                                                         _mode_cell(r["command"]), "<br>".join(what)))
         md.append("")
     return "\n".join(md) + "\n"

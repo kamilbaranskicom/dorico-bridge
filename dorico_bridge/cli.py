@@ -4,6 +4,9 @@ dorico-bridge command line.
   Install:
     dorico-bridge setup [--check] [--mcp DIR]     what is ready / missing; creates folders and the Hammerspoon hook
     dorico-bridge update [--check]                newer version from GitHub
+    dorico-bridge ready [on|off|status]           "Ready for testing": may a test queue use Dorico here now?
+    dorico-bridge dorico status|snapshot|install INSTALLER|verify|rollback [SNAPSHOT]
+                                                  update Dorico safely: copy, install, check, roll back
 
   File (no Dorico needed):
     dorico-bridge info     PROJECT [--flow N] [--json]
@@ -34,10 +37,19 @@ dorico-bridge command line.
     dorico-bridge layout   PROJECT list | get LAYOUT [OPTION/PATH] | set LAYOUTS OPTION/PATH VALUE --out NEW |
                            page-size LAYOUTS A4|A3|Letter|WxH|WxHmm [--landscape] --out NEW | headers LAYOUT [--flow N] | tokens
                            LAYOUTS: a name, names joined by commas, '*', kPartLayout or kFullScoreLayout
+    dorico-bridge options  PROJECT groups|get|set|search|ui ... [--kind engraving|layout|notation|playback|note-input|all]
+                           [--target NAME|FLOW] [--out NEW] [--json]
+                           read/search/edit all 5 option domains; `ui` searches local Dorico UI strings & help links
                            e.g. set kPartLayout barNumberLayoutOptions/barNumberFrequency kEveryBar --out NEW
     dorico-bridge project-info PROJECT [--flow N] [--set FIELD=VALUE ...] [--out NEW]   Project Info (project or flow N)
     dorico-bridge diff     BEFORE AFTER [--member scorelibrary.dtn]   what changed in the tree
-    dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned]
+    dorico-bridge caps     [--layer file|live|learn] [--status verified|implemented|recipe|learned] [--scope public|private]
+                           [--markdown] [--plugins]
+    dorico-bridge apply    PLAN.json PROJECT [--out OUT] [--dry-run] [--json]
+                           change only what differs from the plan, save the next version, read it back
+    dorico-bridge roundtrip PLAN.json FIXTURE --work DIR   does Dorico keep the file edits? (open, save, read back)
+    dorico-bridge find     TEXT... [--state closed|open-saved|open-unsaved|user-working] [--json]
+                           what can do this task, offline and live, and which way to take (start here)
 
   Live Dorico (Hammerspoon: --base DIR [--mac-base DIR] [--module LUA] [--dorico-script LUA]):
     dorico-bridge live --via remote      command CMD [CMD ...]
@@ -73,6 +85,8 @@ dorico-bridge command line.
     dorico-bridge discover live --agent NAME [--question TEXT ...] [--questions FILE] [--until HH:MM]
                            [--max-questions N] [--budget 4] [--share DIR]   experiments in a running Dorico
                            (macOS, Hammerspoon): the agent picks commands or file edits on copies of fixtures
+    dorico-bridge discover dialogs [--agent NAME] [--catalogue FILE] [--only ID,...] [--max-dialogs N]
+                           [--inspect-only] [--share DIR]   inspect dialog controls and probe safe edits
     dorico-bridge discover experiment command FIXTURE CMD [CMD ...] | edit FIXTURE EDIT.py    one, by hand
     dorico-bridge discover status | stop                        the current run; stop = finish the current step
     dorico-bridge discover report OUT | promote OUT N | agents [--agents FILE] | sandbox
@@ -170,6 +184,15 @@ def main(argv=None):
     s.add_argument("action", choices=["list", "get", "set", "page-size", "headers", "tokens"]); s.add_argument("args", nargs="*")
     s.add_argument("--out"); s.add_argument("--landscape", action="store_true"); s.add_argument("--flow", type=int, default=1)
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("options")
+    s.add_argument("project", help="path to .dorico project (or '-' for `ui`)")
+    s.add_argument("action", choices=["groups", "get", "set", "search", "ui"])
+    s.add_argument("args", nargs="*")
+    s.add_argument("--kind", default="all", choices=["all", "engraving", "layout", "notation", "playback", "note-input"])
+    s.add_argument("--target", help="layout name(s)/'*' for layout; 1-based flow/'*' for notation")
+    s.add_argument("--out")
+    s.add_argument("--app", help="installed Dorico .app path for `ui`")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("project-info"); s.add_argument("project"); s.add_argument("--flow", type=int)
     s.add_argument("--set", nargs="*", default=[]); s.add_argument("--out")
     s = sub.add_parser("diff"); s.add_argument("before"); s.add_argument("after"); s.add_argument("--member", default="score.dtn")
@@ -187,6 +210,18 @@ def main(argv=None):
     s = sub.add_parser("setup"); s.add_argument("--check", action="store_true"); s.add_argument("--mcp")
     s.add_argument("--hs-dir", help="Hammerspoon job folder (default ~/.dorico-bridge/hs)")
     s = sub.add_parser("update"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("ready", description="Ready for testing: may automated runs (a test queue) use Dorico on "
+                       "this computer now? Also in the Hammerspoon menu.")
+    s.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
+    s = sub.add_parser("dorico", description="Update Dorico on this computer without losing a working setup: "
+                       "snapshot (settings and the application) -> install (Steinberg's installer file) -> verify "
+                       "(version, signature, settings; --launch: Dorico starts and answers) -> rollback if needed.")
+    s.add_argument("action", choices=["status", "snapshot", "install", "verify", "rollback", "list"])
+    s.add_argument("target", nargs="?", help="install: the installer (.dmg/.pkg/.exe/.msi); rollback/verify: a snapshot id")
+    s.add_argument("--yes", action="store_true", help="install/rollback: really do it")
+    s.add_argument("--no-app", action="store_true", help="snapshot/install: keep only the settings, not a copy of the application")
+    s.add_argument("--launch", action="store_true", help="verify: start Dorico and wait until it answers the Remote Control API")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("anonymize"); s.add_argument("src"); s.add_argument("dst"); s.add_argument("--title", default="Untitled Project")
     s = sub.add_parser("private-terms"); s.add_argument("action", choices=["add", "list", "path"]); s.add_argument("projects", nargs="*")
     s = sub.add_parser("entities", description="Library entities: list, what they need, copy between projects, "
@@ -199,8 +234,8 @@ def main(argv=None):
     s = sub.add_parser("discover", description="Let an AI agent propose properties of the file format; dorico-bridge "
                        "checks each one on your projects (read-only, sandboxed where the system allows) and keeps "
                        "a local report. Nothing is shared.")
-    s.add_argument("action", choices=["run", "live", "sweep", "describe", "experiment", "status", "stop", "config",
-                                      "check", "prompt", "report", "promote", "agents", "sandbox"])
+    s.add_argument("action", choices=["run", "live", "sweep", "describe", "dialogs", "experiment", "status", "stop",
+                                      "config", "check", "prompt", "report", "promote", "agents", "sandbox"])
     s.add_argument("args", nargs="*", help="check: CHECK.py; report/promote: OUT [N]")
     s.add_argument("--agent"); s.add_argument("--agents", help="agent definitions (default ~/.dorico-bridge/agents.json)")
     s.add_argument("--corpus", nargs="*", default=[], help="folders or .dorico files (the spec's fixtures are added)")
@@ -226,6 +261,8 @@ def main(argv=None):
     s.add_argument("--catalogue", help="sweep: catalogue of commands (default: dorico-bridge's data/sweep-edit.json)")
     s.add_argument("--only", help="sweep: areas or commands, comma-separated (e.g. Edit,NoteEdit)")
     s.add_argument("--max-commands", type=int, help="sweep, describe: stop after N commands")
+    s.add_argument("--max-dialogs", type=int, help="dialogs: stop after N dialogs")
+    s.add_argument("--inspect-only", action="store_true", help="dialogs: inspect controls only (do not probe edits)")
     s.add_argument("--fresh-copies", action="store_true", help="sweep: a fresh copy for every command (slower; "
                    "by default one copy stays open and each command is undone)")
     s.add_argument("--describe", action="store_true", help="sweep: let the agent describe each change at once "
@@ -233,8 +270,24 @@ def main(argv=None):
     s.add_argument("--hs-base", help="live: Hammerspoon bridge folder (default ~/.dorico-bridge/hs)")
     s.add_argument("--hs-module", help="live: path of hammerspoon/doricobridge.lua")
     s.add_argument("--work", help="live: folder for the experiment copies (Dorico must see it)")
+    s.add_argument("--no-open", action="store_true", help="live, sweep: do not open report.html in the browser")
     s = sub.add_parser("caps"); s.add_argument("--layer"); s.add_argument("--status"); s.add_argument("--json", action="store_true")
-    for name in ("live", "transpose-score", "learn", "export-pdfs"):
+    s.add_argument("--scope", choices=["public", "private"]); s.add_argument("--markdown", action="store_true",
+                   help="CAPABILITIES.md: verbs with their offline/live ways, then all capabilities")
+    s.add_argument("--plugins", action="store_true", help="list loaded plugins and their errors")
+    s.add_argument("--add-plugin", metavar="PATH", help="remember a plugin file or folder (discover.json 'plugins')")
+    s = sub.add_parser("apply", description="Make a project match a plan (JSON): only what differs is changed, in "
+                       "the next version (_kNN+1); the new file is read back and remaining differences are reported")
+    s.add_argument("plan"); s.add_argument("project"); s.add_argument("--out"); s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--json", action="store_true")
+    s = sub.add_parser("find", description="Search verbs, capabilities, recipes, plugins and the options atlas for a "
+                       "task described in words (English or Polish); says which way to take")
+    s.add_argument("query", nargs="+"); s.add_argument("--state", default="unknown",
+                   choices=["closed", "open-saved", "open-unsaved", "user-working", "unknown"],
+                   help="the project's state in Dorico (decides offline or live)")
+    s.add_argument("--limit", type=int, default=8); s.add_argument("--no-atlas", action="store_true")
+    s.add_argument("--json", action="store_true")
+    for name in ("live", "transpose-score", "learn", "export-pdfs", "roundtrip"):
         s = sub.add_parser(name)
         s.add_argument("--base"); s.add_argument("--mac-base"); s.add_argument("--module"); s.add_argument("--dorico-script")
         s.add_argument("--owner", help="who you are, for reservations (default: $DORICO_BRIDGE_AGENT or program@host)")
@@ -243,6 +296,9 @@ def main(argv=None):
             s.add_argument("action"); s.add_argument("args", nargs="*")
         elif name == "export-pdfs":
             s.add_argument("project"); s.add_argument("dest"); s.add_argument("--dest-mac"); s.add_argument("--layouts")
+        elif name == "roundtrip":
+            s.add_argument("plan"); s.add_argument("fixture"); s.add_argument("--work", required=True)
+            s.add_argument("--work-mac", help="the work folder as the Mac sees it (default: the same path)")
         elif name == "learn":
             s.add_argument("phase", choices=["begin", "end", "list"]); s.add_argument("args", nargs="*")
             s.add_argument("--mac-path"); s.add_argument("--describe", default="")
@@ -418,12 +474,15 @@ def main(argv=None):
                 kk = Knowledge(dorico_version=hs.dorico_version())
                 return fn(kk)
             act = {"command": lambda: hs.command(*a.args), "open": lambda: hs.open(a.args[0]),
-                   "close": lambda: hs.close_all(discard=("discard" in a.args)), "save": hs.save,
+                   "close": lambda: hs.close_everything(discard=("discard" in a.args)), "save": hs.save,
                    "export-pdf": hs.export_pdf, "windows": hs.windows,
                    "reserve": lambda: hs.reserve(" ".join(a.args) or "work in Dorico"),
                    "release": lambda: hs.release(force="force" in a.args),
                    "finish": lambda: hs.finish(save="no-save" not in a.args),
                    "lease": lambda: (True, hs.lease() or "not reserved"),
+                   "guard": lambda: (True, hs.guard()),
+                   "tidy": lambda: hs.tidy(int(a.args[0]) if a.args else 0),
+                   "restart-dorico": lambda: hs.restart_dorico(only_work_copies="force" not in a.args),
                    "layout": lambda: hs.switch_layout(a.args[0]) if a.args else (True, hs.current_layout()),
                    "transpose": lambda: (True, hs.transpose(a.args[0], a.args[1])),
                    "menu-tree": lambda: (True, learn(lambda kk: "%d items stored in %s" % (kk.store_menus(hs.menu_tree()), kk.folder))),
@@ -534,6 +593,43 @@ def main(argv=None):
                 print("%d item(s)" % len(r))
                 for i in r:
                     print("  " + "; ".join("%s=%s" % (k, v) for k, v in i.items() if k not in ("event_ids",)))
+    elif a.cmd == "options":
+        from . import options as OPT
+        act, args = a.action, a.args
+        if act == "ui":
+            q = " ".join(args)
+            res = OPT.search_dorico_ui(q, app_path=a.app)
+            if a.json:
+                print(json.dumps(res, indent=1, ensure_ascii=False))
+            else:
+                print("App: %s  Contexts: %d  Help links: %d" % (res["app"], len(res["contexts"]), len(res["help_links"])))
+                for c in res["contexts"]:
+                    print("[%s] %s" % (c["context"], " | ".join(c["matches"][:8])))
+                for h in res["help_links"]:
+                    print("help %s -> %s" % (h["help_id"], h["url"] or h["path"]))
+        else:
+            d = Doc(a.project)
+            if act == "set":
+                if not a.out or a.out == a.project or len(args) != 2 or a.kind == "all":
+                    raise SystemExit("options PROJECT set PATH VALUE --kind engraving|layout|notation|playback|note-input --out NEW")
+                res = OPT.set_option(d, a.kind, args[0], args[1], target=a.target)
+                d.save(a.out)
+                for lbl, old, new in res:
+                    print("%-24s %s -> %s" % (lbl, old, new))
+                print("-> %s" % a.out)
+            elif act == "groups":
+                kind = "engraving" if a.kind == "all" else a.kind
+                res = OPT.list_groups(d, kind, target=a.target)
+                print(json.dumps(res, indent=1, ensure_ascii=False) if a.json else
+                      "\n".join("%-42s %4d" % (g["group"], g["options"]) for g in res))
+            elif act == "get":
+                kind = "engraving" if a.kind == "all" else a.kind
+                res = OPT.get_option(d, kind, args[0] if args else "", target=a.target)
+                print(json.dumps(res, indent=1, ensure_ascii=False) if (a.json or not isinstance(res, str)) else res)
+            else:
+                res = OPT.search_options(d, " ".join(args), kind=a.kind, target=a.target)
+                print(json.dumps(res, indent=1, ensure_ascii=False) if a.json else
+                      "\n".join("[%s/%s] %s = %s" % (r["kind"], r["target"], r["path"], r["value"]) for r in res))
     elif a.cmd == "layout":
         from . import layout as LY
         d = Doc(a.project)
@@ -584,6 +680,11 @@ def main(argv=None):
             print("-> %s" % a.out)
         else:
             print(json.dumps(LY.project_info(d), indent=1, ensure_ascii=False))
+    elif a.cmd == "roundtrip":
+        from .workflows import roundtrip
+        r = roundtrip(_hs(a), a.plan, a.fixture, a.work, a.work_mac)
+        print(json.dumps(r, indent=1, ensure_ascii=False, default=str))
+        sys.exit(0 if r.get("ok") else 1)
     elif a.cmd == "export-pdfs":
         from .workflows import export_pdfs
         r = export_pdfs(_hs(a), a.project, a.dest, a.dest_mac or a.dest, a.layouts.split(",") if a.layouts else None)
@@ -602,6 +703,41 @@ def main(argv=None):
                              agent_instructions=a.agent_instructions, made_with=a.made_with)
         print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else C.format_report(r))
         sys.exit(0 if r["ok"] else 1)
+    elif a.cmd == "dorico":
+        from . import dorico_app as DA
+        try:
+            if a.action == "status":
+                out = DA.status()
+            elif a.action == "list":
+                out = DA.snapshots()
+            elif a.action == "snapshot":
+                out = DA.snapshot(with_app=not a.no_app)
+            elif a.action == "install":
+                if not a.target:
+                    raise DA.AppError("install needs the installer file")
+                out = DA.install(a.target, confirm=a.yes, with_app=not a.no_app)
+            elif a.action == "verify":
+                out = DA.verify(launch=a.launch, snapshot_id=a.target)
+            else:
+                out = DA.rollback(a.target, confirm=a.yes)
+        except DA.AppError as e:
+            print("refused: %s" % e, file=sys.stderr)
+            return 2
+        print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+        if isinstance(out, dict) and out.get("ok") is False:
+            return 1
+    elif a.cmd == "ready":
+        from . import discover as D
+        from . import ready as R
+        if a.state in ("on", "off"):
+            R.set_ready(a.state == "on", by="cli")
+        st, conf = R.state(), D.load_config() or {}
+        print("ready for testing: %s (since %s, by %s)%s" % (
+            "yes" if st["ready"] else "no", st["since"] or "-", st["by"] or "-",
+            "; but allow_tests is false in discover.json" if conf.get("allow_tests") is False else ""))
+        nw = R.now()
+        if nw:
+            print("now: %s (%s) %s" % (nw.get("title", "?"), nw.get("owner", ""), nw.get("progress", "")))
     elif a.cmd == "setup":
         from . import setup as S
         rows = S.setup(a.check, a.hs_dir or S.HS_DIR, a.mcp)
@@ -633,10 +769,38 @@ def main(argv=None):
         _entities(a)
     elif a.cmd == "discover":
         _discover(a)
+    elif a.cmd == "apply":
+        from . import apply as AP
+        res = AP.apply(a.plan, a.project, out=a.out, dry_run=a.dry_run)
+        print(json.dumps(res, indent=1, ensure_ascii=False, default=str) if a.json else AP.format_text(res))
+        if res["failed"]:
+            raise SystemExit(1)
+    elif a.cmd == "find":
+        from .find import find, format_text
+        res = find(" ".join(a.query), state=a.state, limit=a.limit, atlas=not a.no_atlas)
+        print(json.dumps(res, indent=1, ensure_ascii=False) if a.json else format_text(res))
     elif a.cmd == "caps":
         from .catalog import catalog
         from .knowledge import Knowledge
-        items = catalog(Knowledge(), a.layer, a.status)
+        if a.add_plugin:
+            from . import plugins as PL
+            print("plugins: " + ", ".join(PL.add_plugin(a.add_plugin)))
+            a.plugins = True
+        if a.plugins:
+            from . import plugins as PL
+            r = PL.load()
+            for src in r["sources"]:
+                print("%-30s %s" % (src["source"], src["path"]))
+            for e in r["errors"]:
+                print("error: " + e)
+            print("%d capabilities, %d verbs from plugins; folders: %s" % (len(r["capabilities"]), len(r["verbs"]),
+                  ", ".join(PL.plugin_dirs())))
+            return
+        if a.markdown:
+            from .verbs import capabilities_markdown
+            print(capabilities_markdown(scope=a.scope), end="")
+            return
+        items = catalog(Knowledge(), a.layer, a.status, scope=a.scope)
         if a.json:
             print(json.dumps(items, indent=1, ensure_ascii=False))
         else:
@@ -710,7 +874,13 @@ def _live(a, D, conf):
     st = D.read_status()
     if st.get("state") in ("running", "paused"):
         raise SystemExit("a run is already going on (%s, %s); `discover stop` ends it" % (st["agent"], st["out"]))
-    qs = X.user_questions([a.questions or os.path.join(os.path.dirname(D.DISCOVER_DIR), "questions.txt")], a.question)
+    share = _share(a, conf)
+    q_paths = [a.questions] if a.questions else [
+        conf.get("questions"),
+        os.path.join(os.path.dirname(D.DISCOVER_DIR), "questions.txt"),
+        os.path.join(share, "questions.txt") if share else None,
+    ]
+    qs = X.user_questions([p for p in q_paths if p], a.question)
     if not a.no_spec_questions:
         qs += X.spec_questions(spec)
     if not qs:
@@ -718,13 +888,15 @@ def _live(a, D, conf):
     out = a.out or os.path.join(D.DISCOVER_DIR, "live-" + time.strftime("%Y%m%d-%H%M"))
     until = a.until or conf.get("until")
     run = X.LiveDiscovery(D.Agent(name, agents[name]), lab, qs, out, budget=a.budget,
-                          share=_share(a, conf), seed=a.seed,
+                          share=share, seed=a.seed,
                           log=lambda line: print(line, flush=True), status=D.STATUS_FILE,
-                          keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")))
+                          keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")),
+                          open_report=not a.no_open)
     run.run(D.parse_until(None if until == "none" else until), a.max_questions)
     print("report: %s" % os.path.join(out, "report.md"))
     if run.failed:
         sys.exit("FAILED: %s" % run.failed)
+
 
 
 def _share(a, conf):
@@ -753,7 +925,7 @@ def _sweep(a, D, conf):
     run = S.Sweep(D.Agent(name, agents[name]), lab, cat, out, share=_share(a, conf),
                   log=lambda line: print(line, flush=True), status=D.STATUS_FILE, only=a.only,
                   keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")),
-                  fast=not a.fresh_copies, describe=a.describe)
+                  fast=not a.fresh_copies, describe=a.describe, open_report=not a.no_open)
     until = D.parse_until(None if until == "none" else until)
     if a.action == "describe":
         run.describe_pending(until, a.max_commands)
@@ -764,12 +936,36 @@ def _sweep(a, D, conf):
         sys.exit("FAILED: %s" % run.failed)
 
 
+def _dialogs(a, D, conf):
+    from . import dialogs as DLG
+    X, spec, lab = _lab(a, D, conf)
+    agents = D.load_agents(a.agents)
+    name = a.agent or conf.get("agent")
+    agent = D.Agent(name, agents[name]) if name and name in agents else None
+    if name and agent is None and not a.inspect_only:
+        raise SystemExit("--agent: one of %s" % ", ".join(agents))
+    st = D.read_status()
+    if st.get("state") in ("running", "paused"):
+        raise SystemExit("a run is already going on (%s, %s); `discover stop` ends it" % (st["agent"], st["out"]))
+    cat = DLG.load_dialog_catalogue(a.catalogue or DLG.default_dialog_catalogue())
+    out = a.out or os.path.join(D.DISCOVER_DIR, "dialogs-" + time.strftime("%Y%m%d-%H%M"))
+    until = a.until or conf.get("until")
+    run = DLG.DialogSweep(agent, lab, cat, out, share=_share(a, conf),
+                          log=lambda line: print(line, flush=True), status=D.STATUS_FILE, only=a.only,
+                          keep_awake=(a.keep_awake == "on") if a.keep_awake else bool(conf.get("keep_awake")),
+                          inspect_only=a.inspect_only)
+    run.run(D.parse_until(None if until == "none" else until), a.max_dialogs)
+    print("report: %s" % os.path.join(out, "report.md"))
+    if run.failed:
+        sys.exit("FAILED: %s" % run.failed)
+
+
 def _discover(a):
     from . import discover as D
     conf = D.load_config()
     if a.action == "config":
         changes = {"agent": a.agent, "until": a.until, "spec": a.spec, "sample": a.sample, "share": a.share,
-                   "hs_base": a.hs_base, "hs_module": a.hs_module, "work": a.work,
+                   "questions": a.questions, "hs_base": a.hs_base, "hs_module": a.hs_module, "work": a.work,
                    "keep_awake": None if a.keep_awake is None else a.keep_awake == "on",
                    "corpus": [os.path.abspath(p) for p in a.corpus] if a.corpus else None}
         print(json.dumps(D.save_config(changes), indent=1, ensure_ascii=False))
@@ -783,6 +979,8 @@ def _discover(a):
                                   "refuted %(refuted)d" if st.get("mode") == "live" else
                                   "commands %(commands)d, changed the file %(changed)d, did not run %(not_run)d, "
                                   "crashed Dorico %(crashed)d" if st.get("mode") == "sweep" else
+                                  "dialogs %(dialogs)d, inspected %(inspected)d, probed %(probed)d, "
+                                  "changed the file %(changed)d" if st.get("mode") == "dialogs" else
                                   "tries %(tries)d, answers %(calls)d, hold %(holds)d") % collections.defaultdict(int, st.get("stats") or {})))
         return
     if a.action == "stop":
@@ -790,13 +988,17 @@ def _discover(a):
         return
     if a.action in ("sweep", "describe"):
         return _sweep(a, D, conf)
+    if a.action == "dialogs":
+        return _dialogs(a, D, conf)
     if a.action in ("live", "experiment"):
         return _live(a, D, conf)
     spec = D.find_spec(a.spec or conf.get("spec"))
     corpus = a.corpus or conf.get("corpus") or []
     files = lambda: D.corpus_files(corpus, spec, not a.no_fixtures)  # noqa: E731
     if a.action == "sandbox":
-        print("sandbox: %s" % D.sandbox()[0])
+        name, problem = D.sandbox()
+        print("sandbox: %s" % name + ("" if not problem else "\n  %s\n  candidate code runs only with %s=1"
+                                      % (problem, D.UNSANDBOXED_ENV)))
     elif a.action == "agents":
         agents = D.load_agents(a.agents)
         if not agents:

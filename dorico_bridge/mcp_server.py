@@ -341,6 +341,41 @@ def layout_list(path: str) -> str:
 
 
 @mcp.tool()
+def search_options(path: str, query: str, kind: str = "all", target: str = "", limit: int = 100) -> str:
+    """Search Engraving, Layout, Notation, Playback, and Note Input options in score.dtn (kind: all|engraving|layout|notation|playback|note-input)."""
+    from . import options as OPT
+    from .dtn import Doc
+    return json.dumps(OPT.search_options(Doc(path), query, kind=kind, target=target or None, limit=limit), ensure_ascii=False)
+
+
+@mcp.tool()
+def get_options(path: str, kind: str, option_path: str = "", target: str = "") -> str:
+    """Read an option value or group dictionary from Engraving, Layout, Notation, Playback, or Note Input options."""
+    from . import options as OPT
+    from .dtn import Doc
+    return json.dumps(OPT.get_option(Doc(path), kind, option_path, target=target or None), ensure_ascii=False)
+
+
+@mcp.tool()
+def set_project_option(path: str, out_path: str, kind: str, option_path: str, value: str, target: str = "") -> str:
+    """Change any scalar Engraving, Layout, Notation, Playback, or Note Input option and write out_path."""
+    from . import options as OPT
+    from .dtn import Doc
+    _guard(out_path, path)
+    d = Doc(path)
+    res = OPT.set_option(d, kind, option_path, value, target=target or None)
+    d.save(out_path)
+    return json.dumps({"changes": res, "out_path": out_path}, ensure_ascii=False)
+
+
+@mcp.tool()
+def search_dorico_ui(query: str, app_path: str = "", limit: int = 40) -> str:
+    """Search installed Dorico application UI strings and manual help links locally (read-only)."""
+    from . import options as OPT
+    return json.dumps(OPT.search_dorico_ui(query, app_path=app_path or None, limit=limit), ensure_ascii=False)
+
+
+@mcp.tool()
 def layout_get_option(path: str, layout: str, option: str = "") -> str:
     """A Layout Options value or group by path ('' = every option of the layout). Common paths:
     barNumberLayoutOptions/barNumberFrequency (kEverySystem | kEveryBar | kEveryNBars), barNumberLayoutOptions/
@@ -476,9 +511,53 @@ def _knowledge():
 
 
 @mcp.tool()
+def find(query: str, state: str = "unknown", limit: int = 8) -> str:
+    """
+    START HERE for any task on a Dorico project. Describe the task in words (English or Polish), e.g.
+    "system breaks in the piano part", "nawroty stron w pauzach". Returns verbs (the task) with their ways:
+    offline (edit a copy of the file, no Dorico) and live (running Dorico), each with status and a ready command,
+    which way to take for `state`, and how to check the result; plus capabilities, recipes, private plugin tools
+    and matching options from the options atlas.
+    state: closed | open-saved | open-unsaved | user-working | unknown (the project's state in Dorico).
+    Take a verified way; check the result as `verify` says; use screenshots/clicking only if nothing fits, and say why.
+    """
+    from .find import find as _find
+    return json.dumps(_find(query, state=state, limit=limit), ensure_ascii=False)
+
+
+@mcp.tool()
+def apply_plan(plan: dict, path: str, out_path: str = "", dry_run: bool = False) -> str:
+    """
+    Make the project at `path` match `plan`, changing only what differs, in a new file (default: next _kNN
+    version; never the input). The new file is read back: items still different are returned as failed and go to
+    the problem list. Plan keys: marks {bar: suffix}, breaks {layout: [bars] | {system: [...], frame: [...]}},
+    layout_options {layout|'*': {path: value}}, options {engraving|notation: {path: value}},
+    page_size {layout: 'A3' | 'A4 landscape'}, project_info {field: value}, flow_info {flow: {field: value}},
+    chords {erase_background, show: [players], hide: [players]}, steps [{verb, note}] (other verbs: listed with
+    how to run them). Use dry_run to see what would change.
+    """
+    from . import apply as AP
+    return json.dumps(AP.apply(plan, path, out=out_path or None, dry_run=dry_run), ensure_ascii=False, default=str)
+
+
+@mcp.tool()
+def choose_way(verb_id: str, state: str = "unknown") -> str:
+    """
+    For a verb id from `find` (e.g. breaks.system), which way to take — offline file edit or live in Dorico — for
+    the project's state in Dorico (closed | open-saved | open-unsaved | user-working | unknown), with the reason.
+    """
+    from . import verbs as VB
+    v = VB.verb(verb_id)
+    if not v:
+        return json.dumps({"error": "unknown verb %r; use find" % verb_id})
+    return json.dumps(VB.choose_way(v, state), ensure_ascii=False)
+
+
+@mcp.tool()
 def capabilities(layer: str = "", status: str = "") -> str:
     """
-    What the bridge can do: built-in capabilities plus what it has learned (dialogs, commands).
+    What the bridge can do: built-in capabilities, recipes (recipe.*), private plugin capabilities and what it has
+    learned (dialogs, commands). For a task, use `find` first: it also says which way to take.
     layer: file | live | learn; status: verified | implemented | recipe | learned.
     'recipe' = known to work (spec ids, notes) but not yet a tool: do it with dump_tree/edit tools or ask.
     """
@@ -512,7 +591,7 @@ def dorico_open(path: str) -> str:
 @mcp.tool()
 def dorico_close_all(discard_changes: bool = False) -> str:
     """Close every open project. Unsaved changes are kept (close cancelled) unless discard_changes=true."""
-    return _hs().close_all(discard=True if discard_changes else [])[1]
+    return _hs().close_everything(discard=bool(discard_changes))[1]
 
 
 @mcp.tool()
@@ -826,6 +905,133 @@ def diff_projects(before: str, after: str, member: str = "score.dtn") -> str:
 def add_note(topic: str, text: str, status: str = "observed") -> str:
     """Record a finding about Dorico (status confirmed | observed | hypothesis) in the knowledge base."""
     return "note %d" % _knowledge().add_note(topic, text, status)
+
+
+@mcp.tool()
+def atlas_find_option(query: str, phase: str = "", limit: int = 15) -> str:
+    """Search Options Atlas knowledge across API metadata, UI labels, visual diff visibility, and summaries."""
+    from . import atlas_catalog as AC
+    return json.dumps(AC.find_option(query, phase=phase or None, limit=limit), ensure_ascii=False)
+
+
+@mcp.tool()
+def live_set_option(kind: str, option_path: str, value: str, layout_id: int = 0, flow_id: int = 0) -> str:
+    """Set an Engraving, Layout, or Notation option on the active Dorico project via Remote Control API."""
+    from . import atlas_catalog as AC
+    return json.dumps(AC.set_option_live(_hs(), kind, option_path, value, layout_id=layout_id, flow_id=flow_id), ensure_ascii=False)
+
+
+@mcp.tool()
+def live_select(kind: str = "all", mode: str = "write", flow_id: int = 0, position: str = "", end_position: str = "") -> str:
+    """Select musical elements of `kind` in Dorico (`notes`, `lyrics`, `dynamics`, `chord_symbols`, etc.) and return Properties."""
+    from . import select as SEL
+    return json.dumps(SEL.select(_hs(), kind=kind, mode=mode, flow_id=flow_id,
+                                 position=position or None, end_position=end_position or None), ensure_ascii=False)
+
+
+@mcp.tool()
+def live_get_properties() -> str:
+    """Inspect all visible Properties panel controls and types for the current selection in Dorico."""
+    from . import select as SEL
+    return json.dumps(SEL.get_properties(_hs()), ensure_ascii=False)
+
+
+@mcp.tool()
+def live_set_property(prop_name: str, value: str = "", enable: bool = True, scope: str = "") -> str:
+    """Enable and/or change a Properties panel value on the current Dorico selection."""
+    from . import properties_atlas as PA
+    return json.dumps(PA.set_property(_hs(), prop_name, value=value or None, enable=enable, scope=scope or None), ensure_ascii=False)
+
+
+@mcp.tool()
+def live_popover(kind: str, text: str) -> str:
+    """Apply a Dorico popover input (`dynamic`, `tempo`, `meter`, `key`, `clef`, `chord`, `lyric`, `repeat`, etc.)."""
+    from . import popovers as POP
+    return json.dumps(POP.apply_popover(_hs(), kind, text), ensure_ascii=False)
+
+
+@mcp.tool()
+def live_setup(action: str, flow_id: int = 0, layout_id: int = 0, player_id: int = 0, name: str = "", ids: str = "") -> str:
+    """Run Setup mode operations (`get_flows`, `get_layouts`, `new_flow`, `rename_flow`, `duplicate_layout`, `rename_layout`, `include_flows`, `exclude_flows`, `rename_player`)."""
+    from . import setup_ops as SU
+    hs = _hs()
+    if action == "get_flows":
+        return json.dumps(SU.get_flows(hs), ensure_ascii=False)
+    if action == "get_layouts":
+        return json.dumps(SU.get_layouts(hs), ensure_ascii=False)
+    if action == "new_flow":
+        return json.dumps(SU.new_flow(hs, name=name or None), ensure_ascii=False)
+    if action == "rename_flow":
+        return json.dumps(SU.rename_flow(hs, flow_id, name), ensure_ascii=False)
+    if action == "duplicate_layout":
+        return json.dumps(SU.duplicate_layout(hs, layout_id, name=name or None), ensure_ascii=False)
+    if action == "rename_layout":
+        return json.dumps(SU.rename_layout(hs, layout_id, name), ensure_ascii=False)
+    if action == "include_flows":
+        return json.dumps(SU.include_flows(hs, layout_id, ids or str(flow_id)), ensure_ascii=False)
+    if action == "exclude_flows":
+        return json.dumps(SU.exclude_flows(hs, layout_id, ids or str(flow_id)), ensure_ascii=False)
+    if action == "rename_player":
+        return json.dumps(SU.rename_player(hs, player_id, name), ensure_ascii=False)
+    raise ValueError("unknown live_setup action: %s" % action)
+
+
+@mcp.tool()
+def list_recipes() -> str:
+    """List all curated offline and live arranger/editor recipes available via run_recipe."""
+    from . import recipes as REC
+    return json.dumps(REC.list_recipes(), ensure_ascii=False)
+
+
+@mcp.tool()
+def run_recipe(name: str, path: str = "", out_path: str = "", params_json: str = "{}") -> str:
+    """Execute a curated arranger/music-editor recipe (offline DTN write or live Dorico workflow)."""
+    from . import recipes as REC
+    if path and out_path:
+        _guard(out_path, path)
+    params = json.loads(params_json) if params_json else {}
+    hs = _hs() if name.startswith("live_") else None
+    return json.dumps(REC.run_recipe(name, path=path or None, out_path=out_path or None, params=params, hs=hs), ensure_ascii=False)
+
+
+# ------------------------------------------------------------------ the Dorico installation (updates)
+
+def _app(call):
+    from . import dorico_app as DA
+    try:
+        return json.dumps(call(DA), ensure_ascii=False, default=str)
+    except DA.AppError as e:
+        return json.dumps({"refused": str(e)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def dorico_app_status() -> str:
+    """The Dorico installation on the computer that runs the bridge: versions and builds, is Dorico running, settings folders, snapshots, the last known good version, Ready for testing. Start here before an update."""
+    return _app(lambda DA: DA.status())
+
+
+@mcp.tool()
+def dorico_app_snapshot(with_app: bool = True) -> str:
+    """Copy Dorico's settings (preferences, key commands, user library) and, by default, the application itself, so an update can be rolled back. Takes minutes and several GB with the application."""
+    return _app(lambda DA: DA.snapshot(with_app=with_app))
+
+
+@mcp.tool()
+def dorico_app_install(installer: str, confirm: bool = False) -> str:
+    """Install a Dorico update from Steinberg's installer file (.dmg/.pkg on macOS, .exe/.msi on Windows) that the user downloaded. Refuses while Dorico runs; makes a snapshot first; switches Ready for testing off. The installer asks the user for the administrator password itself. Only with confirm=True, after the user said yes to this update on this computer."""
+    return _app(lambda DA: DA.install(installer, confirm=confirm))
+
+
+@mcp.tool()
+def dorico_app_verify(launch: bool = False, snapshot_id: str = "") -> str:
+    """After an update: version, code signature and settings compared with the snapshot; with launch=True Dorico is started and must answer the Remote Control API. Lists problems and the next step (rollback or run the checks)."""
+    return _app(lambda DA: DA.verify(launch=launch, snapshot_id=snapshot_id or None))
+
+
+@mcp.tool()
+def dorico_app_rollback(snapshot_id: str = "", confirm: bool = False) -> str:
+    """Put back the Dorico application and settings of a snapshot (default: the newest); the current ones are moved aside, not deleted. Refuses while Dorico runs. Only with confirm=True, after the user said yes."""
+    return _app(lambda DA: DA.rollback(snapshot_id or None, confirm=confirm))
 
 
 def main():

@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "fixture": "F10",
+  "dialogs": [
+    {
+      "id": "Edit.AddBarNumberChange",
+      "title": "Add Bar Number Change",
+      "command": "Edit.AddBarNumberChange",
+      "context": "notes",
+      "fixture": "F10",
+      "mode": "probe"
+    },
+    {
+      "id": "Edit.CreateMarker",
+      "title": "Create Marker",
+      "command": "Edit.CreateMarker",
+      "context": "notes",
+      "fixture": "F10",
+      "mode": "probe"
+    },
+    {
+      "id": "Edit.AddStaffAbove",
+      "title": "Add Staff Above",
+      "command": "Edit.AddStaffAbove",
+      "context": "notes",
+      "fixture": "F10",
+      "mode": "probe"
+    },
+    {
+      "id": "Edit.AddStaffBelow",
+      "title": "Add Staff Below",
+      "command": "Edit.AddStaffBelow",
+      "context": "notes",
+      "fixture": "F10",
+      "mode": "probe"
+    },
+    {
+      "id": "Write.Transpose",
+      "title": "Transpose",
+      "menu": ["Write", "Transpose…"],
+      "context": "notes",
+      "fixture": "F10",
+      "mode": "probe"
+    },
+    {
+      "id": "Engrave.CondensingChange",
+      "title": "Condensing Change",
+      "menu": ["Engrave", "Condensing Change…"],
+      "context": "engrave-notes",
+      "fixture": "F10",
+      "mode": "probe"
+    },
+    {
+      "id": "Library.LayoutOptions",
+      "title": "Layout Options",
+      "menu": ["Library", "Layout Options…"],
+      "context": "none",
+      "fixture": "F10",
+      "mode": "inspect"
+    },
+    {
+      "id": "Library.NotationOptions",
+      "title": "Notation Options",
+      "menu": ["Library", "Notation Options…"],
+      "context": "none",
+      "fixture": "F10",
+      "mode": "inspect"
+    },
+    {
+      "id": "Library.EngravingOptions",
+      "title": "Engraving Options",
+      "menu": ["Library", "Engraving Options…"],
+      "context": "none",
+      "fixture": "F10",
+      "mode": "inspect"
+    },
+    {
+      "id": "Library.PlaybackOptions",
+      "title": "Playback Options",
+      "menu": ["Library", "Playback Options…"],
+      "context": "none",
+      "fixture": "F10",
+      "mode": "inspect"
+    },
+    {
+      "id": "Library.NoteInputOptions",
+      "title": "Note Input Options",
+      "menu": ["Library", "Note Input Options…"],
+      "context": "none",
+      "fixture": "F10",
+      "mode": "inspect"
+    },
+    {
+      "id": "Edit.NewTonalitySystem",
+      "title": "New Tonality System",
+      "command": "Edit.NewTonalitySystem",
+      "context": "none",
+      "fixture": "F10",
+      "mode": "inspect"
+    },
+    {
+      "id": "Edit.DuplicateTonalitySystem",
+      "title": "Duplicate Tonality System",
+      "command": "Edit.DuplicateTonalitySystem",
+      "context": "none",
+      "fixture": "F10",
+      "mode": "inspect"
+    },
+    {
+      "id": "Edit.FilterSelectedInstruments",
+      "title": "Create Preset from Selection",
+      "command": "Edit.FilterSelectedInstruments",
+      "context": "notes",
+      "fixture": "F10",
+      "mode": "inspect"
+    },
+    {
+      "id": "Page.CreateFlowHeadingInSet",
+      "title": "Create Flow Heading",
+      "command": "Page.CreateFlowHeadingInSet",
+      "context": "engrave",
+      "fixture": "F10",
+      "mode": "inspect"
+    },
+    {
+      "id": "Page.CreateMasterPagePairInSet",
+      "title": "Add Page Template",
+      "command": "Page.CreateMasterPagePairInSet",
+      "context": "engrave",
+      "fixture": "F10",
+      "mode": "inspect"
+    }
+  ]
+}

@@ -11,8 +11,9 @@ RemoteControl   Dorico's built-in Remote Control API (WebSocket, ws://127.0.0.1:
                 Must run on the Mac that runs Dorico (localhost only).
 
 Hammerspoon     A file queue run by hammerspoon/doricobridge.lua. Works from anywhere that can write into the
-                bridge folder (a VM, a sandbox, a synced folder). Besides Dorico commands it can open and
-                close projects, answer dialogs and export PDFs.
+                bridge folder (a VM or a sandbox on this Mac). Every job is code run on the Mac: keep the
+                folder private, not in a shared or synced folder others can write to (SECURITY.md). Besides
+                Dorico commands it can open and close projects, answer dialogs and export PDFs.
 
 Both expose .command(*cmds). Use whichever is available; for opening/closing projects use Hammerspoon.
 """
@@ -24,8 +25,20 @@ import sys
 import struct
 import time
 import uuid
+import re
+
+try:
+    from . import announce
+except ImportError:          # live.py loaded as a top-level module
+    import announce  # noqa
 
 # ------------------------------------------------------------------ Remote Control API
+
+
+# The bridge's own work copies: experiment copies (exp-YYYYMMDD-...) and atlas copies (<host>-F08-chords,
+# <host>-A3-..., atlas-...). Anything else open in Dorico is treated as the user's work. Hammerspoon's
+# DB.isWorkCopy also counts projects the bridge created from the Hub and config.json "disposable_patterns".
+WORK_COPY = re.compile(r"^exp-|^atlas-|-(F\d\d|A\d+)[-_ ]|^(F\d\d|A\d+)-")
 
 class RemoteControl:
     def __init__(self, host="127.0.0.1", port=4560, client_name="dorico-bridge",
@@ -155,14 +168,26 @@ class RemoteControl:
     def request(self, message, **fields):
         """Send a request ('getstatus', 'getappinfo', 'getcommands', 'getflows', 'getlayouts', ...) and return the reply.
         For a command, only a message "response" is its reply: anything else Dorico pushes is kept aside."""
+        announce.gate("command" if message == "command" else "request",
+                      fields.get("command") if message == "command" else message)
         self._send(dict(message=message, **fields))
+        partial = 0
         while True:
             m = self._recv()
             if message == "command" and (m or {}).get("message") != "response":
                 self.pushed.append(m)
                 continue
-            if m and m.get("message") in ("status", "selectionchanged") and message != "getstatus":
+            if m and m.get("message") in ("status", "selectionchanged", "optionschanged", "librarychanged") \
+                    and message != "getstatus":
                 self.pushed.append(m)
+                continue
+            if message == "getstatus" and m and m.get("message") != "response" and "hasScore" not in m \
+                    and partial < 5:
+                # Mac #2, 13.12: Dorico also pushes partial "status" notifications (only what changed, ~13 keys,
+                # no noteInputActive/inStepTimeInput), and one was taken as the reply: 74 caret trials on F08, F09,
+                # A1, A2 were recorded as "no caret" with the caret in place. A full reply has hasScore.
+                self.pushed.append(m)
+                partial += 1
                 continue
             return m
 
@@ -219,6 +244,7 @@ class Hammerspoon:
 
     def __init__(self, base, mac_base=None, module=None, dorico_script=None, timeout=170, owner=None):
         self.base, self.timeout = base, timeout
+        self.interruptions = 0     # jobs during which the user worked in another app (runner: "[interrupted: ...]")
         self.dorico_script = dorico_script
         self.mac_base = mac_base or base
         self.module = module or self.mac_base.rstrip("/") + "/doricobridge.lua"
@@ -308,7 +334,8 @@ class Hammerspoon:
         return _Session()
 
     def state(self):
-        """'idle', 'busy', 'paused' (menu-bar switch of the runner) or 'unknown'."""
+        """'idle', 'busy', 'paused' (menu-bar switch of the runner), 'away' (a job waits while the user works in
+        another app) or 'unknown'."""
         try:
             with open(os.path.join(self.base, "out", "_state.txt")) as f:
                 return f.read().strip() or "unknown"
@@ -323,6 +350,8 @@ class Hammerspoon:
         the runner does one job at a time, so a long one makes the reserving agent wait."""
         if self.state() == "paused":
             return False, "PAUSED: the user paused the bridge in the menu bar; nothing was sent to Dorico"
+        announce.gate("lua", next((x.strip() for x in str(lua_body).splitlines()
+                                   if x.strip() and not x.strip().startswith(("--", "local DB"))), ""))
         l = self.lease()
         if dorico and l and l["owner"] != self.owner:
             return False, busy_message(l)
@@ -342,7 +371,11 @@ class Hammerspoon:
             if os.path.exists(out):
                 time.sleep(0.3)
                 text = open(out).read()
+                if "[interrupted:" in text.split("\n", 1)[0]:
+                    self.interruptions += 1
                 return text.startswith("OK"), text.split("\n", 1)[1] if "\n" in text else text
+            if self.state() == "away":       # the job waits while the user works in another app: no timeout
+                t_end = max(t_end, time.time() + 30)
             time.sleep(0.5)
         if self.state() == "paused":
             return False, "PAUSED while waiting: job %s is queued and will run when the user resumes" % name
@@ -373,9 +406,82 @@ class Hammerspoon:
             self._write_lease(dict(l, opened=sorted(set(l.get("opened", [])) | {name})))
         return ok, text
 
-    def close_all(self, discard=False):
-        arg = "true" if discard is True else "{" + ",".join(_lua(x) for x in (discard or [])) + "}"
+    def user_projects(self):
+        """Open projects that are not the bridge's work copies: the user's own work."""
+        return [p for p in (self.projects() or []) if not WORK_COPY.search(str(p))]
+
+    def wait_no_user_project(self, log=print, poll=60, status=None):
+        """Runs that send commands to Dorico wait here while the user has a project open (commands go to the
+        project in front, which could be the user's). Nothing is closed or changed meanwhile."""
+        said = False
+        while True:
+            mine = self.user_projects()
+            if not mine:
+                return
+            if not said:
+                log("waiting: %s open in Dorico; the run goes on when it is closed" % ", ".join(mine))
+                if status:
+                    status("waiting for the user's project to close: %s" % ", ".join(mine))
+                said = True
+            time.sleep(poll)
+
+    def close_everything(self, discard=False):
+        """Close every open project (explicit user command only: `dorico-bridge live close`, the MCP tool).
+        discard=True drops unsaved changes in all of them."""
+        arg = "true" if discard is True else "{}"
         return self.run("local ok, e = DB.closeAll(%s); return ok and 'closed' or ('ERROR ' .. tostring(e))" % arg, 120)
+
+    def guard(self):
+        """Open projects and whether Dorico answers: {"responsive": true|false|null, "open": [...], "work": [...],
+        "user": [...], "max": N}. Uses no Dorico reservation; a hanging Dorico costs about 3 s here."""
+        ok, text = self.run('return hs.json.encode({v = (function() local r, why = DB.responsive(); local s = r and '
+                            'DB.openSummary() or {all = {}, work = {}, user = {}}; return {responsive = r, why = why, '
+                            'open = s.all, work = s.work, user = s.user, max = DB.maxOpenProjects()} end)()}, false)',
+                            30, dorico=False)
+        if not ok:
+            raise RuntimeError(text)
+        return json.loads(text.strip() or "{}").get("v")
+
+    def guard_file(self):
+        """The runner's guard state (out/_guard.json, written every 20 s while Ready for testing is on) or None."""
+        try:
+            with open(os.path.join(self.base, "out", "_guard.json")) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def tidy(self, keep=0):
+        """Close work copies (never the user's projects) until at most `keep` stay open. Call it before and after a
+        test so copies do not pile up. Returns (ok, closed names)."""
+        ok, text = self.run("return table.concat(DB.limitOpen(%d), '\\n')" % int(keep), 180)
+        return ok, [x for x in text.strip().split("\n") if x] if ok else text
+
+    def restart_dorico(self, only_work_copies=True, wait=180):
+        """Quit Dorico (forced if it hangs) and start it again. With only_work_copies (default) it refuses while a
+        project of the user's is open. Returns (ok, text)."""
+        try:
+            g = self.guard()
+        except Exception:  # noqa: BLE001
+            g = {}
+        if not (g or {}).get("responsive"):          # hangs: only the runner's last list says what is open
+            g = {"user": (self.guard_file() or {}).get("user_projects")}
+        if only_work_copies and (g.get("user") is None or g.get("user")):
+            return False, "not restarted: projects of the user are open or unknown (%s)" % (g.get("user") or "?")
+        return self.run("local ok = DB.quitDorico(20); hs.timer.usleep(3e6); "
+                        "return tostring(ok) .. ' ' .. tostring(hs.application.launchOrFocusByBundleID(DB.bundle))",
+                        wait, dorico=True)
+
+    def close_all(self, discard=False):
+        """Close the bridge's work copies (exp-*, atlas copies of fixtures) without saving; with a list, only
+        those names. Projects the user has open are NEVER closed (before 10 December 2026 this closed every
+        project, discarding changes when asked)."""
+        names = [p for p in (self.projects() or []) if WORK_COPY.search(str(p))]
+        if discard not in (True, False, None):      # named projects: exactly those, whatever they are
+            names = [p for p in (self.projects() or []) if any(str(d) == p or str(d) in p for d in discard)]
+        if not names:
+            return True, "closed"
+        arg = "{" + ",".join(_lua(x) for x in names) + "}"
+        return self.run("local ok, e = DB.closeNamed(%s); return ok and 'closed' or ('ERROR ' .. tostring(e))" % arg, 120)
 
     def command(self, *cmds, wait=30, via="auto"):
         """
@@ -481,6 +587,17 @@ class Hammerspoon:
         wait = _lua(wait_command) if wait_command else "nil"
         return self.call("DB.dialog(%s, %s, %s, %s, %s, %d)" % (_lua_list(menu), _lua(title), sets, conf, wait, timeout),
                          timeout + 30)
+
+    def inspect_open_dialog(self, wait_seconds=5, close="Cancel"):
+        """Inspect the currently open dialog's controls and options, then close it."""
+        return self.call("DB.inspectOpenDialog(%s, %s)" % (float(wait_seconds), _lua(close)), 120)
+
+    def drive_open_dialog(self, settings, confirm="OK", wait_command=None, timeout=150):
+        """Apply [(control_id, value), ...] to the currently open dialog, confirm, and wait for its command."""
+        sets = "{" + ",".join("{%s,%s}" % (_lua(k), _lua_value(v)) for k, v in settings) + "}"
+        conf = "false" if confirm is None else _lua(confirm)
+        wait = _lua(wait_command) if wait_command else "nil"
+        return self.call("DB.driveOpenDialog(%s, %s, %s, %d)" % (sets, conf, wait, timeout), timeout + 30)
 
     def log_mark(self):
         """Current size of application.log; pass to commands_since() later."""
@@ -609,6 +726,9 @@ class Hammerspoon:
         Returns the list of responses. First use: Dorico shows "Allow" once. On the Mac with Dorico the
         connection is direct (see direct()).
         """
+        cmds = [r.get("command") for r in requests if isinstance(r, dict) and r.get("command")]
+        announce.gate("command" if cmds else "request",
+                      " ; ".join(cmds) if cmds else " ; ".join(str((r or {}).get("message")) for r in requests))
         if self.direct():
             try:
                 return self._rc_direct(requests, timeout=min(timeout, 60))

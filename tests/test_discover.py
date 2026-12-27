@@ -9,6 +9,9 @@ from contextlib import redirect_stdout
 
 from dorico_bridge import discover as D
 
+# Without a sandbox (Windows, Linux without bubblewrap) candidate code runs only when asked; these checks are ours.
+os.environ.setdefault(D.UNSANDBOXED_ENV, "1")
+
 SPEC = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "dorico-file-format"))
 
 GOOD = '''def check(c):
@@ -29,6 +32,10 @@ COUNTEREXAMPLE: A flow element without flowID.
 
 
 class Guard(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "macOS only")
+    def test_the_macos_sandbox_works(self):
+        self.assertEqual(D.sandbox(), ("sandbox-exec", None))
+
     def test_accepts_a_read_only_check(self):
         self.assertIsNone(D.validate(GOOD))
 
@@ -42,6 +49,20 @@ class Guard(unittest.TestCase):
                "def check(c, d):\n    return 1",
                "def other(c):\n    return 1",
                "def check(c):\n    return ("]
+        for code in bad:
+            self.assertIsNotNone(D.validate(code), code)
+
+    def test_rejects_reflection_and_attribute_access_by_name(self):
+        # 13.12.2026: operator.attrgetter("__globals__")(expect) reached subprocess from inside a check
+        bad = ['import operator\ng = operator.attrgetter("__globals__")(expect)\ndef check(c):\n    return 0',
+               "from operator import attrgetter as ag\ndef check(c):\n    return 0",
+               "from operator import methodcaller\ndef check(c):\n    return 0",
+               "import string\ndef check(c):\n    return string.Formatter().get_field('0', [c], {})",
+               "def check(c):\n    def g():\n        yield it.gi_frame.f_back.f_globals\n    it = g()\n    return 0",
+               "def check(c):\n    return int.mro()",
+               "def check(c):\n    match expect:\n        case Exception(__globals__=g):\n            return 0\n    return 0",
+               "def check(c):\n    return __build_class__",
+               "def check(c):\n    try:\n        1 / 0\n    except Exception as e:\n        return e.with_traceback(None)"]
         for code in bad:
             self.assertIsNotNone(D.validate(code), code)
 
@@ -74,9 +95,51 @@ class OnFixtures(unittest.TestCase):
         self.assertIn("0 instances", D.feedback(r))
         self.assertIn("rejected", D.run_check("import os\ndef check(c):\n    return 1\n", self.files))
 
+    def test_modules_are_stand_ins_without_the_modules_they_import(self):
+        r = D.run_check("import fractions\ndef check(c):\n    return fractions.sys\n", self.files)
+        self.assertEqual(r["error"], len(self.files))
+        self.assertIn("no attribute 'sys'", r["errors"][0])
+        ok = ("from collections import Counter, abc\nimport collections.abc, re, operator, functools\n"
+              "def check(c):\n    expect(operator.itemgetter(0)([5]) == 5, 'itemgetter')\n"
+              "    expect(isinstance({}, collections.abc.Mapping), 'abc')\n    return len(Counter('aab'))\n")
+        r = D.run_check(ok, self.files)
+        self.assertEqual((r["pass"], r["error"]), (len(self.files), 0), r)
+
+    def test_without_a_sandbox_candidate_code_is_not_run_unless_asked(self):
+        saved, env = list(D._sandbox_cache), os.environ.pop(D.UNSANDBOXED_ENV, None)
+        D._sandbox_cache[:] = [("none", "no sandbox on this system")]
+        try:
+            r = D.run_check(GOOD, self.files[:1])
+            self.assertIn(D.UNSANDBOXED_ENV, r.get("rejected", ""))
+        finally:
+            D._sandbox_cache[:] = saved
+            if env is not None:
+                os.environ[D.UNSANDBOXED_ENV] = env
+
+    @unittest.skipUnless(D.sandbox()[0] != "none", "no sandbox on this system")
+    def test_sandbox_reads_only_python_and_the_corpus(self):
+        # the security boundary itself: plain Python (no guard, no stand-ins) inside the sandbox
+        import subprocess
+        outside = tempfile.mkdtemp(prefix="dorico-secret-")
+        secret = os.path.join(outside, "secret.txt")
+        with open(secret, "w") as fh:
+            fh.write("secret")
+        probe = ("import socket\nfor p in (%r, %r):\n    try:\n        open(p, 'rb').read(); print('READ', p)\n"
+                 "    except OSError:\n        print('NO', p)\ntry:\n    open(%r, 'w').write('x'); print('WROTE')\n"
+                 "except OSError:\n    print('NOWRITE')\ntry:\n    socket.create_connection(('1.1.1.1', 80), 3); print('NET')\n"
+                 "except OSError:\n    print('NONET')\n") % (self.files[0], secret, self.files[0] + ".x")
+        name, cmd, tmp = D.sandboxed([sys.executable, "-I", "-c", probe], read_files=self.files[:1])
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout
+        self.assertIn("READ " + self.files[0], out, out)
+        self.assertIn("NO " + secret, out)
+        self.assertIn("NOWRITE", out)
+        self.assertIn("NONET", out)
+        self.assertFalse(os.path.exists(self.files[0] + ".x"))
+
     def test_builtins_are_restricted_at_run_time(self):
-        r = D.run_check("def check(c):\n    f = [x for x in (len,)][0]\n    return len(dir())\n", self.files)
-        self.assertEqual(r["error"], len(self.files))          # dir is not among the allowed built-ins
+        self.assertIn("rejected", D.run_check("def check(c):\n    return len(dir())\n", self.files))   # guard
+        r = D.run_check("def check(c):\n    f = [x for x in (len,)][0]\n    return id(c)\n", self.files)
+        self.assertEqual(r["error"], len(self.files))          # id is not among the allowed built-ins
 
     def test_prompt_lists_known_properties_and_an_excerpt(self):
         import random

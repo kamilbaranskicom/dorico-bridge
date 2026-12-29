@@ -323,6 +323,7 @@ def export_pdfs(hs, source_local, dest_local, dest_mac, layouts=None):
     if not ok or "ERROR" in text:
         return {"ok": False, "error": "could not open the copy: %s" % text}
     ok, text = hs.command("Print.ExportAllLayoutsAsPDF", wait=240, via="auto")
+    _projects_when_ready(hs, wait=2)                  # a big project keeps Dorico busy for some time after the export
     hs.close_all(discard=[os.path.splitext(name)[0]])
     stray = [f for f in os.listdir(os.path.join(dest_local, "_source")) if f.endswith(".pdf")]
     for f in stray:                                   # layouts without an export entry go next to the project

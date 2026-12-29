@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Fixed: `export-pdfs` of a big project reported a failure although every PDF was there, because Dorico was still busy
+  when the copy was to be closed (Dorico 6.2.40, 48 layouts). It now waits until Dorico answers again.
 - Extended `dorico-bridge markings` (and `list_markings`): now reads `CombinedDynamicDefinition` (`fp`, `ffp`),
   `ForceDynamicDefinition` (`sfz`, `sffz`, `rfz`, `fz`), linked dynamic flags (`DYN-3`), repeat markers,
   repeat endings and barlines (`REP-1`), fermatas/breath marks/caesuras (`PAUSE-1`), octave lines (`OTT-1`),

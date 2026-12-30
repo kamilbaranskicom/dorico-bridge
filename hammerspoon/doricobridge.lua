@@ -622,10 +622,10 @@ end
 
 -- Bring a project window to the front and wait until it is the main window (0.7 s at most). While the user works the
 -- window becomes Dorico's main window behind the user's (File > Close Project acts on it); if Dorico does not do that
--- or its menu stays grey, the job waits for the user after all.
-function M.bringFront(w)
+-- or its menu stays grey, or closing did not work that way (hard), the job waits for the user after all.
+function M.bringFront(w, hard)
   local function main() return A(w, "AXMain") == true end
-  if M.userBusy() then
+  if M.userBusy() and not hard then
     pcall(function() w:setAttributeValue("AXMain", true) end)
     if M.waitFor(main, 1.5, 0.05) and M.waitFor(M.closeProjectEnabled, 1.5, 0.1) then return end
   end
@@ -647,7 +647,7 @@ function M.closeAll(discard)
     local ps = M.projects()
     if #ps == 0 then return true end
     local p = ps[1]
-    M.bringFront(p.w)
+    M.bringFront(p.w, round > 1)
     M.menu({ "File", "Close Project" })
     for i = 1, 100 do
       M.sleep(0.15)
@@ -701,7 +701,7 @@ function M.closeNamed(names)
     local p
     for _, q in ipairs(M.projects()) do if want[q.name] then p = q; break end end
     if not p then return true end
-    M.bringFront(p.w)
+    M.bringFront(p.w, round > 1)
     -- 13.12.2026 (Mac #2): Dorico can keep every File menu item greyed out with no dialog open; clicking then
     -- does nothing and each round waited 15 s for nothing (closeNamed of 11 copies took 267 s, every 5 min).
     if not M.closeProjectEnabled() and not M.unstick() then

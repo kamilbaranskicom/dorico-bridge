@@ -5,6 +5,10 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Opening, exporting and closing a work copy in a job of a test queue go on behind your windows while you work in another
+  app; only steps that need the mouse or the keys wait for you.
+- Ready for testing switched on starts the queue at once (2 s after the pointer stops; it used to take up to 35 s).
+- A step is marked as disturbed by your mouse or keyboard only when it used them itself or when Dorico got the input.
 - Fixed: a job of a test queue took the mouse out of the user's hand while Dorico was in front (the pointer was put back
   every second). It now makes no click, key, scroll or pointer move until your mouse and keys have been still for 20 s
   (`user_away_resume_seconds` in `config.json`), and says so in the menu bar (🎼💤).

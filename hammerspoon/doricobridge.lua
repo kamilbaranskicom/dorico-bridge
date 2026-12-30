@@ -390,6 +390,18 @@ local function textless(button)
   end
 end
 
+-- "Missing Fonts" with an unreadable text: Dorico's log says that it stands at that question ("Checking for missing fonts", and
+-- "...done" only after the answer).
+local function askingFonts(d)
+  if d.text ~= "" then return false end
+  local f = io.open(M.logfile)
+  if not f then return false end
+  f:seek("set", math.max(0, f:seek("end") - 200000))
+  local s = f:read("a"); f:close()
+  local last = s:match(".*Checking for missing fonts([^\n]*)")
+  return last ~= nil and not last:find("done", 1, true)
+end
+
 M.openAnswers = {
   { button = "Do Not Activate" },                       -- "Activate playback?"
   { text = "earlier version", button = "OK" },          -- the project was saved by an earlier Dorico
@@ -401,6 +413,7 @@ M.openAnswers = {
   -- 13.12 (Mac #2): a user template (NotePerformer) not installed here offers ONLY "Use Auto Playback Template" - the
   -- Continue rule above matched the text but had no button, and every open stopped at the dialog. Fallback:
   { text = "playback template", button = "Use Auto Playback Template" },
+  { button = "OK", check = askingFonts },
   { button = "Continue", check = textless("Use Auto Playback Template") },                    -- the same two, text unreadable
   { button = "Use Auto Playback Template", check = textless("Use Auto Playback Template") },
   { text = "future application", button = "OK" },       -- VST plugin (e.g. Kontakt) needs a newer version

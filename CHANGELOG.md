@@ -7,6 +7,7 @@ a minor version may change command-line options or MCP tool arguments.
 
 - Fixed: "This project uses a playback template that is not installed" stopped every job when Accessibility could not read the
   text of the dialog. It is now known by its buttons too, and answered as before (Continue: the project stays as it is).
+  The same for "Missing Fonts": with an unreadable text Dorico's log tells that it is this question.
 - Fixed: closing a work copy while its options window was open crashed Dorico (6.2.40). The window is closed first.
 - Fixed: after a crash, Dorico's offer to recover auto-saves stopped every export when the only auto-saves were the bridge's own
   `exp-*` copies. They are now discarded there too, as in experiments; anything else on the list is still left to you.

@@ -28,11 +28,12 @@ function app.selectMenuItem(_, p) if p[2] == "Close Project" then
 package.loaded["hs.axuielement"] = { systemWideElement = function() return { setTimeout = nofun } end, applicationElement = function() return appel end }
 hs = { timer = { usleep = function(us) T = T + us / 1e6; run() end, secondsSinceEpoch = function() return T end },
   application = { get = function(b) if b:find("dorico6") then return app end end }, fs = { attributes = nofun },
-  screen = { allScreens = function() return {} end, primaryScreen = nofun, find = nofun }, json = {}, eventtap = {},
+  screen = { allScreens = function() return {} end, primaryScreen = nofun, find = nofun }, json = { encode = function(t) return t.text .. "|" .. table.concat(t.buttons, ",") end }, eventtap = {},
   execute = function(c) OPEN = OPEN .. c
     if not SILENT then log("Executing command: File.Open?File=Song.dorico") end
-    local blank = arg[3] == "template"
-    at(1, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = blank and "" or "missing fonts" } })
+    local blank, nofonts = arg[3] == "template", arg[3] == "nofonts"
+    if arg[3] == "fonts" then log("Checking for missing fonts") elseif nofonts then log("Checking for missing fonts...done") end
+    at(1, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = arg[3] and arg[3]:find("^[tfn]") and "" or "missing fonts" } })
       d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = blank and "Continue" or "OK" }, press = function() drop(d); FONTS = T
         at(T + 2, function() SONG = el({ a = { AXSubrole = "AXStandardWindow", AXTitle = "Flow 1 in Song" } }); wins[#wins + 1] = SONG
           if not SILENT then log("notifyPostCommandExecute: File.Open?File=Song.dorico (9 ms)") end end)
@@ -88,6 +89,11 @@ class OpenClose(unittest.TestCase):
         fonts, *_, left = self.go("template")              # 30 December 2026: its text was a dead reference, every job stopped
         self.assertLessEqual(fonts, 0.3)
         self.assertEqual(left, 0)
+
+    def test_missing_fonts_without_a_text_is_known_from_the_log(self):
+        self.assertLessEqual(self.go("fonts")[0], 0.3)
+        with self.assertRaisesRegex(AssertionError, "dialog: "):    # any other window with an OK button is still left alone
+            self.go("nofonts")
 
     def test_the_options_window_goes_before_the_project(self):
         self.assertEqual(self.go("options")[3], 0)         # closing the project first crashes Dorico

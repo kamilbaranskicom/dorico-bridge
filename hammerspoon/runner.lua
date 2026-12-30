@@ -633,6 +633,16 @@ end
 -- queue runs here and the user is working, the user's app gets the front back at once - unless the user went to Dorico
 -- (a click or the Command key within the last second).
 local userApp
+-- one request is not always heard while Dorico is still coming up (30.12.2026: once in six it stayed 1.9 s): look again
+local function giveBack(more)
+  userApp:activate()
+  DORICO_BRIDGE_FRONT_TIMER = more > 0 and hs.timer.doAfter(0.15, function()
+    local f = hs.application.frontmostApplication()
+    local chose = DORICO_BRIDGE_UI and DORICO_BRIDGE_UI.chose
+    if f and (f:name() or ""):match("^Dorico") and handOn() and readyOn()
+        and not (chose and hs.timer.secondsSinceEpoch() - chose < 1) then giveBack(more - 1) end
+  end) or nil
+end
 if DORICO_BRIDGE_FRONT_WATCH then DORICO_BRIDGE_FRONT_WATCH:stop() end
 DORICO_BRIDGE_FRONT_WATCH = hs.application.watcher.new(function(name, event, app)
   if event ~= hs.application.watcher.activated or not name then return end
@@ -644,7 +654,7 @@ DORICO_BRIDGE_FRONT_WATCH = hs.application.watcher.new(function(name, event, app
   if chose and hs.timer.secondsSinceEpoch() - chose < 1 then return end
   if userApp and handOn() and hs.fs.attributes(queueNowPath) and readyOn() then
     print(os.date("%H:%M:%S") .. " dorico-bridge: Dorico came to the front by itself, back to " .. tostring(userApp:name()))
-    userApp:activate()
+    giveBack(12)
   end
 end)
 DORICO_BRIDGE_FRONT_WATCH:start()

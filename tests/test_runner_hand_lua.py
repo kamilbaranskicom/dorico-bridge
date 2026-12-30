@@ -171,6 +171,14 @@ class Hand(unittest.TestCase):
             go(60); SAY(a, b, dorico())""")
         self.assertEqual((typing, went_there, idle), ("1", "0", "0"))
 
+    def test_and_again_when_dorico_did_not_let_go(self):
+        (stubborn, then),  = self.go("""
+            local BACK = 0; local claude = { name = function() return "Claude" end }
+            claude.activate = function() BACK = BACK + 1; if BACK == 4 then FRONT = "Claude" end end
+            CAME("Claude", "activated", claude); hand("keyDown", 5); FRONT = "Dorico 6"; CAME("Dorico 6", "activated", {})
+            go(1); local a = BACK; go(3); SAY(a, BACK)""")
+        self.assertEqual((stubborn, then), ("4", "4"))
+
     def test_the_answer_says_whether_the_mouse_was_used_and_the_bursts_whether_dorico_got_them(self):
         (without,), (with_input,), (claude, dorico, move) = self.go("""
             job("job_a", "return 1"); go(1); SAY((answer("job_a"):gsub("\\n.*", "")))

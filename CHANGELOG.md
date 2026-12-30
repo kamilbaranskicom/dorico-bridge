@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Fixed: after a crash, Dorico's offer to recover auto-saves stopped every export when the only auto-saves were the bridge's own
+  `exp-*` copies. They are now discarded there too, as in experiments; anything else on the list is still left to you.
 - Opening, exporting and closing a work copy in a job of a test queue go on behind your windows while you work in another
   app; only steps that need the mouse or the keys wait for you.
 - Ready for testing switched on starts the queue at once (2 s after the pointer stops; it used to take up to 35 s).

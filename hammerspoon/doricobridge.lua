@@ -357,9 +357,10 @@ end
 -- the project as it is and changes no preference ("Do not show this again" is never ticked). `text`: a plain,
 -- lowercase part of the dialog's text (nil: any dialog with that button).
 -- Fail-closed check for Dorico's auto-save recovery dialog: returns true only when every listed project
--- name is an automated test/atlas copy (*.local-*, F##-*, A#-*, or containing "atlas").
+-- name is an automated test/atlas copy (exp-*, *.local-*, F##-*, A#-*, or containing "atlas"). exp-* as in
+-- experiments.py recovery_rule: every copy the bridge makes for live work has that prefix.
 local function isTestProjectName(s)
-  return s:find("%.local%-") ~= nil or s:find("^[FA]%d+%-") ~= nil or s:lower():find("atlas", 1, true) ~= nil
+  return s:find("^exp%-") ~= nil or s:find("%.local%-") ~= nil or s:find("^[FA]%d+%-") ~= nil or s:lower():find("atlas", 1, true) ~= nil
 end
 local function onlyTestProjects(d)
   if not d or not d.el then return false end

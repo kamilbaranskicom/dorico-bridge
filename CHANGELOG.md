@@ -5,6 +5,7 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Fixed: closing a work copy while its options window was open crashed Dorico (6.2.40). The window is closed first.
 - Fixed: after a crash, Dorico's offer to recover auto-saves stopped every export when the only auto-saves were the bridge's own
   `exp-*` copies. They are now discarded there too, as in experiments; anything else on the list is still left to you.
 - Opening, exporting and closing a work copy in a job of a test queue go on behind your windows while you work in another

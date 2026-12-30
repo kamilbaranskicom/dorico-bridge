@@ -41,6 +41,15 @@ SILENT = arg[3] == "silent"
 if arg[3] == "busy" then DORICO_BRIDGE_USER_BUSY = function() return true end end
 local DB = dofile(arg[1]); DB.logfile = LOG; DB.placeWindows = nofun; DB.limitOpen = nofun
 assert(DB.open("/x/Song.dorico")); OPENED = T
+if arg[3] == "options" then
+  local o; o = el({ a = { AXSubrole = "AXDialog", AXTitle = "Song - Engraving Options" } })
+  o.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "Apply" }, press = function() error("Apply was pressed") end }),
+    el({ a = { AXRole = "AXButton", AXTitle = "Close" }, press = function() at(T + 0.4, function() drop(o) end) end }) }
+  wins[#wins + 1] = o
+  local select = app.selectMenuItem
+  app.selectMenuItem = function(s, p) if p[2] == "Close Project" then
+    for _, w in ipairs(wins) do if w == o then error("Dorico crashes") end end end return select(s, p) end
+end
 assert(DB.closeNamed({ "Song" }))
 print(string.format("%.2f %.2f %.2f %d", FONTS - 1, OPENED - (READY or FONTS + 2), T - OPENED, #wins))
 if arg[3] == "busy" then print(FRONT, OPEN:find("open -g -b", 1, true) or 0) end
@@ -66,6 +75,9 @@ class OpenClose(unittest.TestCase):
         self.assertGreater(close, 3.5)                 # Dorico is busy closing: no answer is not "closed"
         self.assertLess(close, 9)
         self.assertEqual(left, 0)
+
+    def test_the_options_window_goes_before_the_project(self):
+        self.assertEqual(self.go("options")[3], 0)         # closing the project first crashes Dorico
 
     def test_while_the_user_works_nothing_comes_to_the_front(self):
         front, in_background = self.go("busy")

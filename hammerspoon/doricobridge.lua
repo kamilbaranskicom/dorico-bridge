@@ -648,6 +648,9 @@ function M.closeAll(discard)
     local ps = M.projects()
     if #ps == 0 then return true end
     local p = ps[1]
+    local mine = discard == true
+    if not mine then for _, n in ipairs(discard) do if p.name:find(M.loose(n)) then mine = true end end end
+    if mine and not M.closeOwnWindows(p.name) then return false, "a window of " .. p.name .. " stays open" end
     M.bringFront(p.w, round > 1)
     M.menu({ "File", "Close Project" })
     for i = 1, 100 do
@@ -695,6 +698,25 @@ function M.unstick()
   end
   return en
 end
+-- 30.12.2026 (Mac #2, Dorico 6.2.40): closing a project while its Engraving Options window is open crashes Dorico (twice; Qt assert
+-- in setFocusWidget while the window is hidden), and the next job finds "auto-saved projects can be recovered". So a
+-- project's own windows ("<project> - Engraving Options", ...) go first: Cancel or Close, never Apply or OK.
+function M.closeOwnWindows(name)
+  local pat = "^" .. M.loose(name) .. " %- "
+  for _ = 1, 12 do
+    local x
+    for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do
+      if A(w, "AXSubrole") ~= "AXStandardWindow" and (A(w, "AXTitle") or ""):find(pat) then x = w; break end
+    end
+    if not x then return true end
+    if not (M.pressTitled(x, "Cancel") or M.pressTitled(x, "Close")) then
+      local b = A(x, "AXCloseButton")
+      if b then b:performAction("AXPress") end
+    end
+    M.sleep(0.3)
+  end
+  return false
+end
 function M.closeNamed(names)
   local want = {}
   for _, n in ipairs(names or {}) do want[n] = true end
@@ -702,6 +724,9 @@ function M.closeNamed(names)
     local p
     for _, q in ipairs(M.projects()) do if want[q.name] then p = q; break end end
     if not p then return true end
+    if not M.closeOwnWindows(p.name) then
+      return false, "a window of " .. p.name .. " stays open; closing the project now would crash Dorico"
+    end
     M.bringFront(p.w, round > 1)
     -- 13.12.2026 (Mac #2): Dorico can keep every File menu item greyed out with no dialog open; clicking then
     -- does nothing and each round waited 15 s for nothing (closeNamed of 11 copies took 267 s, every 5 min).

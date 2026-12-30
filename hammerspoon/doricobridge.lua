@@ -125,6 +125,21 @@ function M.text(e)
   end
   return table.concat(t, " | ")
 end
+-- The children of an element, all of them alive. In a window whose content has just changed Dorico (Qt 6, 6.2.40) answers AXChildren
+-- with 10-20 % dead references ("AXUIElementRef is invalid"), the same ones however often it is asked: buttons, whole
+-- groups, "Apply" itself were missing (30.12.2026). AXChildrenInNavigationOrder has living references to the same elements.
+function M.children(e)
+  local l = A(e, "AXChildren")
+  if type(l) ~= "table" then return {} end
+  for _, k in ipairs(l) do
+    local ok, role, err = pcall(function() return k:attributeValue("AXRole") end)
+    if ok and role == nil and err then
+      local nav = A(e, "AXChildrenInNavigationOrder")
+      return type(nav) == "table" and #nav >= #l and nav or l
+    end
+  end
+  return l
+end
 function M.findAll(root, role, pat, maxDepth, limit)
   local res, n = {}, 0
   local function walk(e, d)
@@ -133,8 +148,7 @@ function M.findAll(root, role, pat, maxDepth, limit)
     local r = A(e, "AXRole")
     if r ~= "AXMenuBar" then
       if (not role or r == role) and (not pat or M.text(e):find(pat)) then res[#res + 1] = e end
-      local kids = A(e, "AXChildren")
-      if type(kids) == "table" then for _, k in ipairs(kids) do walk(k, d + 1) end end
+      for _, k in ipairs(M.children(e)) do walk(k, d + 1) end
     end
   end
   walk(root, 0)

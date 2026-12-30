@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Fixed: controls of Dorico's windows that were there but could not be found (`DB.findAll`, `DB.pressTitled`, ...): Dorico
+  answers with dead references to some of them, and the living ones are asked for now (KNOWLEDGE LIVE-75).
 - Fixed: closing a work copy while its options window was open crashed Dorico (6.2.40). The window is closed first.
 - Fixed: after a crash, Dorico's offer to recover auto-saves stopped every export when the only auto-saves were the bridge's own
   `exp-*` copies. They are now discarded there too, as in experiments; anything else on the list is still left to you.

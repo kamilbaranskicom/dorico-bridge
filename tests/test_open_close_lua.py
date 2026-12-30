@@ -41,6 +41,14 @@ SILENT = arg[3] == "silent"
 if arg[3] == "busy" then DORICO_BRIDGE_USER_BUSY = function() return true end end
 local DB = dofile(arg[1]); DB.logfile = LOG; DB.placeWindows = nofun; DB.limitOpen = nofun
 assert(DB.open("/x/Song.dorico")); OPENED = T
+if arg[3] == "dead" then
+  local dead = { attributeValue = function() return nil, "AXUIElementRef is invalid" end }
+  local ok, apply = el({ a = { AXRole = "AXButton", AXTitle = "Close" } }), el({ a = { AXRole = "AXButton", AXTitle = "Apply" } })
+  local w = el({ a = { AXRole = "AXWindow", AXChildren = { dead, ok }, AXChildrenInNavigationOrder = { apply, ok } } })
+  assert(#DB.findAll(w, "AXButton") == 2 and DB.find(w, "AXButton", "^Apply$"))
+  w.a.AXChildrenInNavigationOrder = nil
+  assert(#DB.findAll(w, "AXButton") == 1)
+end
 if arg[3] == "options" then
   local o; o = el({ a = { AXSubrole = "AXDialog", AXTitle = "Song - Engraving Options" } })
   o.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "Apply" }, press = function() error("Apply was pressed") end }),
@@ -75,6 +83,9 @@ class OpenClose(unittest.TestCase):
         self.assertGreater(close, 3.5)                 # Dorico is busy closing: no answer is not "closed"
         self.assertLess(close, 9)
         self.assertEqual(left, 0)
+
+    def test_dead_references_are_replaced_by_living_ones(self):
+        self.go("dead")
 
     def test_the_options_window_goes_before_the_project(self):
         self.assertEqual(self.go("options")[3], 0)         # closing the project first crashes Dorico

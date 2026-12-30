@@ -197,5 +197,5 @@ in dorico-file-format), English-only messages and documentation, no Dorico proje
 no tokens, session files or personal paths, at most 3 MB per file and 10 MB in total. The title and the
 description come from the session's FINDING.md (the score.dtn diff only with `--include-diff`, because it
 can contain the music of the project you used). Without write access the bridge forks the repository
-with the GitHub CLI (`gh auth login` once). Pull requests run the same checks on GitHub
-(`.github/workflows/checks.yml`). Claude Code: skill `/contribute`.
+with the GitHub CLI (`gh auth login` once). Pull requests run the same checks (`.kbci.json`, on the
+maintainer's computers; one from a fork runs them once the maintainer has looked at it). Claude Code: skill `/contribute`.

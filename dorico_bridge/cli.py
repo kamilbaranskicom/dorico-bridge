@@ -97,7 +97,7 @@ dorico-bridge command line.
     dorico-bridge contribute [NAME] [--repo DIR] [--title T] [--only PATH ...] [--include-diff] [--trailer T] [--yes]
                            checks the changes (tests, English, no projects or private data, size); with --yes
                            commits them on branch learn/NAME, pushes (to a fork if needed) and opens a pull request
-    dorico-bridge contribute --check-only [--repo DIR] [--base REF]      checks only (GitHub Actions run this)
+    dorico-bridge contribute --check-only [--repo DIR] [--base REF]      checks only (the checks of a pull request run this)
     dorico-bridge anonymize SRC DST [--title T]       copy without Project Info, user paths and previews
     dorico-bridge private-terms add PROJECT ... | list | path
                            names, titles and lyric phrases contribute must never send (kept on this computer)

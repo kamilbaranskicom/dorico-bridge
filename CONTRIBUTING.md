@@ -21,7 +21,7 @@ teach it something, and an AI agent can do the coding part with you.
   projects of your learning sessions and the terms you add with `dorico-bridge private-terms add PROJECT`.
 - Every capability has a status (`implemented` until tested end to end, then `verified` with the Dorico
   version) and is exposed in both the CLI and the MCP server.
-- `python3 -m unittest discover -s tests` must pass (GitHub runs it on every pull request).
+- `python3 -m unittest discover -s tests` must pass (it runs on every pull request, on the maintainer's own computers: `.kbci.json`, statuses `kbci/...`).
 
 ## Rules for changes (agents and people)
 
@@ -36,5 +36,5 @@ teach it something, and an AI agent can do the coding part with you.
   implemented. The entry says what was checked.
 - **Name the agent.** Every change says who made it: `dorico-bridge contribute --made-with "<agent and model>"`
   (or "<name>, by hand"); commits made without `contribute` carry a `Co-Authored-By:` trailer.
-- **Code:** Python 3.10 or newer (GitHub tests 3.10 and 3.12); file edits never write over their input;
+- **Code:** Python 3.10 or newer (the checks run 3.10 and 3.12); file edits never write over their input;
   every capability in both the CLI and the MCP server.

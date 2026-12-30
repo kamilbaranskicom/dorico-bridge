@@ -66,6 +66,17 @@ function M.app() return hs.application.get(M.bundle) end
 -- Inside a job of runner.lua hs.timer.usleep hands control back to Hammerspoon (the job is a coroutine), so the menu
 -- bar answers while a job waits; elsewhere it blocks as before.
 function M.sleep(s) hs.timer.usleep(math.floor(s * 1e6)) end
+-- Wait until fn() is true, looking every `step` s, at most `timeout` s; returns its value (30.12.2026: fixed waits of
+-- 0.5-1 s after every click made up a third of an export).
+function M.waitFor(fn, timeout, step)
+  local t_end = hs.timer.secondsSinceEpoch() + (timeout or 1)
+  while true do
+    local v = fn()
+    if v then return v end
+    if hs.timer.secondsSinceEpoch() >= t_end then return nil end
+    M.sleep(step or 0.1)
+  end
+end
 -- Preferred screen for Dorico windows: <bridge folder>/config.json {"screen_uuid", "screen_name"},
 -- chosen in the runner's menu-bar menu. Without it windows stay where they are.
 function M.preferredScreen()
@@ -501,7 +512,7 @@ function M.dismissDialogs(answers, seconds)
       end
     end
     if not did and hs.timer.secondsSinceEpoch() >= deadline then break end
-    M.sleep(did and 0.4 or 0.5)
+    M.sleep(did and 0.25 or 0.15)
   until not did and hs.timer.secondsSinceEpoch() >= deadline
   if M.dismissTour() > 0 then
     dismissed[#dismissed + 1] = { text = "Guided Tour", buttons = { "Finish Tour" }, pressed = "Finish Tour" }
@@ -547,10 +558,21 @@ function M.open(path, answers, launch)
       end
     end
   end
+  -- 30.12.2026: dialogs were looked for once a second, and 3 more seconds went by after the window was there. Now
+  -- every 0.2 s, and the log says when the project is ready ("Document setup and activation complete" comes after
+  -- File.Open, seconds later in a big project). Without a File.Open in the log (already open, other version) a window
+  -- without dialogs for 3 s counts as open, as before; with it, but without the line about being ready, 20 s.
+  local pos, now = logsize(), hs.timer.secondsSinceEpoch
+  local function ready()
+    local s = M.logSince(pos)
+    if s:find("notifyPostCommandExecute: File.Open", 1, true)
+        and s:find("Document setup and activation complete", 1, true) then return 0 end
+    return s:find("Executing command: File.Open", 1, true) and 20 or 3
+  end
   if launch ~= false and not (M.app() and win()) then hs.execute("open -b " .. shq(M.bundle) .. " " .. shq(path)) end
-  local unknown, since = nil, 0
-  for i = 1, 180 do
-    M.sleep(1)
+  local unknown, since, quiet, t_end = nil, 0, nil, now() + 180
+  while now() < t_end do
+    M.sleep(0.2)
     if M.app() then
       local seen, pressed = nil, false
       for _, d in ipairs(M.dialogs()) do
@@ -567,24 +589,37 @@ function M.open(path, answers, launch)
         end
       end
       local w = win()
-      if w and not seen and not pressed then
+      if not w or seen or pressed then quiet = nil else quiet = quiet or now() end
+      if quiet and now() - quiet >= ready() then
         M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
         M.placeWindows()
-        local late = M.dismissDialogs(answers, 3)
+        local late = M.dismissDialogs(answers, 0.5)
         for _, ld in ipairs(late) do M.lastOpenDialogs[#M.lastOpenDialogs + 1] = ld end
         return w, nil, M.lastOpenDialogs
       end
       if seen then                                   -- unknown dialog: still there after 3 s -> ask the caller
-        if unknown == seen.text then since = since + 1 else unknown, since = seen.text, 1 end
-        if since >= 3 then
+        if unknown ~= seen.text then unknown, since = seen.text, now() end
+        if now() - since >= 3 then
           return nil, "dialog: " .. hs.json.encode({ text = seen.text, buttons = seen.buttons }, false)
         end
       else
-        unknown, since = nil, 0
+        unknown = nil
       end
     end
   end
   return nil, "could not open " .. path
+end
+
+-- Bring a project window to the front and wait until it is the main window (0.7 s at most).
+function M.bringFront(w)
+  M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
+  M.waitFor(function() return A(w, "AXMain") == true end, 0.7, 0.05)
+end
+-- Has the window of project `p` (from M.projects()) closed? While Dorico is busy closing it answers nothing at all,
+-- which must not be taken for a closed window: then ask again.
+function M.windowGone(p)
+  if A(p.w, "AXTitle") then return false end
+  return M.responsive() ~= false
 end
 
 -- close every open project; projects with unsaved changes are discarded only if their name matches `discard`
@@ -595,10 +630,10 @@ function M.closeAll(discard)
     local ps = M.projects()
     if #ps == 0 then return true end
     local p = ps[1]
-    M.activate(); p.w:performAction("AXRaise"); pcall(function() p.w:setAttributeValue("AXMain", true) end); M.sleep(0.7)
+    M.bringFront(p.w)
     M.menu({ "File", "Close Project" })
-    for i = 1, 30 do
-      M.sleep(0.5)
+    for i = 1, 100 do
+      M.sleep(0.15)
       local dlg
       for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do if M.find(x, "AXButton", "^Don.t Save$", 5) then dlg = x end end
       if dlg then
@@ -607,9 +642,8 @@ function M.closeAll(discard)
         if ok then M.press(M.find(dlg, "AXButton", "^Don.t Save$", 5))
         else M.press(M.find(dlg, "AXButton", "^Cancel$", 5)); return false, "unsaved changes in " .. p.name end
       end
-      if not A(p.w, "AXTitle") then break end
+      if M.windowGone(p) then break end
     end
-    M.sleep(1)
   end
   return false, "could not close all projects"
 end
@@ -650,22 +684,21 @@ function M.closeNamed(names)
     local p
     for _, q in ipairs(M.projects()) do if want[q.name] then p = q; break end end
     if not p then return true end
-    M.activate(); p.w:performAction("AXRaise"); pcall(function() p.w:setAttributeValue("AXMain", true) end); M.sleep(0.7)
+    M.bringFront(p.w)
     -- 13.12.2026 (Mac #2): Dorico can keep every File menu item greyed out with no dialog open; clicking then
     -- does nothing and each round waited 15 s for nothing (closeNamed of 11 copies took 267 s, every 5 min).
     if not M.closeProjectEnabled() and not M.unstick() then
       return false, "File > Close Project is disabled (no dialog open: Dorico's menus are stuck)"
     end
     M.menu({ "File", "Close Project" })
-    for i = 1, 30 do
-      M.sleep(0.5)
+    for i = 1, 100 do
+      M.sleep(0.15)
       for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
         local b = M.find(x, "AXButton", "^Don.t Save$", 5)
         if b then M.press(b) end
       end
-      if not A(p.w, "AXTitle") then break end
+      if M.windowGone(p) then break end
     end
-    M.sleep(1)
   end
   return false, "could not close the work copies"
 end
@@ -675,17 +708,17 @@ end
 function M.closeOne(name, save)
   for _, p in ipairs(M.projects()) do
     if p.name == name or p.name:find(M.loose(name)) then
-      M.activate(); p.w:performAction("AXRaise"); pcall(function() p.w:setAttributeValue("AXMain", true) end); M.sleep(0.7)
+      M.bringFront(p.w)
       if save and not M.save() then return false, "not saved: " .. p.name end
       M.menu({ "File", "Close Project" })
-      for _ = 1, 30 do
-        M.sleep(0.5)
+      for _ = 1, 100 do
+        M.sleep(0.15)
         for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
           if M.find(x, "AXButton", "^Don.t Save$", 5) then
             M.press(M.find(x, "AXButton", "^Cancel$", 5)); return false, "unsaved changes in " .. p.name
           end
         end
-        if not A(p.w, "AXTitle") then return true, "closed " .. p.name end
+        if M.windowGone(p) then return true, "closed " .. p.name end
       end
       return false, "could not close " .. p.name
     end

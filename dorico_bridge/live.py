@@ -366,17 +366,24 @@ class Hammerspoon:
             f.write(code)
         os.replace(tmp, os.path.join(self.base, "jobs", name + ".lua"))
         out = os.path.join(self.base, "out", name + ".txt")
-        t_end = time.time() + (timeout or self.timeout)
+        t_end, pause = time.time() + (timeout or self.timeout), 0.05
         while time.time() < t_end:
             if os.path.exists(out):
-                time.sleep(0.3)
-                text = open(out).read()
+                with open(out) as f:
+                    text = f.read()
+                for _ in range(10):                # a runner from before 30.12.2026 writes the answer in place
+                    if text.endswith("\n"):
+                        break
+                    time.sleep(0.05)
+                    with open(out) as f:
+                        text = f.read()
                 if "[interrupted:" in text.split("\n", 1)[0]:
                     self.interruptions += 1
                 return text.startswith("OK"), text.split("\n", 1)[1] if "\n" in text else text
             if self.state() == "away":       # the job waits while the user works in another app: no timeout
                 t_end = max(t_end, time.time() + 30)
-            time.sleep(0.5)
+            time.sleep(pause)
+            pause = min(0.25, pause * 1.3)
         if self.state() == "paused":
             return False, "PAUSED while waiting: job %s is queued and will run when the user resumes" % name
         return False, "TIMEOUT (job %s still queued or running)" % name

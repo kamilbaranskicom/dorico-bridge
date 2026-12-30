@@ -7,6 +7,8 @@ reading the saved file, and returns a report an agent can act on.
 import collections
 import os
 import shutil
+import sys
+import tempfile
 import time
 
 from .model import Project
@@ -309,8 +311,17 @@ def export_pdfs(hs, source_local, dest_local, dest_mac, layouts=None):
     Export the PDFs of a project into `dest` without touching the project or its usual export folder:
     copy it into dest/_source/ with every export folder set to dest (KNOWLEDGE LIVE-24), open the copy,
     Print.ExportAllLayoutsAsPDF, close the copy. layouts: report only these layouts' files (all are exported).
-    Requires no other project open. Returns {'ok', 'pdfs': [file names], 'log_errors'}.
+    Requires no other project open. Returns {'ok', 'pdfs': [file names], 'log_errors', 'seconds': {step: s}}.
+    On the Mac itself, a `dest` on a mounted share (/Volumes/...) gets the PDFs at the end, copied from a folder on
+    the Mac's own disk: Dorico writes one file after another and waits for the share each time (30.12.2026).
     """
+    if dest_local == dest_mac and sys.platform == "darwin" and os.path.realpath(dest_local).startswith("/Volumes/"):
+        return _export_pdfs_via_disk(hs, source_local, dest_local, layouts)
+    t0, seconds = time.time(), {}
+
+    def step(name):
+        nonlocal t0
+        seconds[name], t0 = round(time.time() - t0, 1), time.time()
     from .layout import copy_with_export_folder
     if hs.projects():
         return {"ok": False, "error": "close the open project first (%s)" % ", ".join(hs.projects())}
@@ -322,16 +333,39 @@ def export_pdfs(hs, source_local, dest_local, dest_mac, layouts=None):
     ok, text = hs.open(dest_mac.rstrip("/") + "/_source/" + name)
     if not ok or "ERROR" in text:
         return {"ok": False, "error": "could not open the copy: %s" % text}
+    step("open")
     ok, text = hs.command("Print.ExportAllLayoutsAsPDF", wait=240, via="auto")
+    step("export")
     _projects_when_ready(hs, wait=2)                  # a big project keeps Dorico busy for some time after the export
     hs.close_all(discard=[os.path.splitext(name)[0]])
+    step("close")
     stray = [f for f in os.listdir(os.path.join(dest_local, "_source")) if f.endswith(".pdf")]
     for f in stray:                                   # layouts without an export entry go next to the project
         os.replace(os.path.join(dest_local, "_source", f), os.path.join(dest_local, f))
     pdfs = sorted(f for f in set(os.listdir(dest_local)) - before if f.endswith(".pdf"))
     if layouts:                                       # Dorico names files "<project> [NN <layout>].pdf"
         pdfs = [f for f in pdfs if any(f[:-4].endswith(" %s]" % l) or f[:-4].endswith("[%s]" % l) for l in layouts)]
-    return {"ok": ok and text.startswith("done"), "pdfs": pdfs, "dest": dest_local, "log": text.strip()[:300]}
+    return {"ok": ok and text.startswith("done"), "pdfs": pdfs, "dest": dest_local, "log": text.strip()[:300],
+            "seconds": seconds}
+
+
+def _export_pdfs_via_disk(hs, source, dest, layouts):
+    from concurrent.futures import ThreadPoolExecutor
+    root = os.path.expanduser("~/.dorico-bridge/export-tmp")
+    os.makedirs(root, exist_ok=True)
+    work = tempfile.mkdtemp(prefix="pdf-", dir=root)
+    try:
+        r = export_pdfs(hs, source, work, work, layouts)
+        t0 = time.time()
+        os.makedirs(dest, exist_ok=True)
+        with ThreadPoolExecutor(8) as pool:                # a share answers slowly, but several files at once
+            list(pool.map(lambda f: shutil.copyfile(os.path.join(work, f), os.path.join(dest, f)), r.get("pdfs") or []))
+        if "seconds" in r:
+            r["seconds"]["copy"] = round(time.time() - t0, 1)
+        r["dest"] = dest
+        return r
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def _projects_when_ready(hs, tries=9, wait=10):

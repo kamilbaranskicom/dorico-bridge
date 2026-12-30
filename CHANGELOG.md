@@ -5,6 +5,13 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Faster: opening, exporting and closing no longer wait in fixed steps. Dialogs are looked for every 0.2 s (was 1 s), a
+  project counts as open when Dorico's log says it is ready, closing goes on when the window is gone, and a job starts
+  within 0.2 s (was up to 1.3 s). `export-pdfs` says how long each step took (`seconds`).
+- Fixed: Hammerspoon stood still for 20 s and more, once a minute, while the "now testing" strip read every job file of
+  the test queue; a job that needs no time waited 23 s. The numbers are read by a process of their own now
+  (`hammerspoon/now_stats.py`).
+- `export-pdfs` to a mounted share writes to the Mac's own disk first and copies the finished PDFs.
 - Fixed: `export-pdfs` of a big project reported a failure although every PDF was there, because Dorico was still busy
   when the copy was to be closed (Dorico 6.2.40, 48 layouts). It now waits until Dorico answers again.
 - Extended `dorico-bridge markings` (and `list_markings`): now reads `CombinedDynamicDefinition` (`fp`, `ffp`),

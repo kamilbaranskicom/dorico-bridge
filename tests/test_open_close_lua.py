@@ -1,0 +1,74 @@
+"""Opening and closing in doricobridge.lua, run in plain Lua with a pretended Dorico and clock (no Mac needed)."""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LUA = shutil.which("lua5.4") or shutil.which("lua")
+MODULE = os.path.join(HERE, "..", "hammerspoon", "doricobridge.lua")
+FAKE = r'''
+T, EVENTS, LOG = 0, {}, arg[2]
+local wins, nofun = {}, function() end
+local function at(t, f) EVENTS[#EVENTS + 1] = { t = t, f = f } end
+local function run() for i = #EVENTS, 1, -1 do if EVENTS[i].t <= T then local e = table.remove(EVENTS, i); e.f() end end end
+local function el(t) t.attributeValue = function(s, n) if T < (BUSY or 0) then T = T + 3; run(); return nil end return s.a[n] end
+  t.setAttributeValue = function(s, n, v) s.a[n] = v end
+  t.performAction = function(s, n) if n == "AXPress" and s.press then s.press() end return s end; return t end
+local function drop(w) for i = #wins, 1, -1 do if wins[i] == w then table.remove(wins, i) end end; w.a = {} end
+local function log(s) local f = io.open(LOG, "a"); f:write(s .. "\n"); f:close() end
+local appel = el({ a = {}, setTimeout = nofun }); appel.a.AXWindows = wins
+local app = { activate = nofun, kill = nofun, findMenuItem = function() return { enabled = true } end }
+function app.selectMenuItem(_, p) if p[2] == "Close Project" then
+  at(T + 0.3, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = "Close" } })
+    d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "Don't Save" }, press = function() drop(d); BUSY = T + 3.5
+      at(T + 3.5, function() drop(SONG) end) end }) }; wins[#wins + 1] = d end) end return true end
+package.loaded["hs.axuielement"] = { systemWideElement = function() return { setTimeout = nofun } end, applicationElement = function() return appel end }
+hs = { timer = { usleep = function(us) T = T + us / 1e6; run() end, secondsSinceEpoch = function() return T end },
+  application = { get = function(b) if b:find("dorico6") then return app end end }, fs = { attributes = nofun },
+  screen = { allScreens = function() return {} end, primaryScreen = nofun, find = nofun }, json = {}, eventtap = {},
+  execute = function()
+    if not SILENT then log("Executing command: File.Open?File=Song.dorico") end
+    at(1, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = "missing fonts" } })
+      d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "OK" }, press = function() drop(d); FONTS = T
+        at(T + 2, function() SONG = el({ a = { AXSubrole = "AXStandardWindow", AXTitle = "Flow 1 in Song" } }); wins[#wins + 1] = SONG
+          if not SILENT then log("notifyPostCommandExecute: File.Open?File=Song.dorico (9 ms)") end end)
+        if not SILENT then at(T + 6, function() READY = T; log("Document setup and activation complete") end) end end }) }
+      wins[#wins + 1] = d end) end }
+SILENT = arg[3] == "silent"
+local DB = dofile(arg[1]); DB.logfile = LOG; DB.placeWindows = nofun; DB.limitOpen = nofun
+assert(DB.open("/x/Song.dorico")); OPENED = T
+assert(DB.closeNamed({ "Song" }))
+print(string.format("%.2f %.2f %.2f %d", FONTS - 1, OPENED - (READY or FONTS + 2), T - OPENED, #wins))
+'''
+
+
+@unittest.skipUnless(LUA, "no Lua")
+class OpenClose(unittest.TestCase):
+    def go(self, *args):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "log"), "w").close()
+            with open(os.path.join(d, "t.lua"), "w") as f:
+                f.write(FAKE)
+            r = subprocess.run([LUA, os.path.join(d, "t.lua"), MODULE, os.path.join(d, "log"), *args], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return [float(x) for x in r.stdout.strip().splitlines()[-1].split()]
+
+    def test_answers_at_once_and_waits_for_the_log(self):
+        fonts, after_ready, close, left = self.go()
+        self.assertLessEqual(fonts, 0.3)               # the dialog is answered as soon as it is there
+        self.assertGreater(after_ready, 0)             # but the project is not called open before Dorico is ready
+        self.assertLess(after_ready, 1.5)
+        self.assertGreater(close, 3.5)                 # Dorico is busy closing: no answer is not "closed"
+        self.assertLess(close, 9)
+        self.assertEqual(left, 0)
+
+    def test_without_the_log_line_a_quiet_window_counts(self):
+        _, after_window, _, left = self.go("silent")
+        self.assertTrue(3 <= after_window < 5, after_window)
+        self.assertEqual(left, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,8 +20,10 @@ local jobs, out = base .. "/jobs", base .. "/out"
 hs.fs.mkdir(jobs); hs.fs.mkdir(jobs .. "/done"); hs.fs.mkdir(out)
 
 local function write(name, text)
-  local f = io.open(out .. "/" .. name .. ".txt", "w")
-  if f then f:write(text); f:close() end
+  -- written aside and renamed, so a client never reads half an answer
+  local path = out .. "/" .. name .. ".txt"
+  local f = io.open(path .. ".tmp", "w")
+  if f then f:write(text); f:close(); os.rename(path .. ".tmp", path) end
 end
 
 -- Jobs run as coroutines (12.12.2026). Every wait inside a job - DB.sleep, hs.timer.usleep, hs.execute - hands
@@ -714,7 +716,7 @@ local function tick()
   show("busy", withoutDorico)
   -- let the menu bar redraw before the job starts; the timer is kept referenced (an unreferenced hs.timer can be
   -- garbage-collected before it fires: the job never started and the runner stayed "busy", Mac #2 12.12.2026)
-  DORICO_BRIDGE_START_TIMER = hs.timer.doAfter(0.3, function() DORICO_BRIDGE_START_TIMER = nil; run(n) end)
+  DORICO_BRIDGE_START_TIMER = hs.timer.doAfter(0.02, function() DORICO_BRIDGE_START_TIMER = nil; run(n) end)
 end
 
 -- A job that was running when Hammerspoon stopped (quit, crash, reload during a job) is not run again: it may
@@ -1038,96 +1040,29 @@ local function jobsDir()
   if c.share and c.share ~= "" then return c.share:gsub("/+$", ""):gsub("/[^/]+$", "") .. "/jobs" end
   return nil
 end
-local nowStatsCache, nowStatsAt = nil, 0
-local function parseTime(s)
-  local y, mo, d, h, mi, se = tostring(s or ""):match("(%d+)-(%d+)-(%d+) (%d+):(%d+):(%d+)")
-  if not y then return nil end
-  return os.time({ year = tonumber(y), month = tonumber(mo), day = tonumber(d), hour = tonumber(h), min = tonumber(mi),
-    sec = tonumber(se) })
-end
-local function dur(sec)
-  sec = math.max(0, math.floor(sec or 0))
-  if sec < 60 then return sec .. " s" end
-  if sec < 3600 then return math.floor(sec / 60) .. " min" end
-  return string.format("%d h %02d min", math.floor(sec / 3600), math.floor(sec % 3600 / 60))
-end
-local function templateOf(id) return (tostring(id):gsub("%-%d%d%d%d%d%d%d%d%-%d%d%d%d$", "")) end
-local function forThisMac(j)
-  local host = hs.host.localizedName() or ""
-  for _, x in ipairs(j.hosts or { "any" }) do
-    if x == "any" or x == "mac2" or x == host or x == (hs.host.names() or {})[1] then return true end
-  end
-  return false
-end
+-- 30.12.2026: these numbers were read here, on Hammerspoon's main thread, once a minute: one small file per job ever
+-- queued (about 2000 on the share). While that went on, 20 s and more, nothing else in Hammerspoon ran, and a job that
+-- needs 0.0 s waited 23 s for its turn. Now hammerspoon/now_stats.py reads them in a process of its own, never two at
+-- once, and the strip shows the last answer.
+local nowStatsCache, nowStatsAt = {}, 0
+DORICO_BRIDGE_NOW_STATS_TASK = DORICO_BRIDGE_NOW_STATS_TASK or nil
 local function nowStats()
-  if nowStatsCache and os.time() - nowStatsAt < 60 then return nowStatsCache end
+  local task = DORICO_BRIDGE_NOW_STATS_TASK
+  if task and task:isRunning() then
+    if os.time() - nowStatsAt > 300 then task:terminate() end
+    return nowStatsCache
+  end
+  if os.time() - nowStatsAt < 60 then return nowStatsCache end
   nowStatsAt = os.time()
-  local q = readJson(queueNowPath) or {}
-  local st = {}
-  local JOBS_DIR = jobsDir()
-  if not JOBS_DIR or hs.fs.attributes(JOBS_DIR .. "/state") == nil then nowStatsCache = st; return st end
-  local states, last = {}, {}
-  for f in hs.fs.dir(JOBS_DIR .. "/state") do
-    if f:match("%.json$") and not f:match("^%._") then
-      local id = f:sub(1, -6)
-      local s = readJson(JOBS_DIR .. "/state/" .. f)
-      if s then
-        states[id] = s
-        local a, b = parseTime(s.started), parseTime(s.finished)
-        if s.state == "done" and a and b and b - a > 120 then           -- under 2 min = failed early, not a duration
-          local k = templateOf(id)
-          if not last[k] or (last[k].at < b) then last[k] = { at = b, d = b - a } end
-        end
-      end
-    end
-  end
-  local now = os.time()
-  local cur = q.id and states[q.id]
-  local etaCur = 0
-  if cur then
-    local started = parseTime(cur.started)
-    if started then st.runs = dur(now - started) end
-    local logf = os.getenv("HOME") .. "/.dorico-bridge/jobs/" .. q.id .. ".log"
-    local la = hs.fs.attributes(logf)
-    if la then st.lastStep = dur(now - la.modification) .. " ago" end
-    local eta = tostring(cur.progress or ""):match("ETA (%d+:%d+)")
-    local n, m = tostring(cur.progress or ""):match("(%d+) / (%d+)")
-    if not n then
-      for i = #(cur.log_tail or {}), 1, -1 do
-        n, m = tostring(cur.log_tail[i]):match("(%d+)/(%d+)")
-        if n then break end
-      end
-    end
-    n, m = tonumber(n), tonumber(m)
-    if n and m and m > 0 then st.progress = n .. " / " .. m end
-    if started and n and m and n > 0 then
-      etaCur = math.max(0, (now - started) * (m - n) / n)
-      eta = eta or os.date("%H:%M", math.floor(now + etaCur))
-    elseif started and last[templateOf(q.id)] then
-      etaCur = math.max(0, last[templateOf(q.id)].d - (now - started))
-      eta = eta or ("~" .. os.date("%H:%M", math.floor(now + etaCur)))
-    end
-    st.eta = eta
-  end
-  local waiting, total, guessed = 0, etaCur, 0
-  for f in hs.fs.dir(JOBS_DIR .. "/queue") do
-    if f:match("%.json$") and not f:match("^%._") then
-      local id = f:sub(1, -6)
-      local s = states[id]
-      if id ~= q.id and (not s or s.state == "queued") then
-        local j = readJson(JOBS_DIR .. "/queue/" .. f)
-        if j and forThisMac(j) then
-          waiting = waiting + 1
-          local l = last[templateOf(id)]
-          if l then total = total + l.d else total = total + 1800; guessed = guessed + 1 end
-        end
-      end
-    end
-  end
-  st.waiting = waiting
-  st.etaAll = os.date("%H:%M", math.floor(now + total)) .. (guessed > 0 and string.format(" (%d guessed at 30 min)", guessed) or "")
-  nowStatsCache = st
-  return st
+  local dir, c = jobsDir(), dConf()
+  if not dir or not here then return nowStatsCache end
+  local t = hs.task.new(c.python or "/usr/bin/python3", function(code, so)
+    local ok, r = pcall(hs.json.decode, so or "")
+    nowStatsCache = (code == 0 and ok and r) or {}
+    DORICO_BRIDGE_NOW_STATS_TASK = nil
+  end, { here .. "/now_stats.py", dir, queueNowPath, hs.host.localizedName() or "", (hs.host.names() or {})[1] or "" })
+  if t and t:start() then DORICO_BRIDGE_NOW_STATS_TASK = t end
+  return nowStatsCache
 end
 local function nowDraw(t, h)
   local fr = nowScreenFrame()
@@ -1315,7 +1250,7 @@ if DORICO_BRIDGE_NOW_TIMER then DORICO_BRIDGE_NOW_TIMER:stop() end
 DORICO_BRIDGE_NOW_TIMER = hs.timer.doEvery(1, DORICO_BRIDGE_NOW_TICK)
 
 if DORICO_BRIDGE_TIMER then DORICO_BRIDGE_TIMER:stop() end
-DORICO_BRIDGE_TIMER = hs.timer.doEvery(1, tick)
+DORICO_BRIDGE_TIMER = hs.timer.doEvery(0.2, tick)     -- was 1 s: every step of an export waited for it
 show(DORICO_BRIDGE_PAUSED and "paused" or "idle")
 
 -- 14.12 (Kamil): mark the test steps during which the user touched the mouse or keyboard, so the computer can be

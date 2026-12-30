@@ -30,7 +30,7 @@ function go(seconds)
   T = t_end
 end
 os.time = function() return math.floor(T) end
-local json = { ["ready.json"] = function() return { ready = READY } end, ["discover.json"] = function() return { labpath = "/lab" } end }
+local json = { ["queue-now.json"] = function() return { title = "t" } end, ["ready.json"] = function() return { ready = READY } end, ["discover.json"] = function() return { labpath = "/lab" } end }
 local base = function(p) return p:match("([^/]+)$") end
 local ty = { mouseMoved = 5, leftMouseDown = 1, leftMouseUp = 2, rightMouseDown = 3, rightMouseUp = 4, otherMouseDown = 25, otherMouseUp = 26,
   leftMouseDragged = 6, rightMouseDragged = 7, scrollWheel = 22, keyDown = 10, keyUp = 11, flagsChanged = 12 }
@@ -61,7 +61,7 @@ hs = setmetatable({
   host = { idleTime = function() return T - (LAST or 0) end, localizedName = function() return "test" end },
   processInfo = { processID = 77 }, reload = function() end,
   mouse = { absolutePosition = function(p) if p then POSTED[#POSTED + 1] = string.format("%.1f pointer", T) end; return { x = 0, y = 0 } end },
-  application = setmetatable({ frontmostApplication = function() return app end, get = function() return app end }, { __index = function() return stub end }),
+  application = setmetatable({ watcher = { activated = "activated", new = function(f) CAME = f; return stub end }, frontmostApplication = function() return app end, get = function() return app end }, { __index = function() return stub end }),
   getObjectMetatable = function(n) return n == "hs.eventtap.event" and ev or n == "hs.application" and appmt or {} end,
   eventtap = { event = E, new = function(types, f) if #types > 5 then tap = f end; return stub end },
 }, { __index = function() return stub end })
@@ -161,6 +161,15 @@ class Hand(unittest.TestCase):
             SAY(tostring(DORICO_BRIDGE_USER_BUSY()), (answer("job_a"):gsub("%s+", " ")), FRONT)""")
         self.assertEqual((busy, front), ("false", "Claude"))         # outside a job nobody waits
         self.assertRegex(ans, r"^OK \(3.0 s\) true")
+
+    def test_the_user_gets_the_front_back_when_dorico_takes_it(self):
+        (typing, went_there, idle), = self.go("""
+            local BACK = 0; local claude = { name = function() return "Claude" end, activate = function() BACK = BACK + 1 end }
+            local function dorico() BACK = 0; CAME("Dorico 6", "activated", {}); return BACK end
+            CAME("Claude", "activated", claude); hand("keyDown", 5); local a = dorico()
+            go(3); hand("leftMouseDown", 1); local b = dorico()
+            go(60); SAY(a, b, dorico())""")
+        self.assertEqual((typing, went_there, idle), ("1", "0", "0"))
 
     def test_the_answer_says_whether_the_mouse_was_used_and_the_bursts_whether_dorico_got_them(self):
         (without,), (with_input,), (claude, dorico, move) = self.go("""

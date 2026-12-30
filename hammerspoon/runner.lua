@@ -618,11 +618,36 @@ local function userElsewhere()
   if not inJob() or not DORICO_BRIDGE_JOB_DORICO or doricoInFront() then return false end
   return hs.host.idleTime() < resumeIdle()
 end
+-- DORICO_BRIDGE_PRETEND_USER = <time>: until then as if the user were working (a test of all this; ends by itself)
+local function handOn()
+  local now = hs.timer.secondsSinceEpoch()
+  if DORICO_BRIDGE_PRETEND_USER and now < DORICO_BRIDGE_PRETEND_USER then return true end
+  local t = DORICO_BRIDGE_UI and DORICO_BRIDGE_UI.hand
+  return t ~= nil and now - t < resumeIdle()
+end
 local function userHand()
   if not inJob() or not DORICO_BRIDGE_JOB_DORICO or not DORICO_BRIDGE_JOB_QUEUE then return false end
-  local t = DORICO_BRIDGE_UI and DORICO_BRIDGE_UI.hand
-  return t ~= nil and hs.timer.secondsSinceEpoch() - t < resumeIdle()
+  return handOn()
 end
+-- Dorico takes the front by itself when a project opens or closes, also after `open -g` (30.12.2026). While a job of the
+-- queue runs here and the user is working, the user's app gets the front back at once - unless the user went to Dorico
+-- (a click or the Command key within the last second).
+local userApp
+if DORICO_BRIDGE_FRONT_WATCH then DORICO_BRIDGE_FRONT_WATCH:stop() end
+DORICO_BRIDGE_FRONT_WATCH = hs.application.watcher.new(function(name, event, app)
+  if event ~= hs.application.watcher.activated or not name then return end
+  if not name:match("^Dorico") then
+    if name ~= "Hammerspoon" then userApp = app end
+    return
+  end
+  local chose = DORICO_BRIDGE_UI and DORICO_BRIDGE_UI.chose
+  if chose and hs.timer.secondsSinceEpoch() - chose < 1 then return end
+  if userApp and handOn() and hs.fs.attributes(queueNowPath) and readyOn() then
+    print(os.date("%H:%M:%S") .. " dorico-bridge: Dorico came to the front by itself, back to " .. tostring(userApp:name()))
+    userApp:activate()
+  end
+end)
+DORICO_BRIDGE_FRONT_WATCH:start()
 -- a watchdog of a test queue takes a job without progress for a stuck one (closes dialogs, restarts Hammerspoon): a
 -- job that waits for the user says so every few seconds in the two files the watchdog looks at
 local function stillWaiting(name)
@@ -1420,6 +1445,7 @@ local function uiEvent(e)
   if not (b.src or ""):find(src, 1, true) then b.src = (b.src or "") .. "," .. src end
   -- the hand is on the mouse or the keys (one or two stray moves are a table that shook)
   if kind ~= "mouse" or b.kinds.mouse >= 3 then UI.hand = now end
+  if kind == "click" or (e:getType() == UI_T.flagsChanged and (e:getFlags() or {}).cmd) then UI.chose = now end
   if kind ~= "mouse" then
     DORICO_BRIDGE_QUICK = nil
     -- clicks, keys and scrolls that Dorico got: only they can change what a test without mouse and keys does

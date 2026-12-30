@@ -88,8 +88,8 @@ skill support should read the matching file before such a task.
   Once per finding, not in every reply; nothing is sent without the user's yes.
 - **Test queues** (computers with `labpath` in discover.json): a queue job must say what it tests before the
   bridge lets it reach Dorico (`announce.py`); never work around a refusal.
-- **Tests that need fixtures** read them from a dorico-file-format checkout next to this one (GitHub clones
-  it), so they run on every pull request; do not make them skip silently.
+- **Tests that need fixtures** read them from a dorico-file-format checkout next to this one (the checks clone
+  it: `.kbci.json`), so they run on every pull request; do not make them skip silently.
 - **Sharing Dorico with other agents.** Several agents may work at once (one reviewing pull requests, another
   editing a score). Say who you are (`DORICO_BRIDGE_AGENT="<agent and model>"`) and reserve Dorico before live
   work (`dorico_reserve` / `dorico-bridge live reserve TASK`; multi-step workflows reserve by themselves). A

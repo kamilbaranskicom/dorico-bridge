@@ -203,7 +203,8 @@ def run_tests(repo):
         r = _run([py, "experiments/run.py", "--fixtures"], repo, check=False)
         res.append(("experiments/run.py --fixtures", r.returncode == 0, (r.stdout + r.stderr)[-1500:]))
     if os.path.isdir(os.path.join(repo, "tests")):
-        r = _run([py, "-m", "unittest", "discover", "-s", "tests", "-q"], repo, check=False)
+        # the whole suite takes 11-13 minutes on our own check runner (it took 6-9 on GitHub's)
+        r = _run([py, "-m", "unittest", "discover", "-s", "tests", "-q"], repo, check=False, timeout=1800)
         res.append(("unittest tests/", r.returncode == 0, (r.stdout + r.stderr)[-1500:]))
     return res
 

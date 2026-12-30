@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -82,9 +83,10 @@ if arg[3] == "busy" then print(FRONT, OPEN:find("open -g -b", 1, true) or 0) end
 
 @unittest.skipUnless(LUA, "no Lua")
 class OpenClose(unittest.TestCase):
-    def go(self, *args):
+    def go(self, *args, log=""):
         with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, "log"), "w").close()
+            with open(os.path.join(d, "log"), "w") as f:
+                f.write(log)
             with open(os.path.join(d, "t.lua"), "w") as f:
                 f.write(FAKE)
             r = subprocess.run([LUA, os.path.join(d, "t.lua"), MODULE, os.path.join(d, "log"), *args], capture_output=True, text=True)
@@ -121,6 +123,12 @@ class OpenClose(unittest.TestCase):
         *_, close, left = self.go("saved", "exp-20261230-120000-bench-1a2b3c")
         self.assertEqual(left, 0)
         self.assertLess(close, 4)
+
+    def test_a_long_log_does_not_hold_the_bridge(self):
+        t0 = time.time()                                    # 30.12.2026: 75 s in a pattern, real time, not the pretended clock
+        self.go("saved", "exp-20261230-120000-bench-1a2b3c", log="2026-12-30 16:00:16.462 [info] ping response\n" * 5000)
+        self.go("fonts", log="2026-12-30 16:00:16.462 [info] ping response\n" * 5000)
+        self.assertLess(time.time() - t0, 5)
 
     def test_only_an_experiments_copy_is_saved_first(self):
         for name in ("exp-chk-01", "Song"):                # a copy of the user's score that was exported stays as it is

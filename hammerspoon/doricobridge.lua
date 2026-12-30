@@ -301,6 +301,17 @@ end
 -------------------------------------------------------------------------- log
 local function logsize() local f = io.open(M.logfile); if not f then return 0 end; local n = f:seek("end"); f:close(); return n end
 function M.logSince(pos) local f = io.open(M.logfile); if not f then return "" end; f:seek("set", pos); local s = f:read("a"); f:close(); return s end
+-- What follows the last `what` (plain text) in s, or nil. Not s:match(".*what(.*)"): without `what` in 200 kB of log that pattern,
+-- not tied to the start, tried every start against every end and held Hammerspoon for 75 s (30.12.2026).
+local function afterLast(s, what)
+  local at, from = nil, 1
+  while true do
+    local _, b = s:find(what, from, true)
+    if not b then break end
+    at, from = b + 1, b + 1
+  end
+  return at and s:sub(at) or nil
+end
 local function count(s, pat) local n = 0; for _ in s:gmatch(pat) do n = n + 1 end; return n end
 function M.logErrors(s)
   local e = {}
@@ -398,8 +409,8 @@ local function askingFonts(d)
   if not f then return false end
   f:seek("set", math.max(0, f:seek("end") - 200000))
   local s = f:read("a"); f:close()
-  local last = s:match(".*Checking for missing fonts([^\n]*)")
-  return last ~= nil and not last:find("done", 1, true)
+  local last = afterLast(s, "Checking for missing fonts")
+  return last ~= nil and not last:match("^[^\n]*"):find("done", 1, true)
 end
 
 -- "Save changes to 'exp-...' before closing?" about a copy the bridge made and throws away. Its "Don't Save" can be a dead reference;
@@ -769,7 +780,7 @@ local function experimentCopy(name) return name:find("^exp%-%d%d%d%d%d%d%d%d%-%d
 local function closeStands()
   local size = logsize()
   local s = M.logSince(math.max(0, size - 200000))
-  local last = s:match(".*Executing command: File%.CloseProject(.*)")
+  local last = afterLast(s, "Executing command: File.CloseProject")
   return last ~= nil and not last:find("notifyPostCommandExecute: File.CloseProject", 1, true)
 end
 -- Save the experiment's copy in front into its own file, if that file is still there; 10 s at most.

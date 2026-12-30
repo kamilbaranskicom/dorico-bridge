@@ -31,11 +31,14 @@ hs = { timer = { usleep = function(us) T = T + us / 1e6; run() end, secondsSince
   screen = { allScreens = function() return {} end, primaryScreen = nofun, find = nofun }, json = {}, eventtap = {},
   execute = function(c) OPEN = OPEN .. c
     if not SILENT then log("Executing command: File.Open?File=Song.dorico") end
-    at(1, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = "missing fonts" } })
-      d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "OK" }, press = function() drop(d); FONTS = T
+    local blank = arg[3] == "template"
+    at(1, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = blank and "" or "missing fonts" } })
+      d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = blank and "Continue" or "OK" }, press = function() drop(d); FONTS = T
         at(T + 2, function() SONG = el({ a = { AXSubrole = "AXStandardWindow", AXTitle = "Flow 1 in Song" } }); wins[#wins + 1] = SONG
           if not SILENT then log("notifyPostCommandExecute: File.Open?File=Song.dorico (9 ms)") end end)
         if not SILENT then at(T + 6, function() READY = T; log("Document setup and activation complete") end) end end }) }
+      if blank then table.insert(d.a.AXChildren, 1, el({ a = { AXRole = "AXButton", AXTitle = "Use Auto Playback Template" },
+        press = function() error("the project was changed") end })) end
       wins[#wins + 1] = d end) end }
 SILENT = arg[3] == "silent"
 if arg[3] == "busy" then DORICO_BRIDGE_USER_BUSY = function() return true end end
@@ -79,6 +82,11 @@ class OpenClose(unittest.TestCase):
         self.assertLess(after_ready, 1.5)
         self.assertGreater(close, 3.5)                 # Dorico is busy closing: no answer is not "closed"
         self.assertLess(close, 9)
+        self.assertEqual(left, 0)
+
+    def test_the_playback_template_question_is_known_by_its_buttons(self):
+        fonts, *_, left = self.go("template")              # 30 December 2026: its text was a dead reference, every job stopped
+        self.assertLessEqual(fonts, 0.3)
         self.assertEqual(left, 0)
 
     def test_the_options_window_goes_before_the_project(self):

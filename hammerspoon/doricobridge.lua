@@ -380,6 +380,16 @@ local function onlyTestProjects(d)
   return true
 end
 
+-- The text of a dialog can be out of reach (a dead reference, KNOWLEDGE LIVE-75) while its buttons are there: a button that only
+-- one dialog has tells which one it is.
+local function textless(button)
+  return function(d)
+    if d.text ~= "" then return false end
+    for _, b in ipairs(d.buttons) do if b == button then return true end end
+    return false
+  end
+end
+
 M.openAnswers = {
   { button = "Do Not Activate" },                       -- "Activate playback?"
   { text = "earlier version", button = "OK" },          -- the project was saved by an earlier Dorico
@@ -391,6 +401,8 @@ M.openAnswers = {
   -- 13.12 (Mac #2): a user template (NotePerformer) not installed here offers ONLY "Use Auto Playback Template" - the
   -- Continue rule above matched the text but had no button, and every open stopped at the dialog. Fallback:
   { text = "playback template", button = "Use Auto Playback Template" },
+  { button = "Continue", check = textless("Use Auto Playback Template") },                    -- the same two, text unreadable
+  { button = "Use Auto Playback Template", check = textless("Use Auto Playback Template") },
   { text = "future application", button = "OK" },       -- VST plugin (e.g. Kontakt) needs a newer version
   { text = "newer version", button = "OK" },            -- VST plugin patch created by a newer version
   { text = "kontakt", button = "OK" },                  -- Kontakt warning dialog during startup or project load

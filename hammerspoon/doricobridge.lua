@@ -701,6 +701,15 @@ end
 -- 30.12.2026 (Mac #2, Dorico 6.2.40): closing a project while its Engraving Options window is open crashes Dorico (twice; Qt assert
 -- in setFocusWidget while the window is hidden), and the next job finds "auto-saved projects can be recovered". So a
 -- project's own windows ("<project> - Engraving Options", ...) go first: Cancel or Close, never Apply or OK.
+-- An options window can ask "You have made changes to the Layout Options. Do you want to apply them now?" although nobody
+-- touched it (30.12.2026: after options set through Remote Control were only looked at). The changes of a copy that is
+-- being closed are dropped. True when that question was there.
+function M.discardChanges()
+  for _, w in ipairs(A(M.axapp(), "AXWindows") or {}) do
+    if M.find(w, "AXButton", "^Apply Changes$", 8) and M.pressTitled(w, "Discard Changes") then return true end
+  end
+  return false
+end
 function M.closeOwnWindows(name)
   local pat = "^" .. M.loose(name) .. " %- "
   for _ = 1, 12 do
@@ -714,6 +723,7 @@ function M.closeOwnWindows(name)
       if b then b:performAction("AXPress") end
     end
     M.sleep(0.3)
+    if M.discardChanges() then M.sleep(0.3) end
   end
   return false
 end

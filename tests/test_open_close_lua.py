@@ -44,7 +44,12 @@ assert(DB.open("/x/Song.dorico")); OPENED = T
 if arg[3] == "options" then
   local o; o = el({ a = { AXSubrole = "AXDialog", AXTitle = "Song - Engraving Options" } })
   o.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "Apply" }, press = function() error("Apply was pressed") end }),
-    el({ a = { AXRole = "AXButton", AXTitle = "Close" }, press = function() at(T + 0.4, function() drop(o) end) end }) }
+    el({ a = { AXRole = "AXButton", AXTitle = "Close" }, press = function() at(T + 0.1, function()
+      if ASKED then return end
+      local q; q = el({ a = { AXSubrole = "AXDialog", AXTitle = "" } }); ASKED = true
+      q.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "Apply Changes" }, press = function() error("applied") end }),
+        el({ a = { AXRole = "AXButton", AXTitle = "Discard Changes" }, press = function() drop(q); drop(o) end }) }
+      wins[#wins + 1] = q end) end }) }
   wins[#wins + 1] = o
   local select = app.selectMenuItem
   app.selectMenuItem = function(s, p) if p[2] == "Close Project" then

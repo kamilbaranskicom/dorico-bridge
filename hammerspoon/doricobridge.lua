@@ -758,13 +758,41 @@ function M.closeOwnWindows(name)
   end
   return false
 end
+--
+-- 30.12.2026 (Mac #2): after long work in an options window the whole question "Save changes to 'exp-...' before closing?" was out of
+-- reach of Accessibility (KNOWLEDGE LIVE-75). Each round clicked File > Close Project again, Dorico queued every click behind
+-- the question, and the copy stood for 27 minutes; two exports waiting behind it failed. So: an experiment's own copy is
+-- saved first (a saved project closes without a question), a close that stands at its question is not clicked again, and
+-- after three rounds the caller hears about it.
+local function experimentCopy(name) return name:find("^exp%-%d%d%d%d%d%d%d%d%-%d%d%d%d%d%d%-") ~= nil end
+-- Dorico's log says "Executing command: File.CloseProject", and "notifyPostCommandExecute: File.CloseProject" only when it is closed.
+local function closeStands()
+  local size = logsize()
+  local s = M.logSince(math.max(0, size - 200000))
+  local last = s:match(".*Executing command: File%.CloseProject(.*)")
+  return last ~= nil and not last:find("notifyPostCommandExecute: File.CloseProject", 1, true)
+end
+-- Save the experiment's copy in front into its own file, if that file is still there; 10 s at most.
+local function saveCopy(p)
+  local path = (A(p.w, "AXDocument") or ""):gsub("^file://[^/]*", ""):gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
+  if path == "" or not hs.fs.attributes(path) then return end
+  local pos = logsize()
+  M.menu({ "File", "Save" })
+  if M.waitFor(function() return M.logSince(pos):find("File.Save", 1, true) end, 1, 0.1) then
+    M.waitFor(function() return M.logSince(pos):find("notifyPostCommandExecute: File.Save", 1, true) end, 10, 0.1)
+  end
+end
 function M.closeNamed(names)
-  local want = {}
+  local want, tries = {}, {}
   for _, n in ipairs(names or {}) do want[n] = true end
-  for round = 1, 12 do
+  for round = 1, 3 * math.max(4, #(names or {})) do
     local p
     for _, q in ipairs(M.projects()) do if want[q.name] then p = q; break end end
     if not p then return true end
+    tries[p.name] = (tries[p.name] or 0) + 1
+    if tries[p.name] > 3 then
+      return false, "could not close " .. p.name .. (closeStands() and " (Dorico asks something Accessibility cannot read)" or "")
+    end
     if not M.closeOwnWindows(p.name) then
       return false, "a window of " .. p.name .. " stays open; closing the project now would crash Dorico"
     end
@@ -774,7 +802,10 @@ function M.closeNamed(names)
     if not M.closeProjectEnabled() and not M.unstick() then
       return false, "File > Close Project is disabled (no dialog open: Dorico's menus are stuck)"
     end
-    M.menu({ "File", "Close Project" })
+    if not closeStands() then
+      if experimentCopy(p.name) then saveCopy(p) end
+      M.menu({ "File", "Close Project" })
+    end
     for i = 1, 100 do
       M.sleep(0.15)
       for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do

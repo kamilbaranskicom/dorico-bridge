@@ -9,6 +9,9 @@ a minor version may change command-line options or MCP tool arguments.
   text of the dialog. It is now known by its buttons too, and answered as before (Continue: the project stays as it is).
   A work copy whose "Don't Save" cannot be read is closed with Save (into that copy), instead of blocking the queue.
   The same for "Missing Fonts": with an unreadable text Dorico's log tells that it is this question.
+- Fixed: an experiment's copy (`exp-<date>-...`) could stand for half an hour at a "Save changes?" that Accessibility could not read, and
+  exports waiting behind it failed. It is saved into its own file first and closes without a question; a close that stands is not
+  clicked again (Dorico queued every click), and after about 45 s the caller is told.
 - Fixed: closing a work copy while its options window was open crashed Dorico (6.2.40). The window is closed first.
 - Fixed: after a crash, Dorico's offer to recover auto-saves stopped every export when the only auto-saves were the bridge's own
   `exp-*` copies. They are now discarded there too, as in experiments; anything else on the list is still left to you.

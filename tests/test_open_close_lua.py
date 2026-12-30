@@ -21,14 +21,22 @@ local function log(s) local f = io.open(LOG, "a"); f:write(s .. "\n"); f:close()
 local appel = el({ a = {}, setTimeout = nofun }); appel.a.AXWindows = wins
 FRONT, OPEN = 0, ""
 local app = { activate = function() FRONT = FRONT + 1 end, kill = nofun, findMenuItem = function() return { enabled = true } end }
-function app.selectMenuItem(_, p) if p[2] == "Close Project" then
+CLICKS = 0
+function app.selectMenuItem(_, p)
+  if p[2] == "Save" then SAVED = true; at(T + 0.2, function() log("Executing command: File.Save") end)
+    at(T + 1, function() log("notifyPostCommandExecute: File.Save (750 ms)") end) end
+  if p[2] == "Close Project" then
+  CLICKS = CLICKS + 1
+  if CLICKS == 1 then log("Executing command: File.CloseProject") else log("Queue after push: {File.CloseProject}") end
+  if SAVED then at(T + 1, function() drop(SONG); log("notifyPostCommandExecute: File.CloseProject (990 ms)") end) return true end
+  if arg[3] == "unread" then return true end
   at(T + 0.3, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = "Close" } })
     if arg[3] == "nodont" then d.a.AXTitle = "Save changes to '" .. NAME .. "' before closing?" end
     d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = arg[3] == "nodont" and "Save" or "Don't Save" }, press = function() drop(d); BUSY = T + 3.5
       at(T + 3.5, function() drop(SONG) end) end }) }; wins[#wins + 1] = d end) end return true end
 package.loaded["hs.axuielement"] = { systemWideElement = function() return { setTimeout = nofun } end, applicationElement = function() return appel end }
 hs = { timer = { usleep = function(us) T = T + us / 1e6; run() end, secondsSinceEpoch = function() return T end },
-  application = { get = function(b) if b:find("dorico6") then return app end end }, fs = { attributes = nofun },
+  application = { get = function(b) if b:find("dorico6") then return app end end }, fs = { attributes = function(f) return FILE and f == FILE or nil end },
   screen = { allScreens = function() return {} end, primaryScreen = nofun, find = nofun }, json = { encode = function(t) return t.text .. "|" .. table.concat(t.buttons, ",") end }, eventtap = {},
   execute = function(c) OPEN = OPEN .. c
     if not SILENT then log("Executing command: File.Open?File=Song.dorico") end
@@ -59,6 +67,12 @@ if arg[3] == "options" then
   local select = app.selectMenuItem
   app.selectMenuItem = function(s, p) if p[2] == "Close Project" then
     for _, w in ipairs(wins) do if w == o then error("Dorico crashes") end end end return select(s, p) end
+end
+if arg[3] == "saved" then FILE = "/x/a b/" .. NAME .. ".dorico"; SONG.a.AXDocument = "file:///x/a%20b/" .. NAME .. ".dorico" end
+if arg[3] == "unread" then
+  local ok, why = DB.closeNamed({ NAME }); assert(not ok); local first = T - OPENED
+  assert(not DB.closeNamed({ NAME }))                 -- the next job tries again: still one click
+  print(why); print(CLICKS, first); os.exit(0)
 end
 assert(DB.closeNamed({ NAME }))
 print(string.format("%.2f %.2f %.2f %d", FONTS - 1, OPENED - (READY or FONTS + 2), T - OPENED, #wins))
@@ -102,6 +116,20 @@ class OpenClose(unittest.TestCase):
     def test_nothing_else_is_ever_saved(self):
         with self.assertRaisesRegex(AssertionError, "could not close|closeNamed"):
             self.go("nodont")
+
+    def test_an_experiments_copy_is_saved_first_and_closes_without_a_question(self):
+        *_, close, left = self.go("saved", "exp-20261230-120000-bench-1a2b3c")
+        self.assertEqual(left, 0)
+        self.assertLess(close, 4)
+
+    def test_only_an_experiments_copy_is_saved_first(self):
+        for name in ("exp-chk-01", "Song"):                # a copy of the user's score that was exported stays as it is
+            self.assertGreater(self.go("saved", name)[2], 3.5, name)      # closed through the question, as before
+
+    def test_a_question_nobody_can_read_is_reported_and_closing_is_clicked_once(self):
+        clicks, secs = self.go("unread", "exp-20261230-120000-bench-1a2b3c")    # 30.12.2026: 13 closes queued, 27 minutes
+        self.assertEqual(clicks, 1)
+        self.assertLess(secs, 60)
 
     def test_the_options_window_goes_before_the_project(self):
         self.assertEqual(self.go("options")[3], 0)         # closing the project first crashes Dorico

@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LUA = shutil.which("lua5.4") or shutil.which("lua")
 MODULE = os.path.join(HERE, "..", "hammerspoon", "doricobridge.lua")
 FAKE = r'''
-T, EVENTS, LOG = 0, {}, arg[2]
+T, EVENTS, LOG, NAME = 0, {}, arg[2], arg[4] or "Song"
 local wins, nofun = {}, function() end
 local function at(t, f) EVENTS[#EVENTS + 1] = { t = t, f = f } end
 local function run() for i = #EVENTS, 1, -1 do if EVENTS[i].t <= T then local e = table.remove(EVENTS, i); e.f() end end end
@@ -23,7 +23,8 @@ FRONT, OPEN = 0, ""
 local app = { activate = function() FRONT = FRONT + 1 end, kill = nofun, findMenuItem = function() return { enabled = true } end }
 function app.selectMenuItem(_, p) if p[2] == "Close Project" then
   at(T + 0.3, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = "Close" } })
-    d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "Don't Save" }, press = function() drop(d); BUSY = T + 3.5
+    if arg[3] == "nodont" then d.a.AXTitle = "Save changes to '" .. NAME .. "' before closing?" end
+    d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = arg[3] == "nodont" and "Save" or "Don't Save" }, press = function() drop(d); BUSY = T + 3.5
       at(T + 3.5, function() drop(SONG) end) end }) }; wins[#wins + 1] = d end) end return true end
 package.loaded["hs.axuielement"] = { systemWideElement = function() return { setTimeout = nofun } end, applicationElement = function() return appel end }
 hs = { timer = { usleep = function(us) T = T + us / 1e6; run() end, secondsSinceEpoch = function() return T end },
@@ -33,9 +34,9 @@ hs = { timer = { usleep = function(us) T = T + us / 1e6; run() end, secondsSince
     if not SILENT then log("Executing command: File.Open?File=Song.dorico") end
     local blank, nofonts = arg[3] == "template", arg[3] == "nofonts"
     if arg[3] == "fonts" then log("Checking for missing fonts") elseif nofonts then log("Checking for missing fonts...done") end
-    at(1, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = arg[3] and arg[3]:find("^[tfn]") and "" or "missing fonts" } })
+    at(1, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = arg[3] and ("template fonts nofonts"):find(arg[3], 1, true) and "" or "missing fonts" } })
       d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = blank and "Continue" or "OK" }, press = function() drop(d); FONTS = T
-        at(T + 2, function() SONG = el({ a = { AXSubrole = "AXStandardWindow", AXTitle = "Flow 1 in Song" } }); wins[#wins + 1] = SONG
+        at(T + 2, function() SONG = el({ a = { AXSubrole = "AXStandardWindow", AXTitle = "Flow 1 in " .. NAME } }); wins[#wins + 1] = SONG
           if not SILENT then log("notifyPostCommandExecute: File.Open?File=Song.dorico (9 ms)") end end)
         if not SILENT then at(T + 6, function() READY = T; log("Document setup and activation complete") end) end end }) }
       if blank then table.insert(d.a.AXChildren, 1, el({ a = { AXRole = "AXButton", AXTitle = "Use Auto Playback Template" },
@@ -44,9 +45,9 @@ hs = { timer = { usleep = function(us) T = T + us / 1e6; run() end, secondsSince
 SILENT = arg[3] == "silent"
 if arg[3] == "busy" then DORICO_BRIDGE_USER_BUSY = function() return true end end
 local DB = dofile(arg[1]); DB.logfile = LOG; DB.placeWindows = nofun; DB.limitOpen = nofun
-assert(DB.open("/x/Song.dorico")); OPENED = T
+assert(DB.open("/x/" .. NAME .. ".dorico")); OPENED = T
 if arg[3] == "options" then
-  local o; o = el({ a = { AXSubrole = "AXDialog", AXTitle = "Song - Engraving Options" } })
+  local o; o = el({ a = { AXSubrole = "AXDialog", AXTitle = NAME .. " - Engraving Options" } })
   o.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "Apply" }, press = function() error("Apply was pressed") end }),
     el({ a = { AXRole = "AXButton", AXTitle = "Close" }, press = function() at(T + 0.1, function()
       if ASKED then return end
@@ -59,7 +60,7 @@ if arg[3] == "options" then
   app.selectMenuItem = function(s, p) if p[2] == "Close Project" then
     for _, w in ipairs(wins) do if w == o then error("Dorico crashes") end end end return select(s, p) end
 end
-assert(DB.closeNamed({ "Song" }))
+assert(DB.closeNamed({ NAME }))
 print(string.format("%.2f %.2f %.2f %d", FONTS - 1, OPENED - (READY or FONTS + 2), T - OPENED, #wins))
 if arg[3] == "busy" then print(FRONT, OPEN:find("open -g -b", 1, true) or 0) end
 '''
@@ -94,6 +95,13 @@ class OpenClose(unittest.TestCase):
         self.assertLessEqual(self.go("fonts")[0], 0.3)
         with self.assertRaisesRegex(AssertionError, "dialog: "):    # any other window with an OK button is still left alone
             self.go("nofonts")
+
+    def test_a_work_copy_is_closed_with_save_when_dont_save_is_unreadable(self):
+        self.assertEqual(self.go("nodont", "exp-1")[3], 0)
+
+    def test_nothing_else_is_ever_saved(self):
+        with self.assertRaisesRegex(AssertionError, "could not close|closeNamed"):
+            self.go("nodont")
 
     def test_the_options_window_goes_before_the_project(self):
         self.assertEqual(self.go("options")[3], 0)         # closing the project first crashes Dorico

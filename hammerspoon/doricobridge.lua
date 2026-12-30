@@ -402,7 +402,13 @@ local function askingFonts(d)
   return last ~= nil and not last:find("done", 1, true)
 end
 
+-- "Save changes to 'exp-...' before closing?" about a copy the bridge made and throws away. Its "Don't Save" can be a dead reference;
+-- then Save is as good: it writes into that copy.
+local function ownCopyAsked(d) return d.text:find("^Save changes to .exp%-") ~= nil end
+
 M.openAnswers = {
+  { text = "save changes to", button = "Don't Save", check = ownCopyAsked },
+  { text = "save changes to", button = "Save", check = ownCopyAsked },
   { button = "Do Not Activate" },                       -- "Activate playback?"
   { text = "earlier version", button = "OK" },          -- the project was saved by an earlier Dorico
   { text = "automatically updated", button = "OK" },    -- Dorico 5.x -> 6.x automatic project update notice
@@ -774,6 +780,12 @@ function M.closeNamed(names)
       for _, x in ipairs(A(M.axapp(), "AXWindows") or {}) do
         local b = M.find(x, "AXButton", "^Don.t Save$", 5)
         if b then M.press(b) end
+      end
+      if i % 14 == 0 then                             -- 2 s and still there: see ownCopyAsked
+        for _, d in ipairs(M.dialogs()) do
+          local s = ownCopyAsked(d) and d.text:find(p.name, 1, true) and M.find(d.el, "AXButton", "^Save$", 8)
+          if s then M.press(s) end
+        end
       end
       if M.windowGone(p) then break end
     end

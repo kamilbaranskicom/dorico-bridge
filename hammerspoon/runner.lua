@@ -113,8 +113,11 @@ local function show(state, withoutDorico)
 end
 
 local function header(path)
-  local fh = io.open(path); local head = fh and fh:read(300) or ""; if fh then fh:close() end
-  return head:match("%-%- dorico%-bridge owner: ([^\r\n]+)"), head:match("%-%- dorico%-bridge uses%-dorico: no") ~= nil
+  local fh = io.open(path); local head = fh and fh:read(1000) or ""; if fh then fh:close() end
+  local owner = head:match("%-%- dorico%-bridge owner: ([^\r\n]+)")
+  -- a job of a test queue: live.py says so (its probes call themselves what they like)
+  local queue = head:match("%-%- dorico%-bridge queue%-job: %S") ~= nil or (owner or ""):match("^test queue") ~= nil
+  return owner, head:match("%-%- dorico%-bridge uses%-dorico: no") ~= nil, queue
 end
 
 -- <base>/config.json: {"screen_uuid": "...", "screen_name": "..."} = screen for the Dorico windows the
@@ -502,6 +505,7 @@ if DORICO_BRIDGE_MENU then
       lab and { title = "Ready for testing (a test queue may use Dorico here)", checked = readyOn(), fn = function()
           local on = not readyOn()
           setReady(on)
+          DORICO_BRIDGE_QUICK = on and hs.timer.secondsSinceEpoch() or nil
           if not on then stopQueueJob() end
           if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
           hs.alert.show(on and "dorico-bridge: ready for testing" or
@@ -590,14 +594,20 @@ end
 -- repeat that trial. The bridge never takes the front from an app you touched in the last few seconds.
 --
 -- The user's hand comes first (30.12.2026: a test put the pointer back on Dorico's page list every second, so the user
--- could not even reach the menu bar). In a job of a test queue (owner "test queue: ...") the user's own mouse or keys
+-- could not even reach the menu bar). In a job of a test queue (see header() above) the user's own mouse or keys
 -- (recorded by the event tap at the end of this file) count also with Dorico in front: no click, key, scroll or
 -- pointer move until they have been still for the same number of seconds.
 -- Ready for testing switched off ends such a job at once, not after its step: its answer is "ERROR (runner)\nSTOPPED: ...".
 DORICO_BRIDGE_JOB_DORICO, DORICO_BRIDGE_JOB_INTERRUPTED, DORICO_BRIDGE_JOB_QUEUE = false, nil, false
 local NOT_READY = "STOPPED: Ready for testing is off"
 local held, lastPointer = {}, nil                  -- buttons and keys a job holds down; where a job put the pointer
-local function resumeIdle() return tonumber(cfg().user_away_resume_seconds) or 20 end
+-- Ready for testing just switched on means "go": then 2 s without the hand are enough, once and for half a minute; a key
+-- or another click says that the user works on after all.
+DORICO_BRIDGE_QUICK = nil
+local function resumeIdle()
+  if DORICO_BRIDGE_QUICK and hs.timer.secondsSinceEpoch() - DORICO_BRIDGE_QUICK < 30 then return 2 end
+  return tonumber(cfg().user_away_resume_seconds) or 20
+end
 local function doricoInFront()
   local f = hs.application.frontmostApplication()
   if not f then return true end
@@ -620,8 +630,13 @@ local function stillWaiting(name)
   if f then f:write(name .. "\nwaits for the user, " .. os.date("%H:%M:%S") .. "\n"); f:close() end
   write("job_waiting", "OK\nwaits for the user, " .. os.date("%H:%M:%S") .. "\n")
 end
+-- For steps that only like Dorico in front and need neither mouse nor keys (opening and closing a copy, an export): while
+-- this is true they go on behind the user's windows (doricobridge.lua, activateSoft) instead of waiting.
+DORICO_BRIDGE_USER_BUSY = function()
+  return inJob() and DORICO_BRIDGE_JOB_QUEUE and (userElsewhere() or userHand()) or false
+end
 local function waitForUser()
-  if not (userElsewhere() or userHand()) then return false end
+  if not (userElsewhere() or userHand()) then DORICO_BRIDGE_QUICK = nil; return false end
   local f = hs.application.frontmostApplication()
   local who, t0 = userElsewhere() and f and f:name() or "mouse or keyboard", os.time()
   print(os.date("%H:%M:%S") .. " dorico-bridge: the user is busy (" .. who .. ") - the job waits")
@@ -634,6 +649,7 @@ local function waitForUser()
     n = n + 1
     jobWait(1)
   end
+  DORICO_BRIDGE_QUICK = nil
   local secs = os.time() - t0
   DORICO_BRIDGE_JOB_INTERRUPTED = (DORICO_BRIDGE_JOB_INTERRUPTED and (DORICO_BRIDGE_JOB_INTERRUPTED .. ", ") or "")
     .. who .. " " .. secs .. " s"
@@ -652,6 +668,7 @@ end
 local function beforeInput()
   if not inJob() or not DORICO_BRIDGE_JOB_DORICO then return false end
   local waited = waitForUser()
+  DORICO_BRIDGE_JOB_INPUT = true
   if not doricoInFront() then
     local a = hs.application.get("com.steinberg.dorico6")
     if a then origActivate(a); jobWait(0.4) end
@@ -718,14 +735,13 @@ local function run1(n, done)
   local path = jobs .. "/" .. n
   local name = n:gsub("%.lua$", "")
   local t0 = hs.timer.secondsSinceEpoch()
-  local owner, withoutDorico = header(path)
+  local owner, withoutDorico, queue = header(path)
   local l = lease()
   if l and l.owner ~= owner and not withoutDorico then
     os.rename(path, jobs .. "/done/" .. n)
     write(name, busyText(l) .. "\n")
     return done()
   end
-  local queue = (owner or ""):match("^test queue") ~= nil
   if queue and not withoutDorico and not readyOn() then
     os.rename(path, jobs .. "/done/" .. n)
     write(name, "ERROR (runner)\n" .. NOT_READY .. "\n")
@@ -733,6 +749,7 @@ local function run1(n, done)
   end
   write("_running", n .. "\n")                     -- if Hammerspoon stops now, the job is not run twice
   DORICO_BRIDGE_JOB_DORICO, DORICO_BRIDGE_JOB_INTERRUPTED, DORICO_BRIDGE_JOB_QUEUE = not withoutDorico, nil, queue
+  DORICO_BRIDGE_JOB_INPUT = false
   if not DORICO_BRIDGE_QUIET then
     print(os.date("%H:%M:%S") .. " ▶ job " .. name .. " from " .. tostring(owner or "?") ..
       (withoutDorico and " (no Dorico)" or ""))
@@ -746,6 +763,7 @@ local function run1(n, done)
   os.rename(path, jobs .. "/done/" .. n)
   os.remove(out .. "/_running.txt")
   local stepped = DORICO_BRIDGE_JOB_INTERRUPTED and (" [interrupted: " .. DORICO_BRIDGE_JOB_INTERRUPTED .. "]") or ""
+  if queue and DORICO_BRIDGE_JOB_INPUT then stepped = " [input]" .. stepped end    -- announce.py: could a hand disturb it?
   DORICO_BRIDGE_JOB_DORICO, DORICO_BRIDGE_JOB_INTERRUPTED = false, nil
   write(name, (ok and "OK" or "ERROR") .. string.format(" (%.1f s)", hs.timer.secondsSinceEpoch() - t0) .. stepped
     .. "\n" .. tostring(res) .. "\n")
@@ -831,7 +849,13 @@ local dashBusy = false
 local lastReady = nil
 local function pollDashboard()
   local r = readyOn()                       -- switched from the dashboard or the CLI: redraw the 🧪 mark
-  if r ~= lastReady then lastReady = r; show(lastState, lastWithout) end
+  if r ~= lastReady then
+    if r and lastReady == false and (readJson(readyPath) or {}).by ~= "menu" then
+      DORICO_BRIDGE_QUICK = hs.timer.secondsSinceEpoch()
+    end
+    lastReady = r
+    show(lastState, lastWithout)
+  end
   -- _reload.req: new hammerspoon/ files (dorico-lab updater, dashboard "Update & Continue"); only between jobs and
   -- when no agent or test holds the Dorico reservation (a long run makes many jobs; reloading between them broke it)
   local reloadReq = base .. "/_reload.req"
@@ -1368,6 +1392,15 @@ local function uiSource(pid)
   end
   return UI.names[pid]
 end
+local uiFront, uiFrontAt = false, 0
+local function uiDoricoFront()               -- looked up at most twice a second: scrolling makes 100 events a second
+  local now = hs.timer.secondsSinceEpoch()
+  if now - uiFrontAt > 0.5 then
+    local f = hs.application.frontmostApplication()
+    uiFront, uiFrontAt = f ~= nil and (f:name() or ""):match("^Dorico") ~= nil, now
+  end
+  return uiFront
+end
 local function uiEvent(e)
   local ok, pid = pcall(function() return e:getProperty(UI_P.eventSourceUnixProcessID) end)
   pid = ok and pid or 0
@@ -1378,7 +1411,7 @@ local function uiEvent(e)
   local now = hs.timer.secondsSinceEpoch()
   local b = UI.bursts[#UI.bursts]
   if not b or now - b.to > 3 then
-    b = { from = now, to = now, kinds = {}, src = src }
+    b = { from = now, to = now, kinds = {}, src = src, dorico = 0 }
     UI.bursts[#UI.bursts + 1] = b
     while #UI.bursts > 300 do table.remove(UI.bursts, 1) end
   end
@@ -1387,6 +1420,18 @@ local function uiEvent(e)
   if not (b.src or ""):find(src, 1, true) then b.src = (b.src or "") .. "," .. src end
   -- the hand is on the mouse or the keys (one or two stray moves are a table that shook)
   if kind ~= "mouse" or b.kinds.mouse >= 3 then UI.hand = now end
+  if kind ~= "mouse" then
+    DORICO_BRIDGE_QUICK = nil
+    -- clicks, keys and scrolls that Dorico got: only they can change what a test without mouse and keys does
+    if uiDoricoFront() then
+      b.dorico = b.dorico + 1
+    elseif kind == "click" then                                 -- the click that brings Dorico to the front
+      UI.look = hs.timer.doAfter(0.4, function()
+        uiFrontAt = 0
+        if uiDoricoFront() then b.dorico = b.dorico + 1; UI.dirty = true end
+      end)
+    end
+  end
   UI.dirty = true
 end
 local function uiFlush()

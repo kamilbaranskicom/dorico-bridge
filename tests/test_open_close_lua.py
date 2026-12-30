@@ -19,7 +19,8 @@ local function el(t) t.attributeValue = function(s, n) if T < (BUSY or 0) then T
 local function drop(w) for i = #wins, 1, -1 do if wins[i] == w then table.remove(wins, i) end end; w.a = {} end
 local function log(s) local f = io.open(LOG, "a"); f:write(s .. "\n"); f:close() end
 local appel = el({ a = {}, setTimeout = nofun }); appel.a.AXWindows = wins
-local app = { activate = nofun, kill = nofun, findMenuItem = function() return { enabled = true } end }
+FRONT, OPEN = 0, ""
+local app = { activate = function() FRONT = FRONT + 1 end, kill = nofun, findMenuItem = function() return { enabled = true } end }
 function app.selectMenuItem(_, p) if p[2] == "Close Project" then
   at(T + 0.3, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = "Close" } })
     d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "Don't Save" }, press = function() drop(d); BUSY = T + 3.5
@@ -28,7 +29,7 @@ package.loaded["hs.axuielement"] = { systemWideElement = function() return { set
 hs = { timer = { usleep = function(us) T = T + us / 1e6; run() end, secondsSinceEpoch = function() return T end },
   application = { get = function(b) if b:find("dorico6") then return app end end }, fs = { attributes = nofun },
   screen = { allScreens = function() return {} end, primaryScreen = nofun, find = nofun }, json = {}, eventtap = {},
-  execute = function()
+  execute = function(c) OPEN = OPEN .. c
     if not SILENT then log("Executing command: File.Open?File=Song.dorico") end
     at(1, function() local d; d = el({ a = { AXSubrole = "AXDialog", AXTitle = "missing fonts" } })
       d.a.AXChildren = { el({ a = { AXRole = "AXButton", AXTitle = "OK" }, press = function() drop(d); FONTS = T
@@ -37,10 +38,12 @@ hs = { timer = { usleep = function(us) T = T + us / 1e6; run() end, secondsSince
         if not SILENT then at(T + 6, function() READY = T; log("Document setup and activation complete") end) end end }) }
       wins[#wins + 1] = d end) end }
 SILENT = arg[3] == "silent"
+if arg[3] == "busy" then DORICO_BRIDGE_USER_BUSY = function() return true end end
 local DB = dofile(arg[1]); DB.logfile = LOG; DB.placeWindows = nofun; DB.limitOpen = nofun
 assert(DB.open("/x/Song.dorico")); OPENED = T
 assert(DB.closeNamed({ "Song" }))
 print(string.format("%.2f %.2f %.2f %d", FONTS - 1, OPENED - (READY or FONTS + 2), T - OPENED, #wins))
+if arg[3] == "busy" then print(FRONT, OPEN:find("open -g -b", 1, true) or 0) end
 '''
 
 
@@ -63,6 +66,10 @@ class OpenClose(unittest.TestCase):
         self.assertGreater(close, 3.5)                 # Dorico is busy closing: no answer is not "closed"
         self.assertLess(close, 9)
         self.assertEqual(left, 0)
+
+    def test_while_the_user_works_nothing_comes_to_the_front(self):
+        front, in_background = self.go("busy")
+        self.assertEqual((front, in_background), (0, 1))
 
     def test_without_the_log_line_a_quiet_window_counts(self):
         _, after_window, _, left = self.go("silent")

@@ -18,6 +18,9 @@ The user's hand. Hammerspoon (runner.lua) records the user's own mouse/keyboard 
                           each experiment the bridge runs (experiments.py: Lab.command_experiment, Bench.experiment),
                           so an atlas or sweep job is marked per experiment, not as one block.
 Experiment results carry it themselves: res["disturbed"] = True and res["user_input"] = [bursts].
+Not every touch disturbs (30.12.2026): a step counts as disturbed when it used the mouse or the keys itself ("[input]" in
+the runner's answer) or when the user clicked, typed or scrolled in Dorico. An export, a file check or a Remote Control
+test goes on while the user works in another app, and its result counts.
 jobs.py counts the entries into the job's state; the dashboard shows a warning; the strip says it while it happens.
 Ready for testing (30.12.2026). Switched off while a queue job runs, the job's process ends at its next call to Dorico
 (NotReady, exit code STOPPED_EXIT; the queue takes the job back), so no probe records a refused step as a result.
@@ -34,7 +37,7 @@ from . import ready
 PATH = os.path.expanduser("~/.dorico-bridge/now-testing.json")
 UI_PATH = os.path.expanduser("~/.dorico-bridge/user-input.json")
 _sent = 0
-_step = {"decl": None, "start": None, "what": "", "open": False, "atexit": False}
+_step = {"decl": None, "start": None, "what": "", "open": False, "atexit": False, "input": False}
 _calls = []          # (epoch, kind, what) of the last bridge calls
 _logged = set()      # bursts already written (their start time)
 
@@ -116,6 +119,18 @@ def user_input(t0, t1):
             and float(b.get("to") or 0) >= t0 and float(b.get("from") or 0) <= t1]
 
 
+def used_input():
+    """The step that runs now used the mouse or the keys itself (live.py, from the runner's answer)."""
+    _step["input"] = True
+
+
+def disturbing(t0, t1):
+    """The user's input in [t0, t1] that can have changed the result of the step (a runner from before 30.12.2026 does
+    not say whether Dorico got it: then all of it)."""
+    hits = user_input(t0, t1)
+    return hits if _step["input"] else [b for b in hits if b.get("dorico", True)]
+
+
 def disturbed_log(jid=None):
     return os.path.expanduser("~/.dorico-bridge/jobs/%s.disturbed.jsonl" % (jid or job_id()))
 
@@ -146,7 +161,7 @@ def _close_step(now=None):
     if not _step["open"] or not job_id():
         return
     now = now or time.time()
-    hits = user_input(_step["start"], now)
+    hits = disturbing(_step["start"], now)
     if hits:
         _append({"type": "step", "job": job_id(), "step": _step["what"], "from": _ts(_step["start"]), "to": _ts(now),
                  "input": hits})
@@ -154,7 +169,7 @@ def _close_step(now=None):
 
 
 def _open_step(what, start):
-    _step.update(start=start, what=" ".join(str(what or "").split())[:200], open=True)
+    _step.update(start=start, what=" ".join(str(what or "").split())[:200], open=True, input=False)
     if not _step["atexit"]:
         atexit.register(_close_step)
         _step["atexit"] = True
@@ -180,7 +195,7 @@ def experiment(label, run):
     step(label)
     res = run()
     if job_id() and isinstance(res, dict):
-        hits = user_input(t0, time.time())
+        hits = disturbing(t0, time.time())
         if hits:
             res["disturbed"], res["user_input"] = True, hits
     return res
@@ -236,7 +251,7 @@ def gate(kind, what, dorico=True):
     _bursts_once(now, what)
     _calls.append((now, kind, what))
     del _calls[:-20]
-    hits = user_input(_step["start"], now)
+    hits = disturbing(_step["start"], now)
     if hits:
         d["disturbed"] = ("YOUR MOUSE/KEYBOARD during this step (%s) - the step is marked as disturbed"
                           % _kinds(hits))

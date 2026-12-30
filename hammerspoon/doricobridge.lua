@@ -109,6 +109,10 @@ function M.placeWindows()
   return moved
 end
 function M.activate() local a = M.app(); if a then M.placeWindows(); a:activate(); M.sleep(0.4) end; return a end
+-- The user is working now and this is a job of a test queue (runner.lua): do not take the front.
+function M.userBusy() return DORICO_BRIDGE_USER_BUSY ~= nil and DORICO_BRIDGE_USER_BUSY() end
+-- Dorico to the front for steps that need neither mouse nor keys: while the user works they go on in the background.
+function M.activateSoft() if M.userBusy() then return M.app() end; return M.activate() end
 function M.menu(path) return M.app():selectMenuItem(path) end
 local function A(e, n) local ok, v = pcall(function() return e:attributeValue(n) end); if ok then return v end end
 M.attr = A
@@ -569,7 +573,9 @@ function M.open(path, answers, launch)
         and s:find("Document setup and activation complete", 1, true) then return 0 end
     return s:find("Executing command: File.Open", 1, true) and 20 or 3
   end
-  if launch ~= false and not (M.app() and win()) then hs.execute("open -b " .. shq(M.bundle) .. " " .. shq(path)) end
+  if launch ~= false and not (M.app() and win()) then
+    hs.execute("open " .. (M.userBusy() and "-g " or "") .. "-b " .. shq(M.bundle) .. " " .. shq(path))
+  end
   local unknown, since, quiet, t_end = nil, 0, nil, now() + 180
   while now() < t_end do
     M.sleep(0.2)
@@ -591,8 +597,12 @@ function M.open(path, answers, launch)
       local w = win()
       if not w or seen or pressed then quiet = nil else quiet = quiet or now() end
       if quiet and now() - quiet >= ready() then
-        M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
-        M.placeWindows()
+        if M.userBusy() then
+          pcall(function() w:setAttributeValue("AXMain", true) end)
+        else
+          M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
+          M.placeWindows()
+        end
         local late = M.dismissDialogs(answers, 0.5)
         for _, ld in ipairs(late) do M.lastOpenDialogs[#M.lastOpenDialogs + 1] = ld end
         return w, nil, M.lastOpenDialogs
@@ -610,10 +620,17 @@ function M.open(path, answers, launch)
   return nil, "could not open " .. path
 end
 
--- Bring a project window to the front and wait until it is the main window (0.7 s at most).
+-- Bring a project window to the front and wait until it is the main window (0.7 s at most). While the user works the
+-- window becomes Dorico's main window behind the user's (File > Close Project acts on it); if Dorico does not do that
+-- or its menu stays grey, the job waits for the user after all.
 function M.bringFront(w)
+  local function main() return A(w, "AXMain") == true end
+  if M.userBusy() then
+    pcall(function() w:setAttributeValue("AXMain", true) end)
+    if M.waitFor(main, 1.5, 0.05) and M.waitFor(M.closeProjectEnabled, 1.5, 0.1) then return end
+  end
   M.activate(); w:performAction("AXRaise"); pcall(function() w:setAttributeValue("AXMain", true) end)
-  M.waitFor(function() return A(w, "AXMain") == true end, 0.7, 0.05)
+  M.waitFor(main, 0.7, 0.05)
 end
 -- Has the window of project `p` (from M.projects()) closed? While Dorico is busy closing it answers nothing at all,
 -- which must not be taken for a closed window: then ask again.

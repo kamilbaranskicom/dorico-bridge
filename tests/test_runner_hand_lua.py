@@ -52,12 +52,13 @@ E.newScrollEvent = function() return event(ty.scrollWheel) end
 hs = setmetatable({
   timer = { usleep = function() error("slept outside a job") end, secondsSinceEpoch = function() return T end,
     doAfter = function(s, f) return timer(T + s, nil, f) end, doEvery = function(s, f) return timer(T + s, s, f) end },
-  json = { read = function(p) return json[base(p)] and json[base(p)]() end, write = function(t, p) if base(p) == "ready.json" then READY = t.ready end end,
+  json = { read = function(p) return json[base(p)] and json[base(p)]() end,
+    write = function(t, p) if base(p) == "ready.json" then READY = t.ready elseif base(p) == "user-input.json" then BURSTS = t.bursts end end,
     encode = function() return "{}" end, decode = function() return {} end },
   fs = { mkdir = function() end, attributes = function(p) if json[base(p)] then return stub end local f = io.open(p); if f then f:close(); return stub end end,
     dir = function(d) local p = io.popen('ls "' .. d .. '"'); return function() return p:read("l") end, nil end, currentDir = function() return "/" end },
   execute = function() return "", true end,
-  host = { idleTime = function() return 999 end, localizedName = function() return "test" end },
+  host = { idleTime = function() return T - (LAST or 0) end, localizedName = function() return "test" end },
   processInfo = { processID = 77 }, reload = function() end,
   mouse = { absolutePosition = function(p) if p then POSTED[#POSTED + 1] = string.format("%.1f pointer", T) end; return { x = 0, y = 0 } end },
   application = setmetatable({ frontmostApplication = function() return app end, get = function() return app end }, { __index = function() return stub end }),
@@ -67,7 +68,7 @@ hs = setmetatable({
 hs.eventtap.leftClick = function() E.newMouseEvent(ty.leftMouseDown):post(); hs.timer.usleep(200000); E.newMouseEvent(ty.leftMouseUp):post() end
 hs.eventtap.scrollWheel = function() E.newScrollEvent():post() end
 hs.eventtap.keyStroke, hs.eventtap.keyStrokes = function() end, function() end
-function hand(kind, n, pid) for _ = 1, n or 5 do local e = event(ty[kind or "mouseMoved"]); e.pid = pid; tap(e) end end
+function hand(kind, n, pid) if not pid then LAST = T end; for _ = 1, n or 5 do local e = event(ty[kind or "mouseMoved"]); e.pid = pid; tap(e) end end
 function job(n, body, owner)
   local f = io.open(OUT .. "/jobs/" .. n .. ".lua", "w"); f:write("-- dorico-bridge owner: " .. (owner or "test queue: a test") .. "\n" .. body); f:close()
 end
@@ -105,6 +106,13 @@ class Hand(unittest.TestCase):
         self.assertGreater(int(after), 4)                  # 20 s without the hand: the job goes on
         self.assertEqual(back, "pointer")
 
+    def test_a_probe_with_a_name_of_its_own_is_a_job_of_the_queue_too(self):
+        (posted,), (ans,) = self.go("""
+            hand(); job("job_a", WALK, "dorico-lab pdf probe\\n-- dorico-bridge queue-job: 2026-x"); go(5); SAY(#POSTED)
+            READY = false; go(2); SAY((answer("job_a"):gsub("%s+", " ")))""")
+        self.assertEqual(int(posted), 0)
+        self.assertIn("STOPPED", ans)
+
     def test_a_scroll_after_the_wait_goes_where_the_job_put_the_pointer(self):
         (posted,), = self.go("""
             job("job_a", "hs.mouse.absolutePosition({x = 1, y = 1}); hs.timer.usleep(1e6); hs.eventtap.scrollWheel({0, 3}, {}, 'line'); return 1")
@@ -133,6 +141,36 @@ class Hand(unittest.TestCase):
         self.assertEqual(int(after), 0)
         self.assertIn("STOPPED", refused)
         self.assertIn("fine", again)
+
+    def test_ready_on_is_a_go(self):
+        (soon, late, typing),  = self.go("""
+            local function first(script)
+              POSTED = {}; READY = false; go(4); hand("leftMouseDown", 1); READY = true; go(1); hand("mouseMoved", 5)
+              job("job_a", WALK); local t0 = T; script(); while #POSTED == 0 do go(0.2) end; return T - t0 end
+            local soon = first(function() end)
+            hand("leftMouseDown", 1); POSTED = {}; local t0 = T; while #POSTED == 0 do go(0.2) end; local late = T - t0
+            SAY(soon, late, first(function() go(0.5); hand("keyDown", 1) end))""")
+        self.assertLess(float(soon), 4)                    # 2 s after the pointer stopped, not 20
+        self.assertGreater(float(late), 19)                # but only for the start
+        self.assertGreater(float(typing), 19)              # and not for someone who types on
+
+    def test_work_without_the_mouse_goes_on_behind_the_users_window(self):
+        (busy, ans, front), = self.go("""
+            FRONT = "Claude"; hand("keyDown", 5)
+            job("job_a", "local b = DORICO_BRIDGE_USER_BUSY(); hs.timer.usleep(3e6); return tostring(b)"); go(4)
+            SAY(tostring(DORICO_BRIDGE_USER_BUSY()), (answer("job_a"):gsub("%s+", " ")), FRONT)""")
+        self.assertEqual((busy, front), ("false", "Claude"))         # outside a job nobody waits
+        self.assertRegex(ans, r"^OK \(3.0 s\) true")
+
+    def test_the_answer_says_whether_the_mouse_was_used_and_the_bursts_whether_dorico_got_them(self):
+        (without,), (with_input,), (claude, dorico, move) = self.go("""
+            job("job_a", "return 1"); go(1); SAY((answer("job_a"):gsub("\\n.*", "")))
+            job("job_b", "hs.eventtap.leftClick({x = 1, y = 1}); return 1"); go(1); SAY((answer("job_b"):gsub("\\n.*", "")))
+            FRONT = "Claude"; hand("keyDown", 3); go(9); FRONT = "Dorico 6"; hand("keyDown", 3); go(9); hand("mouseMoved", 9); go(2)
+            SAY(BURSTS[1].dorico, BURSTS[2].dorico, BURSTS[3].dorico)""")
+        self.assertNotIn("[input]", without)
+        self.assertIn("[input]", with_input)
+        self.assertEqual((claude, dorico, move), ("0", "3", "0"))
 
     def test_ready_off_leaves_the_work_of_other_agents(self):
         (ans,), = self.go("""

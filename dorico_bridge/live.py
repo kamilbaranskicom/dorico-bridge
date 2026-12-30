@@ -358,7 +358,9 @@ class Hammerspoon:
         if dorico and l:                                   # renew this owner's reservation
             self._write_lease(dict(l, expires=time.time() + float(l.get("ttl") or LEASE_TTL)))
         name = name or "job_" + time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6]
-        code = '-- dorico-bridge owner: %s\n' % self.owner.replace("\n", " ") + (
+        jid = announce.job_id()                   # runner.lua: such a job gives way to the user's hand and stops with Ready
+        code = '-- dorico-bridge owner: %s\n' % self.owner.replace("\n", " ")[:300] + (
+            "-- dorico-bridge queue-job: %s\n" % "".join(jid.split()) if jid else "") + (
             "" if dorico else "-- dorico-bridge uses-dorico: no\n") + 'local DB = dofile(%s)\nDB.base = DB.base or %s\nDB.script = %s or (DB.base .. "/dorico_command.lua")\n%s\n' % (
             _lua(self.module), _lua(self.mac_base), _lua(self.dorico_script) if self.dorico_script else "nil", lua_body)
         tmp = os.path.join(self.base, "jobs", ".%s.tmp" % name)
@@ -377,8 +379,11 @@ class Hammerspoon:
                     time.sleep(0.05)
                     with open(out) as f:
                         text = f.read()
-                if "[interrupted:" in text.split("\n", 1)[0]:
+                first = text.split("\n", 1)[0]
+                if "[interrupted:" in first:
                     self.interruptions += 1
+                if "[input]" in first or "[interrupted:" in first:
+                    announce.used_input()
                 if announce.job_id() and text.startswith("ERROR (runner)\nSTOPPED:"):
                     announce.stop()
                 return text.startswith("OK"), text.split("\n", 1)[1] if "\n" in text else text

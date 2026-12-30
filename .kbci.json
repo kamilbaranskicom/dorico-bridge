@@ -1,0 +1,64 @@
+{
+ "checks": [
+  {
+   "name": "tests",
+   "os": [
+    "linux"
+   ],
+   "python": [
+    "3.10",
+    "3.12"
+   ],
+   "on": {
+    "push": [
+     "main",
+     "dev"
+    ],
+    "pull_request": true
+   },
+   "steps": [
+    "test -d ../dorico-file-format || git clone --depth 1 https://github.com/kamilbaranskicom/dorico-file-format ../dorico-file-format",
+    "python -m unittest discover -s tests -v"
+   ]
+  },
+  {
+   "name": "contribution",
+   "os": [
+    "linux"
+   ],
+   "python": "3.12",
+   "on": {
+    "pull_request": true
+   },
+   "steps": [
+    "test -d ../dorico-file-format || git clone --depth 1 https://github.com/kamilbaranskicom/dorico-file-format ../dorico-file-format",
+    "python -m dorico_bridge.cli contribute --check-only --base \"origin/$KBCI_BASE_REF\""
+   ]
+  },
+  {
+   "name": "other-systems",
+   "os": [
+    "macos",
+    "windows"
+   ],
+   "python": "3.12",
+   "on": {
+    "push": [
+     "main"
+    ],
+    "pull_request": {
+     "base": [
+      "main"
+     ]
+    }
+   },
+   "steps": [
+    "test -d ../dorico-file-format || git clone --depth 1 https://github.com/kamilbaranskicom/dorico-file-format ../dorico-file-format",
+    "python -m unittest discover -s tests -v",
+    "python -m pip install .",
+    "dorico-bridge check ../dorico-file-format/fixtures/F02-flute.dorico",
+    "dorico-bridge notes ../dorico-file-format/fixtures/F02-flute.dorico"
+   ]
+  }
+ ]
+}

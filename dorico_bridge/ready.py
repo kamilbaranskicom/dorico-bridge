@@ -3,7 +3,8 @@
 
 One switch per computer, in ~/.dorico-bridge/ready.json, set from the Hammerspoon menu ("Ready for testing"),
 from `dorico-bridge ready on|off`, or remotely (a dashboard). A scheduler reads it before it starts a job and
-while one runs: switched off, the job stops after the step it is in and goes back to its queue.
+while one runs: switched off, the job stops at once (runner.lua ends its Hammerspoon job, announce.py its process) and
+goes back to its queue.
 
     {"ready": true, "since": "2026-12-10 22:30:00", "by": "menu"}
 

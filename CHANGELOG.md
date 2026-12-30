@@ -5,6 +5,11 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Fixed: a job of a test queue took the mouse out of the user's hand while Dorico was in front (the pointer was put back
+  every second). It now makes no click, key, scroll or pointer move until your mouse and keys have been still for 20 s
+  (`user_away_resume_seconds` in `config.json`), and says so in the menu bar (🎼💤).
+- Ready for testing switched off ends the running job of a test queue at once (it used to finish its step, up to a minute);
+  the job goes back to its queue and records nothing about the step it was in.
 - Faster: opening, exporting and closing no longer wait in fixed steps. Dialogs are looked for every 0.2 s (was 1 s), a
   project counts as open when Dorico's log says it is ready, closing goes on when the window is gone, and a job starts
   within 0.2 s (was up to 1.3 s). `export-pdfs` says how long each step took (`seconds`).

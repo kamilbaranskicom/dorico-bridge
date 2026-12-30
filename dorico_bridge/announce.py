@@ -19,12 +19,17 @@ The user's hand. Hammerspoon (runner.lua) records the user's own mouse/keyboard 
                           so an atlas or sweep job is marked per experiment, not as one block.
 Experiment results carry it themselves: res["disturbed"] = True and res["user_input"] = [bursts].
 jobs.py counts the entries into the job's state; the dashboard shows a warning; the strip says it while it happens.
+Ready for testing (30.12.2026). Switched off while a queue job runs, the job's process ends at its next call to Dorico
+(NotReady, exit code STOPPED_EXIT; the queue takes the job back), so no probe records a refused step as a result.
 Outside queue jobs (Kamil, MCP, other agents) nothing is gated or written.
 """
 import atexit
 import json
 import os
+import sys
 import time
+
+from . import ready
 
 PATH = os.path.expanduser("~/.dorico-bridge/now-testing.json")
 UI_PATH = os.path.expanduser("~/.dorico-bridge/user-input.json")
@@ -36,6 +41,35 @@ _logged = set()      # bursts already written (their start time)
 
 class UndeclaredTest(RuntimeError):
     """A queue job sent something to Dorico before saying what it tests."""
+
+
+STOPPED_EXIT = 75     # EX_TEMPFAIL: not a failure of the test, run it again later
+
+
+class NotReady(SystemExit):
+    """Ready for testing was switched off under a queue job. A SystemExit: probes catch Exception around one step and
+    would go on with the next one."""
+
+    def __init__(self):
+        super().__init__(STOPPED_EXIT)
+
+    def __str__(self):
+        return "Ready for testing is off: the job ends here and goes back to its queue"
+
+
+def check_ready():
+    """End this queue job's process when the user has switched Ready for testing off."""
+    if not job_id() or ready.is_ready():
+        return
+    time.sleep(0.2)                      # the file is being written at this very moment
+    if not ready.is_ready():
+        stop()
+
+
+def stop():
+    e = NotReady()
+    print(str(e), file=sys.stderr, flush=True)
+    raise e
 
 
 def job_id():
@@ -172,13 +206,15 @@ def _bursts_once(now, what):
                  "calls_before": before, "next_call": what})
 
 
-def gate(kind, what):
+def gate(kind, what, dorico=True):
     """Called by the bridge before anything goes to Dorico. kind: "command" (a Dorico command), "request"
-    (getstatus, getproperties, ...), "lua" (a Hammerspoon job)."""
+    (getstatus, getproperties, ...), "lua" (a Hammerspoon job; dorico=False: one that does not touch Dorico)."""
     global _sent
     jid = job_id()
     if not jid:
         return
+    if dorico:
+        check_ready()
     what = " ".join(str(what or "").split())[:200]
     d = _read()
     if not declared(d):

@@ -351,7 +351,7 @@ class Hammerspoon:
         if self.state() == "paused":
             return False, "PAUSED: the user paused the bridge in the menu bar; nothing was sent to Dorico"
         announce.gate("lua", next((x.strip() for x in str(lua_body).splitlines()
-                                   if x.strip() and not x.strip().startswith(("--", "local DB"))), ""))
+                                   if x.strip() and not x.strip().startswith(("--", "local DB"))), ""), dorico)
         l = self.lease()
         if dorico and l and l["owner"] != self.owner:
             return False, busy_message(l)
@@ -379,6 +379,8 @@ class Hammerspoon:
                         text = f.read()
                 if "[interrupted:" in text.split("\n", 1)[0]:
                     self.interruptions += 1
+                if announce.job_id() and text.startswith("ERROR (runner)\nSTOPPED:"):
+                    announce.stop()
                 return text.startswith("OK"), text.split("\n", 1)[1] if "\n" in text else text
             if self.state() == "away":       # the job waits while the user works in another app: no timeout
                 t_end = max(t_end, time.time() + 30)

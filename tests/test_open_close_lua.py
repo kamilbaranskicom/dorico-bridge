@@ -21,7 +21,7 @@ local function drop(w) for i = #wins, 1, -1 do if wins[i] == w then table.remove
 local function log(s) local f = io.open(LOG, "a"); f:write(s .. "\n"); f:close() end
 local appel = el({ a = {}, setTimeout = nofun }); appel.a.AXWindows = wins
 FRONT, OPEN = 0, ""
-local app = { activate = function() FRONT = FRONT + 1 end, kill = nofun, findMenuItem = function() return { enabled = true } end }
+local app = { activate = function() FRONT = FRONT + 1 end, kill = nofun, path = function() return "" end, findMenuItem = function() return { enabled = true } end }
 CLICKS = 0
 function app.selectMenuItem(_, p)
   if p[2] == "Save" then SAVED = true; at(T + 0.2, function() log("Executing command: File.Save") end)
@@ -50,6 +50,13 @@ hs = { timer = { usleep = function(us) T = T + us / 1e6; run() end, secondsSince
         if not SILENT then at(T + 6, function() READY = T; log("Document setup and activation complete") end) end end }) }
       if blank then table.insert(d.a.AXChildren, 1, el({ a = { AXRole = "AXButton", AXTitle = "Use Auto Playback Template" },
         press = function() error("the project was changed") end })) end
+      if arg[3] == "manyfonts" then               -- 79 missing fonts: the table of them stands before OK and Cancel
+        local rows = {}
+        for i = 1, 79 do local cells = {}; for j = 1, 5 do cells[j] = el({ a = { AXRole = "AXCell" } }) end
+          rows[i] = el({ a = { AXRole = "AXRow", AXChildren = cells } }) end
+        d.a.AXChildren = { el({ a = { AXRole = "AXTable", AXChildren = rows } }), el({ a = { AXRole = "AXGroup", AXChildren = {
+          d.a.AXChildren[1], el({ a = { AXRole = "AXButton", AXTitle = "Cancel" }, press = function() error("Cancel was pressed") end }) } } }) }
+      end
       wins[#wins + 1] = d end) end }
 SILENT = arg[3] == "silent"
 if arg[3] == "busy" then DORICO_BRIDGE_USER_BUSY = function() return true end end
@@ -111,6 +118,11 @@ class OpenClose(unittest.TestCase):
         self.assertLessEqual(self.go("fonts")[0], 0.3)
         with self.assertRaisesRegex(AssertionError, "dialog: "):    # any other window with an OK button is still left alone
             self.go("nofonts")
+
+    def test_a_long_table_before_the_buttons_does_not_hide_them(self):
+        # 31 December 2026: Missing Fonts with 79 rows; the search for buttons ended inside the table, the dialog was taken
+        # for a progress window and stayed until the watchdogs quit Dorico (every kbScoreHub print of a k00 score failed)
+        self.assertLessEqual(self.go("manyfonts")[0], 0.3)
 
     def test_a_work_copy_is_closed_with_save_when_dont_save_is_unreadable(self):
         self.assertEqual(self.go("nodont", "exp-1")[3], 0)

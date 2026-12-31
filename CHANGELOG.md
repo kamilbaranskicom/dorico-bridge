@@ -24,6 +24,10 @@ a minor version may change command-line options or MCP tool arguments.
   counts only by all its words. New synonym groups: note/nuta, harp/harfa, harp pedals, "łuk" for slur.
 - New verbs `score.audit` (`dorico-bridge audit`, MCP `audit_score`) and `dorico.update` (`dorico-bridge dorico`,
   MCP `dorico_app_*`, capability `setup.dorico_app`): both existed but `find` did not know them.
+- Fixed: "Missing Fonts" with a long list of fonts (79 rows, seen 31 December 2026) was never answered. The table stands
+  before OK and Cancel, the search for the dialog's buttons ended inside it, the dialog counted as a progress window, and
+  the open waited until the watchdogs quit Dorico and Hammerspoon. Rows of tables, outlines and lists are no longer
+  walked when a dialog's buttons are looked for.
 - Fixed: "This project uses a playback template that is not installed" stopped every job when Accessibility could not read the
   text of the dialog. It is now known by its buttons too, and answered as before (Continue: the project stays as it is).
   A work copy whose "Don't Save" cannot be read is closed with Save (into that copy), instead of blocking the queue.

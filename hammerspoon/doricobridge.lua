@@ -125,7 +125,7 @@ function M.text(e)
   end
   return table.concat(t, " | ")
 end
-function M.findAll(root, role, pat, maxDepth, limit)
+function M.findAll(root, role, pat, maxDepth, limit, skip)      -- skip: { AXRole = true } whose children are not walked
   local res, n = {}, 0
   local function walk(e, d)
     if n > (limit or 8000) or d > (maxDepth or 14) then return end
@@ -133,7 +133,7 @@ function M.findAll(root, role, pat, maxDepth, limit)
     local r = A(e, "AXRole")
     if r ~= "AXMenuBar" then
       if (not role or r == role) and (not pat or M.text(e):find(pat)) then res[#res + 1] = e end
-      local kids = A(e, "AXChildren")
+      local kids = not (skip and skip[r]) and A(e, "AXChildren")
       if type(kids) == "table" then for _, k in ipairs(kids) do walk(k, d + 1) end end
     end
   end
@@ -445,6 +445,11 @@ M.openAnswers = {
 }
 
 local function isGlyph(t) return t == "" or t:find("^[\238\239]") ~= nil end      -- icon-font buttons
+-- 31.12.2026 (Mac #2, kbScoreHub prints of k00 scores): Missing Fonts listed 79 fonts in a table that stands before
+-- the group with OK and Cancel; the 400 elements ran out inside the table, the dialog had "no buttons", was taken for a
+-- progress window and nobody answered it until the watchdogs quit Dorico and Hammerspoon (every such print failed).
+-- A dialog's own buttons are not inside a table, an outline or a list: their rows are not walked.
+local ROWS = { AXTable = true, AXOutline = true, AXList = true, AXBrowser = true }
 -- what a dialog says and offers: { text = "...", buttons = { "Continue", ... }, el = <AX element> }
 function M.dialogInfo(x)
   local text, buttons = {}, {}
@@ -456,7 +461,9 @@ function M.dialogInfo(x)
     local wt = A(x, "AXTitle") or ""
     if wt ~= "" then text[1] = wt end
   end
-  for _, e in ipairs(M.findAll(x, "AXButton", nil, 8, 400)) do
+  local found = M.findAll(x, "AXButton", nil, 8, 400, ROWS)
+  if #found == 0 then found = M.findAll(x, "AXButton", nil, 8, 400) end
+  for _, e in ipairs(found) do
     local t = A(e, "AXTitle") or A(e, "AXDescription") or ""
     if not isGlyph(t) then buttons[#buttons + 1] = t end
   end
@@ -514,7 +521,8 @@ local function answerFor(d, answers)
 end
 -- Answer a dialog with rule r: press its button, or (no such button readable) send r.key to the dialog.
 local function answerWith(d, r)
-  local b = M.find(d.el, "AXButton", "^" .. r.button:gsub("%p", "%%%0") .. "$", 8)
+  local pat = "^" .. r.button:gsub("%p", "%%%0") .. "$"
+  local b = M.findAll(d.el, "AXButton", pat, 8, nil, ROWS)[1] or M.find(d.el, "AXButton", pat, 8)
   if b then return M.press(b) end
   if r.key then
     M.activate(); pcall(function() d.el:performAction("AXRaise") end); M.sleep(0.3)

@@ -9,6 +9,11 @@ a minor version may change command-line options or MCP tool arguments.
   testing, 🔕 in the menu bar while off): is this computer part of the test cluster now? Off (a concert, a
   rehearsal): Ready is off, the dashboard process ends and does not start, services that read lab.json stand
   still. Ready switched on switches the lab on. No file = on, except with `"allow_tests": false`.
+- The "now testing" strip takes its ETA and queue numbers from the lab's plan when one is published next to the queue
+  (`www/eta.json`, dorico-lab): the strip and the dashboard no longer show two different guesses.
+- The menu greys out "Ready for testing" where discover.json says `"allow_tests": false` (the queue never ran there,
+  but the menu showed the switch on). The share watchdog no longer takes another share of the same server
+  (`/Volumes/Web`) for the test share mounted elsewhere.
 - Shared-folder watchdog in the Hammerspoon runner (discover.json `share_url`): the server is checked with a TCP
   connection to its SMB port, never through the mount; mount when the lab is on, force-unmount a mount that stopped
   answering, unmount after about 45 s without the server; all in background tasks. The runner no longer reads the

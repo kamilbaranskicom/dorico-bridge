@@ -38,6 +38,19 @@ def clock(t):
     return time.strftime("%H:%M", time.localtime(t))
 
 
+def shared_plan(jobs, hosts, now):
+    """The dashboard's plan, if a lab publishes one next to the queue (<jobs>/../www/eta.json, dorico-lab): the strip
+    then shows the same ETA as the dashboard. None without a fresh one; {} when it has nothing for this computer."""
+    d = read(os.path.join(os.path.dirname(os.path.normpath(jobs)), "www", "eta.json"))
+    if not isinstance(d, dict) or now - float(d.get("epoch") or 0) > 180:
+        return None
+    want = {str(h).lower().split(".")[0] for h in hosts if h}
+    for name, v in (d.get("hosts") or {}).items():
+        if str(name).lower().split(".")[0] in want:
+            return v if isinstance(v, dict) else {}
+    return {}
+
+
 def stats(jobs, queue_now, hosts=(), now=None):
     now = now or time.time()
     q, st, states, last = read(queue_now) or {}, {}, {}, {}
@@ -90,6 +103,13 @@ def stats(jobs, queue_now, hosts=(), now=None):
             guessed += not known
     st["waiting"] = waiting
     st["etaAll"] = clock(now + total) + (" (%d guessed at 30 min)" % guessed if guessed else "")
+    plan = shared_plan(jobs, hosts, now)
+    if plan is not None:                  # the dashboard's numbers win: one ETA, not two (31.12.2026)
+        if plan.get("current"):
+            st["eta"] = ("~" if plan.get("current_certain", True) else "≈") + clock(plan["current"])
+        st["waiting"] = int(plan.get("waiting") or 0)
+        st["etaAll"] = (clock(plan["all_done"]) if plan.get("all_done") else "?") + (
+            " (%d rough)" % plan["rough"] if plan.get("rough") else "")
     return st
 
 

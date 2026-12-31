@@ -26,6 +26,7 @@ verified way; check the result as the verb says.
 | `export.pdf` | Export PDFs of layouts | — | `live.export_pdfs_to` (verified) | the PDF files exist and list the expected bars (text layer) |
 | `flows.new` | New flow | — | `recipe.live_new_flow` (implemented) | file: flows |
 | `hide_empty_staves` | Hide empty staves in a layout | `recipe.hide_empty_staves` (implemented) | `recipe.live_set_option` (implemented) | read the option back |
+| `lab.switch` | Switch this computer in or out of the test cluster (a concert, a rehearsal: out) | — | `setup.lab` (implemented) | dorico-bridge lab status; ~/.dorico-bridge/share-state.json |
 | `layout.headers` | What the page templates print (title, composer, tokens) | `file.layout.headers` (verified) | — | file only (read) |
 | `layout.option` | Any Layout Options value in chosen layouts (spacing, staff size, bar numbers, multirests...) | `file.layout.options` (verified) | `recipe.live_set_option` (implemented) | read the option back (file: layout get; live: getoptions) |
 | `layout.page_size` | Page size and orientation per layout | `file.layout.page_size` (verified) | — | file: layout get pageSize |
@@ -132,6 +133,7 @@ verified way; check the result as the verb says.
 | `learn.record_commands` | learn | verified | 6.2.40 | Commands Dorico executed since a mark (learn by watching the user) |
 | `learn.session` | learn | implemented | 6.2.40 | Guided session: copy+open, user does one thing, then commands + tree diff -> draft FINDING.md |
 | `setup.dorico_app` | learn | implemented | 6.2.40 | Update Dorico itself without losing a working setup: status, snapshot (settings and the application), install from Steinberg's installer file, verify (version, signature, settings, Remote Control), rollback |
+| `setup.lab` | learn | implemented |  | Lab switch of this computer: part of the test cluster now or not (shared folder, updates, the cluster's services); off for a concert or a rehearsal; with share_url a watchdog for the shared folder |
 | `setup.setup` | learn | implemented |  | Check and set up this computer (Dorico, Remote Control, Hammerspoon hook, MCP config); update |
 | `live.chords.erase_background` | live | verified | 6.2.40 | All chord symbols: Erase background (global or local to a layout) |
 | `live.close_all` | live | verified | 6.2.40 | Close projects (optionally discarding changes) |

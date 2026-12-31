@@ -80,6 +80,9 @@ local stopQueueJob                       -- set below: ends a job of the test qu
 -- shows 🧪 while it is on. A scheduler writes what it runs here to queue-now.json (shown in the menu).
 local bridgeHome = os.getenv("HOME") .. "/.dorico-bridge"
 local readyPath, queueNowPath = bridgeHome .. "/ready.json", bridgeHome .. "/queue-now.json"
+-- Lab (dorico_bridge/ready.py) and the shared-folder watchdog: defined further down, used from here on
+local labPath, shareStatePath = bridgeHome .. "/lab.json", bridgeHome .. "/share-state.json"
+local labOn, shareUp, shareText
 -- hs.json.read logs an error for every missing file (ready.json is absent while Ready is off): check first
 local function readJson(path)
   if not hs.fs.attributes(path) then return nil end
@@ -98,6 +101,7 @@ local function show(state, withoutDorico)
   write("_state", state .. "\n")
   if not DORICO_BRIDGE_MENU then return end
   local mark = (readyOn() and "🧪" or "") .. (discoverOn and ("🔎" .. discoverText) or "")
+  if labOn and DORICO_BRIDGE_HAS_LAB and not labOn() then mark = "🔕" .. mark end   -- lab off: a concert, a rehearsal
   if state == "busy" and withoutDorico then
     DORICO_BRIDGE_MENU:setTitle("🎼○" .. mark)
     DORICO_BRIDGE_MENU:setTooltip("dorico-bridge: running a job that does not use Dorico")
@@ -158,6 +162,18 @@ local function dStatus()
   return st
 end
 local function dConf() return readJson(dConfPath) or {} end
+-- Lab: is this computer part of the test cluster now? Off (a concert, a rehearsal): no dashboard watch, no mounting,
+-- Ready off; the cluster's services that read lab.json (test queue, kbci runner, kbshell, engraver) stand still.
+-- No file: on, except where discover.json says allow_tests: false (a computer for production).
+labOn = function()
+  local t = readJson(labPath)
+  if t == nil then return dConf().allow_tests ~= false end
+  return t.on == true
+end
+local function setLab(flag)
+  hs.json.write({ on = flag, since = os.date("%Y-%m-%d %H:%M:%S"), by = "menu" }, labPath, true, true)
+end
+DORICO_BRIDGE_HAS_LAB = dConf().labpath ~= nil
 local function sq(p) return "'" .. p:gsub("'", "'\\''") .. "'" end
 local function dSetConf(changes)
   local c = dConf()
@@ -502,8 +518,12 @@ if DORICO_BRIDGE_MENU then
           os.remove(leasePath); hs.alert.show("dorico-bridge: reservation released", 1.5) end } or { title = "-" },
       { title = "Find a tool for a task…", fn = findTool },
       -- test-queue and cluster entries only where a lab is set up (discover.json "labpath", e.g. dorico-lab)
+      lab and { title = "Lab: this computer works for the test cluster (shared folder, updates, services)",
+          checked = labOn(), fn = function() DORICO_BRIDGE_SET_LAB(not labOn()) end } or false,
+      lab and { title = "Shared folder: " .. shareText(), disabled = true } or false,
       lab and { title = "Ready for testing (a test queue may use Dorico here)", checked = readyOn(), fn = function()
           local on = not readyOn()
+          if on and not labOn() then DORICO_BRIDGE_SET_LAB(true) end
           setReady(on)
           DORICO_BRIDGE_QUICK = on and hs.timer.secondsSinceEpoch() or nil
           if not on then stopQueueJob() end
@@ -905,6 +925,8 @@ local function pollDashboard()
     dashTask, dashBusy = nil, false
   end
   if dashBusy then return end
+  -- the requests lie on the shared folder: never touch it from here when it is down or hanging (main thread)
+  if not (labOn() and shareUp()) then return end
   local www = dashWww()
   if not www then return end
   local c = dConf()
@@ -950,6 +972,7 @@ end
 local function ensureWatcher()
   local c = dConf()
   if c.watch == false or not (c.labpath and c.python and c.pythonpath) then return end
+  if not (labOn() and shareUp()) then return end      -- lab off (a concert) or the shared folder is not there
   local www = dashWww()
   if not www then return end
   local out = hs.execute("/usr/bin/pgrep -f 'dorico_lab.cli dashboard watch'")
@@ -968,6 +991,166 @@ end
 if DORICO_BRIDGE_WATCH_TIMER then DORICO_BRIDGE_WATCH_TIMER:stop() end
 DORICO_BRIDGE_WATCH_TIMER = hs.timer.doEvery(60, ensureWatcher)
 hs.timer.doAfter(5, ensureWatcher)
+
+-- Shared-folder watchdog (Kamil 31.12.2026). A dead SMB mount (the server restarted, the network went away) hangs every
+-- process that touches it, Hammerspoon too when it does so on its main thread; once that took a hard power-off. So:
+--   * Is the server there? A TCP connection to its SMB port (445), which never touches the mount and works over a VPN.
+--   * Server there, lab on, not mounted: mount it (password from the keychain; no dialog while the server is away).
+--   * Server there and mounted: a child process looks inside the mount; no answer in 8 s = stale: force unmount, then
+--     mount again (lab on).
+--   * Server gone for 3 looks in a row (about 45 s; a smbd restart is shorter): force unmount, lab on or off, so nothing
+--     hangs on it (network down, the computer taken elsewhere). Switching the lab off never unmounts a working share.
+-- discover.json "share_url" (smb://user@host/share) switches it on; the mount point comes from "share"
+-- (/Volumes/<name>/...). Every command runs as a task in the background: nothing here waits on the main thread.
+-- State for the other processes: ~/.dorico-bridge/share-state.json (dorico_bridge.ready.share_usable).
+local shareSt = { state = "unknown", fails = 0, lastMount = 0, busy = false, since = os.time(), statBusy = false }
+DORICO_BRIDGE_SHARE_TASKS = {}
+local function shareConf()
+  local c = dConf()
+  local url = c.share_url
+  if type(url) ~= "string" or url == "" or type(c.share) ~= "string" then return nil end
+  local hostPart, mp = url:match("^smb://([^/]+)"), c.share:match("^(/Volumes/[^/]+)")
+  if not hostPart or not mp then return nil end
+  return { url = url, host = (hostPart:gsub("^.*@", ""):gsub(":%d+$", "")), mount = mp, probe = c.share }
+end
+shareUp = function()
+  if not shareConf() then return true end            -- not watched (no share_url): as before
+  return shareSt.state == "up"
+end
+shareText = function()
+  local sc = shareConf()
+  if not sc then return "not watched (no share_url in discover.json)" end
+  return shareSt.state .. " (" .. sc.host .. ", since " .. os.date("%H:%M", shareSt.since) .. ")"
+end
+local function shareSet(state, note)
+  if state ~= shareSt.state then
+    print(os.date("%H:%M:%S") .. " dorico-bridge: shared folder " .. state .. (note and (" - " .. note) or ""))
+    shareSt.state, shareSt.since = state, os.time()
+    show(lastState, lastWithout)
+  end
+  local sc = shareConf()
+  hs.json.write({ state = state, since = os.date("%Y-%m-%d %H:%M:%S", shareSt.since), time = os.date("%Y-%m-%d %H:%M:%S"),
+    host = sc and sc.host or "", mount = sc and sc.mount or "", lab = labOn(), note = note or "" }, shareStatePath, true, true)
+end
+-- run a command in the background: done(code, stdout) once, or done(nil, "") after `limit` s (a process stuck on a dead
+-- mount cannot be killed; it is left behind, and the force unmount frees it)
+local function bg(path, args, limit, done)
+  local finished, t = false, nil
+  t = hs.task.new(path, function(code, so)
+    DORICO_BRIDGE_SHARE_TASKS[t] = nil
+    if finished then return end
+    finished = true
+    done(code, so or "")
+  end, args)
+  if not t or not t:start() then done(-1, ""); return end
+  DORICO_BRIDGE_SHARE_TASKS[t] = hs.timer.doAfter(limit, function()   -- kept referenced (garbage collection)
+    DORICO_BRIDGE_SHARE_TASKS[t] = nil
+    if finished then return end
+    finished = true
+    pcall(function() t:terminate() end)
+    done(nil, "")
+  end)
+end
+local function shareUnmount(sc, reason, after)
+  shareSet("unmounting", reason)
+  bg("/usr/sbin/diskutil", { "unmount", "force", sc.mount }, 30, function(code)
+    shareSet(code == 0 and after or "stale", code == 0 and reason or ("force unmount failed: " .. reason))
+    shareSt.busy = false
+  end)
+end
+local function shareWatch()
+  local sc = shareConf()
+  if not sc or shareSt.busy then return end
+  shareSt.busy = true
+  bg("/usr/bin/nc", { "-z", "-G", "3", sc.host, "445" }, 8, function(code)
+    local reachable = code == 0
+    bg("/sbin/mount", {}, 10, function(mc, mo)
+      if mc ~= 0 then shareSt.busy = false; return end
+      local isMounted = mo:find(" on " .. sc.mount .. " (", 1, true) ~= nil
+      if not reachable then
+        shareSt.fails = shareSt.fails + 1
+        if isMounted and shareSt.fails >= 3 then
+          return shareUnmount(sc, "server " .. sc.host .. " not reachable", "down")
+        end
+        shareSet("down", "server " .. sc.host .. " not reachable (" .. shareSt.fails .. ")")
+        shareSt.busy = false
+        return
+      end
+      shareSt.fails = 0
+      if not isMounted then
+        -- the same server mounted at another place (/Volumes/kb-1 next to a leftover folder): do not add one more
+        for line in mo:gmatch("[^\n]+") do
+          if line:find("@" .. sc.host .. "/", 1, true) and line:find("smbfs", 1, true) then
+            shareSet("not mounted", "mounted elsewhere: " .. line:sub(1, 120))
+            shareSt.busy = false
+            return
+          end
+        end
+        if labOn() and os.time() - shareSt.lastMount >= 60 then
+          shareSt.lastMount = os.time()
+          shareSet("mounting")
+          bg("/usr/bin/osascript", { "-e", 'mount volume "' .. sc.url .. '"' }, 45, function(oc)
+            shareSet(oc == 0 and "up" or "not mounted", oc == 0 and "mounted" or "mount failed")
+            shareSt.busy = false
+          end)
+          return
+        end
+        shareSet("not mounted", labOn() and nil or "lab off: not mounting")
+        shareSt.busy = false
+        return
+      end
+      if shareSt.statBusy then shareSt.busy = false; return end   -- an earlier look still hangs: wait for it
+      shareSt.statBusy = true
+      bg("/usr/bin/stat", { "-f", "%N", sc.probe }, 8, function(sc2)
+        shareSt.statBusy = sc2 == nil and shareSt.statBusy or false
+        if sc2 == 0 then
+          shareSet("up")
+          shareSt.busy = false
+        elseif sc2 == nil then
+          shareSt.statBusy = false
+          shareSt.lastMount = 0
+          shareUnmount(sc, "mounted but not answering", "not mounted")
+        else
+          shareSet("not mounted", "mounted, but " .. sc.probe .. " is not there")
+          shareSt.busy = false
+        end
+      end)
+    end)
+  end)
+end
+if DORICO_BRIDGE_SHARE_TIMER then DORICO_BRIDGE_SHARE_TIMER:stop() end
+DORICO_BRIDGE_SHARE_TIMER = hs.timer.doEvery(15, shareWatch)
+DORICO_BRIDGE_SHARE_FIRST = hs.timer.doAfter(2, shareWatch)
+-- after sleep and when the network changes (Wi-Fi, cable, VPN): look again soon instead of within 15 s
+if DORICO_BRIDGE_WAKE_WATCH then DORICO_BRIDGE_WAKE_WATCH:stop() end
+DORICO_BRIDGE_WAKE_WATCH = hs.caffeinate.watcher.new(function(ev)
+  if ev == hs.caffeinate.watcher.systemDidWake then DORICO_BRIDGE_SHARE_SOON = hs.timer.doAfter(5, shareWatch) end
+end):start()
+if DORICO_BRIDGE_NET_WATCH then DORICO_BRIDGE_NET_WATCH:stop() end
+DORICO_BRIDGE_NET_WATCH = hs.network.configuration.open()
+if DORICO_BRIDGE_NET_WATCH then
+  DORICO_BRIDGE_NET_WATCH:setCallback(function() DORICO_BRIDGE_SHARE_SOON = hs.timer.doAfter(3, shareWatch) end)
+  DORICO_BRIDGE_NET_WATCH:monitorKeys({ "State:/Network/Global/IPv4" })
+  DORICO_BRIDGE_NET_WATCH:start()
+end
+
+-- Lab switched from the menu (or Ready switched on). Off: Ready off and the running test stops, dashboard watch ends;
+-- the shared folder stays mounted. On: the watchdog mounts it if needed and the dashboard watch starts.
+function DORICO_BRIDGE_SET_LAB(on)
+  setLab(on)
+  if not on then
+    if readyOn() then setReady(false); stopQueueJob() end
+    DORICO_BRIDGE_PKILL = hs.task.new("/usr/bin/pkill", nil, { "-f", "dorico_lab.cli dashboard watch" })
+    if DORICO_BRIDGE_PKILL then DORICO_BRIDGE_PKILL:start() end
+    hs.alert.show("dorico-bridge: lab off - nothing of the test cluster runs here (the shared folder stays)", 3)
+  else
+    shareSt.lastMount = 0
+    hs.alert.show("dorico-bridge: lab on", 2)
+    DORICO_BRIDGE_LAB_SOON = hs.timer.doAfter(1, function() shareWatch() end)
+    DORICO_BRIDGE_LAB_LATER = hs.timer.doAfter(50, ensureWatcher)
+  end
+  if not busy then show(DORICO_BRIDGE_PAUSED and "paused" or "idle") end
+end
 
 if DORICO_BRIDGE_DASH_TIMER then DORICO_BRIDGE_DASH_TIMER:stop() end
 DORICO_BRIDGE_DASH_TIMER = hs.timer.doEvery(3, pollDashboard)
@@ -1203,7 +1386,7 @@ local function nowStats()
   if os.time() - nowStatsAt < 60 then return nowStatsCache end
   nowStatsAt = os.time()
   local dir, c = jobsDir(), dConf()
-  if not dir or not here then return nowStatsCache end
+  if not dir or not here or not shareUp() then return nowStatsCache end
   local t = hs.task.new(c.python or "/usr/bin/python3", function(code, so)
     local ok, r = pcall(hs.json.decode, so or "")
     nowStatsCache = (code == 0 and ok and r) or {}

@@ -51,6 +51,17 @@ not available yet. The likely route is Windows UI Automation (e.g. pywinauto, or
    step you disturbed is marked; `"user_input": false` in discover.json turns that recording off. A queue job
    must say what it tests before the bridge lets it reach Dorico: it writes `~/.dorico-bridge/now-testing.json`
    (`what`, `why`, `pid`), see `dorico_bridge/announce.py`.
+   With `labpath` the menu also has **Lab** above Ready for testing: is this computer part of the test cluster now?
+   Off (a concert, a rehearsal) nothing of the cluster runs there: Ready goes off, the dashboard process ends, and
+   services that read `~/.dorico-bridge/lab.json` stand still (`dorico-bridge lab on|off|status`; no file = on,
+   except with `"allow_tests": false`, a computer used for production). The menu bar shows 🔕 while it is off.
+   `"share_url": "smb://user@server/share"` in discover.json adds a watchdog for the shared folder (the mount point
+   is taken from `share`): a TCP connection to the server's SMB port tells whether the server is there without
+   touching the mount (works over a VPN too); with the lab on it mounts the share when the server is there, it
+   unmounts a mount that stopped answering and mounts it again, and it unmounts the share when the server has been
+   gone for about 45 s, so nothing hangs on a dead SMB mount. Switching the lab off never unmounts a working share.
+   Everything runs as background tasks, never on Hammerspoon's main thread; the state is in
+   `~/.dorico-bridge/share-state.json` (`dorico_bridge.ready.share_usable()`).
 3. In Dorico, run a small Lua file once with *Script › Run Script…*; the bridge then uses
    *Run Last Script* to execute commands (pass that file as `--dorico-script`).
 4. Grant Hammerspoon Accessibility permission.

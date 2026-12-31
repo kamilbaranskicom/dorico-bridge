@@ -5,6 +5,7 @@ dorico-bridge command line.
     dorico-bridge setup [--check] [--mcp DIR]     what is ready / missing; creates folders and the Hammerspoon hook
     dorico-bridge update [--check]                newer version from GitHub
     dorico-bridge ready [on|off|status]           "Ready for testing": may a test queue use Dorico here now?
+    dorico-bridge lab [on|off|status]             is this computer part of the test cluster now (off: concerts)?
     dorico-bridge dorico status|snapshot|install INSTALLER|verify|rollback [SNAPSHOT]
                                                   update Dorico safely: copy, install, check, roll back
 
@@ -212,6 +213,10 @@ def main(argv=None):
     s = sub.add_parser("update"); s.add_argument("--check", action="store_true")
     s = sub.add_parser("ready", description="Ready for testing: may automated runs (a test queue) use Dorico on "
                        "this computer now? Also in the Hammerspoon menu.")
+    s.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
+    s = sub.add_parser("lab", description="Lab: is this computer part of a test cluster now (shared folder, updates, "
+                       "dashboard, the cluster's services)? Off, e.g. for a concert: nothing of the cluster runs here "
+                       "and Ready for testing is off. Also in the Hammerspoon menu.")
     s.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
     s = sub.add_parser("dorico", description="Update Dorico on this computer without losing a working setup: "
                        "snapshot (settings and the application) -> install (Steinberg's installer file) -> verify "
@@ -738,6 +743,17 @@ def main(argv=None):
         nw = R.now()
         if nw:
             print("now: %s (%s) %s" % (nw.get("title", "?"), nw.get("owner", ""), nw.get("progress", "")))
+    elif a.cmd == "lab":
+        from . import discover as D
+        from . import ready as R
+        conf = D.load_config() or {}
+        if a.state in ("on", "off"):
+            R.set_lab(a.state == "on", by="cli")
+        st = R.lab_state(conf)
+        print("lab: %s (%s)" % ("on" if st["on"] else "off",
+                                 "default of this computer" if st["default"] else "since %s, by %s" % (st["since"], st["by"])))
+        sh = R.share_state()
+        print("shared folder: %s" % (sh.get("state") or "not watched by the Hammerspoon runner"))
     elif a.cmd == "setup":
         from . import setup as S
         rows = S.setup(a.check, a.hs_dir or S.HS_DIR, a.mcp)

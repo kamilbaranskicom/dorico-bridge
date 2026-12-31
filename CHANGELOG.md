@@ -5,6 +5,15 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Lab switch (`dorico-bridge lab on|off|status`, `~/.dorico-bridge/lab.json`, menu item "Lab" above Ready for
+  testing, 🔕 in the menu bar while off): is this computer part of the test cluster now? Off (a concert, a
+  rehearsal): Ready is off, the dashboard process ends and does not start, services that read lab.json stand
+  still. Ready switched on switches the lab on. No file = on, except with `"allow_tests": false`.
+- Shared-folder watchdog in the Hammerspoon runner (discover.json `share_url`): the server is checked with a TCP
+  connection to its SMB port, never through the mount; mount when the lab is on, force-unmount a mount that stopped
+  answering, unmount after about 45 s without the server; all in background tasks. The runner no longer reads the
+  dashboard's request files on the share from its main thread while the share is not up (a dead SMB mount froze
+  Hammerspoon, and once the whole computer). `ready.share_usable()` for other processes.
 - `find` uses the synonyms of `data/synonyms.json` (Polish and English) for verbs, capabilities and findings too, not
   only for atlas options; identifiers in titles are split ("Edit.CalculateHarpPedal"), and a several-word synonym
   counts only by all its words. New synonym groups: note/nuta, harp/harfa, harp pedals, "łuk" for slur.

@@ -161,6 +161,9 @@ BUILTIN = [
       "list that contribute refuses", "learn", "verified", "6.2.40", [], "privacy.anonymize / PrivateTerms"),
     C("setup.setup", "Check and set up this computer (Dorico, Remote Control, Hammerspoon hook, MCP config); update",
       "learn", "implemented", "", [], "setup.setup / setup.update"),
+    C("setup.lab", "Lab switch of this computer: part of the test cluster now or not (shared folder, updates, the "
+      "cluster's services); off for a concert or a rehearsal; with share_url a watchdog for the shared folder",
+      "learn", "implemented", "", [], "ready.set_lab / ready.lab_on (CLI `dorico-bridge lab`, Hammerspoon menu)"),
     C("setup.dorico_app", "Update Dorico itself without losing a working setup: status, snapshot (settings and the "
       "application), install from Steinberg's installer file, verify (version, signature, settings, Remote Control), "
       "rollback", "learn", "implemented", "6.2.40", [], "dorico_app (CLI `dorico-bridge dorico`, MCP dorico_app_*)"),

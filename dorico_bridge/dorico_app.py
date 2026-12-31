@@ -472,7 +472,7 @@ def _launch_and_ask(app, wait=180):
         try:
             rc = RemoteControl(timeout=10)
             rc.connect()
-            info = rc.request("getappinfo")
+            info = rc.request("getappinfo", info="version")     # LIVE-85: the field is required
             return {"answered": True, "after_s": round(time.time() - t0), "appinfo": info}
         except Exception as e:      # not started yet, the API off, or the connection not allowed yet
             last = "%s: %s" % (type(e).__name__, e)

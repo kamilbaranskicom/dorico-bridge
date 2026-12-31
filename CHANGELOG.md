@@ -5,6 +5,9 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Remote Control API checked against Steinberg's documentation on Dorico 6.2.51 (KNOWLEDGE LIVE-85 to LIVE-92):
+  `dorico verify --launch` asks `getappinfo` with `info=version` and gets the version (it got `kUnhandledMessage`);
+  `get_library_entities` reads the list Dorico really sends (`libraryentities`).
 - Remote Control API: `playbackconfigurationchanged`, the fourth notification Dorico pushes, is put aside like
   `optionschanged` and `librarychanged` and can no longer be taken for the reply to another request.
 - Lab switch (`dorico-bridge lab on|off|status`, `~/.dorico-bridge/lab.json`, menu item "Lab" above Ready for

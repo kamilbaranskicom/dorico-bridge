@@ -34,7 +34,7 @@ def get_library_collections(hs):
 def get_library_entities(hs, collection):
     """Return library entities for `collection` via getlibraryentities."""
     res = (hs.remote([{"message": "getlibraryentities", "collection": collection}]) or [{}])[0] or {}
-    return res.get("entities") or []
+    return res.get("libraryentities") or []            # LIVE-89
 
 
 def _send_one(hs, url):

@@ -66,7 +66,13 @@ not available yet. The likely route is Windows UI Automation (e.g. pywinauto, or
    *Run Last Script* to execute commands (pass that file as `--dorico-script`).
 4. Grant Hammerspoon Accessibility permission.
 
-Dorico's Remote Control API is used for status, flows, layouts, the official command list (with parameter
-names) and commands. It listens on 127.0.0.1 only, so the bridge runs its client on the Mac through
+Dorico's Remote Control API is used for status, flows, layouts, options, the official command list (with
+parameter names) and commands. It listens on 127.0.0.1 only, so the bridge runs its client on the Mac through
 Hammerspoon (`dorico-bridge live remote getstatus`, MCP `dorico_remote`). Turn it on in Dorico's
 Preferences and click "Allow" once; the session token is kept in `~/.dorico-bridge/session.json`.
+
+If you write a client of your own: connect to `ws://127.0.0.1:4560`, not to `localhost` (Dorico accepts the
+connection and then never answers), and send no `Origin` header. A web page served by a web server cannot
+connect, also not from the same computer (Dorico refuses its origin); a page opened from a file can. The
+details, every message and what Dorico accepts without checking are in
+[remote-control.md](remote-control.md).

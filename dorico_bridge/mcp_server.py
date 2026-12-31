@@ -916,7 +916,10 @@ def atlas_find_option(query: str, phase: str = "", limit: int = 15) -> str:
 
 @mcp.tool()
 def live_set_option(kind: str, option_path: str, value: str, layout_id: int = 0, flow_id: int = 0) -> str:
-    """Set an Engraving, Layout, or Notation option on the active Dorico project via Remote Control API."""
+    """Set an Engraving, Layout, or Notation option on the active Dorico project via Remote Control API; the path, the value (type, enum names) and the layout or flow id are checked first, because Dorico answers kOK to wrong ones, and `applied` says whether the option now holds the value.
+    A refused request says why and sends nothing: a path that does not exist (with close matches), "yes" for a
+    bool, a name that is not in the enum, an id for which getoptions lists nothing. Values are sent the way
+    Dorico reads them: 0.9 for a stave unit goes as 9/10 (docs/remote-control.md)."""
     from . import atlas_catalog as AC
     return json.dumps(AC.set_option_live(_hs(), kind, option_path, value, layout_id=layout_id, flow_id=flow_id), ensure_ascii=False)
 

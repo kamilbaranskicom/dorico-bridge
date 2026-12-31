@@ -150,7 +150,10 @@ def find_command(query, atlas_dir=None, limit=8):
 
 
 def set_option_live(hs, kind, path, value, layout_id=0, flow_id=0):
-    """Set an Engraving, Layout, or Notation option on the active Dorico project via Remote Control API."""
+    """Set an Engraving, Layout, or Notation option on the active Dorico project via Remote Control API.
+    Dorico answers kOK to a path, a value or an id that is wrong (KNOWLEDGE LIVE-86, LIVE-87, LIVE-93), so all three
+    are checked here first and nothing is sent when one of them is wrong; "applied" says whether the option holds
+    the value afterwards, and "ok" is true only then."""
     if kind not in A.KINDS:
         raise ValueError("kind must be engraving, layout, or notation")
     st = (hs.remote([{"message": "getstatus"}]) or [{}])[0] or {}
@@ -160,20 +163,34 @@ def set_option_live(hs, kind, path, value, layout_id=0, flow_id=0):
         get_req["layoutID"] = int(layout_id)
     elif kind == "notation":
         get_req["flowID"] = int(flow_id)
-    before = {o["path"]: o for o in ((hs.remote([get_req]) or [{}])[0] or {}).get("options", [])}
-    vtype = (before.get(path) or {}).get("valueType")
-    if not vtype:
-        sval = str(value).lower()
-        vtype = "kBool" if sval in ("true", "false") else ("kInt" if sval.lstrip("-").isdigit() else "kEnum")
-    cmd = A.set_command(kind, path, vtype, value, score_id, layout_id=int(layout_id), flow_id=int(flow_id))
+    listed = (hs.remote([get_req]) or [{}])[0] or {}
+    before = {o["path"]: o for o in listed.get("options", [])}
+    res = {"ok": False, "kind": kind, "path": path, "requested": str(value)}
+    if not before:
+        why = listed.get("detail") or listed.get("code") or "no answer"
+        what = {"layout": "layout %s" % layout_id, "notation": "flow %s" % flow_id}.get(kind, "the project")
+        return dict(res, code=why, error="getoptions listed no %s options (%s): is a project open, and does %s "
+                    "exist? Nothing was sent: an id that does not exist stops Dorico behind a dialog (LIVE-87)."
+                    % (kind, why, what))
+    opt = before.get(path)
+    if not opt:
+        import difflib
+        return dict(res, code="unknown path", error="no %s option has this path; Dorico would answer kOK and change "
+                    "nothing (LIVE-86). Nothing was sent." % kind,
+                    did_you_mean=difflib.get_close_matches(path, list(before), n=5, cutoff=0.5))
+    if path in A.SKIPPED_PATHS:
+        return dict(res, code="refused", error="setting %s crashes Dorico (LIVE-38). Nothing was sent." % path)
+    vtype = opt.get("valueType")
+    try:
+        sent = A.check_value(opt, value)
+    except ValueError as e:
+        return dict(res, code="wrong value", error="%s (type %s). Dorico would answer kOK and set something else "
+                    "(LIVE-93). Nothing was sent." % (e, vtype), valueType=vtype, enumValues=opt.get("enumValues"),
+                    currentValue=opt.get("currentValue"))
+    cmd = A.set_command(kind, path, vtype, sent, score_id, layout_id=int(layout_id), flow_id=int(flow_id))
     r = (hs.remote([{"message": "command", "command": cmd}]) or [{}])[0] or {}
     after = {o["path"]: o for o in ((hs.remote([get_req]) or [{}])[0] or {}).get("options", [])}
     cur = (after.get(path) or {}).get("currentValue")
-    return {
-        "ok": r.get("code") == "kOK",
-        "code": r.get("detail") or r.get("code") or "?",
-        "kind": kind,
-        "path": path,
-        "requested": str(value),
-        "currentValue": cur,
-    }
+    applied = cur is not None and A.same(vtype, cur, sent)
+    return dict(res, ok=r.get("code") == "kOK" and applied, code=r.get("detail") or r.get("code") or "?", sent=sent,
+                previousValue=opt.get("currentValue"), currentValue=cur, applied=applied)

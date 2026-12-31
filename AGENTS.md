@@ -21,6 +21,13 @@ in `KNOWLEDGE.md` (ids `LIVE-n`). Read both before changing anything that touche
   saved file shows it (see LIVE-15). Neither the log nor the file format is a stable interface of Dorico: name
   the Dorico version with every finding, and where the Remote Control API can read the result (`getoptions`,
   `getlayouts`, `getflows`, the `selectionchanged` notification), read it there as well.
+- The Remote Control API answers `kOK` to almost anything, wrong ids, paths and values included
+  ([docs/remote-control.md](docs/remote-control.md), LIVE-86, LIVE-87, LIVE-93). So: (1) flow and layout ids come
+  only from `getflows` and `getlayouts` of the project open now, never from memory or a guess: an id that does not
+  exist puts up a dialog behind which Dorico stops running commands while still answering `kOK`; (2) an option's
+  path, type and enum names come from `getoptions`, and the value is written the way `currentValue` is written
+  (`live_set_option` checks all of this and sends nothing when something is wrong; raw `setoptions` and
+  `Set…Options` commands check nothing); (3) `kOK` is not "done": read the option back.
 - Status words mean the same everywhere: Confirmed (controlled experiment), Observed, Hypothesis; plus
   verified / implemented / recipe / learned for capabilities (`dorico_bridge/catalog.py`).
 
@@ -41,7 +48,8 @@ in `KNOWLEDGE.md` (ids `LIVE-n`). Read both before changing anything that touche
 | `dorico_bridge/contribute.py` | checks before sharing; branch, commit, push (fork), pull request |
 | `dorico_bridge/verbs.py`, `find.py` | verbs (one name per task, offline and live ways, check); `find` answers with them |
 | `dorico_bridge/apply.py` | plans: bring a project to a described state, then check it |
-| `dorico_bridge/options_api.py` | option values and SetOptions syntax through the Remote Control API |
+| `dorico_bridge/options_api.py` | option values and SetOptions syntax through the Remote Control API; `check_value` before sending |
+| `docs/remote-control.md` | the Remote Control API as Dorico answers it: connecting, every message, what it does not check |
 | `dorico_bridge/experiments.py`, `discover.py` | live experiments (Observed -> Confirmed), agent-written checks in a sandbox |
 | `dorico_bridge/announce.py`, `ready.py` | test-queue gate ("say what you test"), Ready for testing |
 | `dorico_bridge/dorico_app.py` | updating Dorico: snapshot, install, verify, rollback |

@@ -155,6 +155,7 @@ this. Updates of the bridge, Windows, the manual setup on macOS and the test-que
 | Teaching the bridge: learning, copying styles, `discover`, live experiments, sharing | [docs/learning.md](docs/learning.md) |
 | Updating Dorico safely (`dorico-bridge dorico`) | [docs/updating-dorico.md](docs/updating-dorico.md) |
 | Every MCP tool | [docs/mcp-tools.md](docs/mcp-tools.md) |
+| Dorico's Remote Control API as Dorico answers it: connecting, every message, options, what it does not check | [docs/remote-control.md](docs/remote-control.md) |
 | Every verb and capability | [CAPABILITIES.md](CAPABILITIES.md) |
 | What was learned about driving Dorico | [KNOWLEDGE.md](KNOWLEDGE.md) |
 | Instructions for agents | [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) |

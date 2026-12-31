@@ -5,6 +5,15 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `live_set_option` checks before it sends: the option's path (with close matches when it does not exist), the value
+  against the option's type and enum names, and that `getoptions` lists anything for the layout or flow id. Dorico
+  answers `kOK` to all of these when they are wrong (LIVE-86, LIVE-87, LIVE-93): `True` for a bool became false, `0.9`
+  for a stave unit became 0 (it is now sent as `9/10`), a flow id that does not exist stopped Dorico behind a dialog.
+  The answer has `applied` (does the option hold the value now), `sent` and `previousValue`; `ok` is true only when
+  applied. An option that `getoptions` does not list is no longer set on a guess of its type.
+- New page [docs/remote-control.md](docs/remote-control.md): the Remote Control API as Dorico 6.2.51 answers it
+  (connecting, `Origin` and `Host`, every message and its reply, errors, `setoptions` and its selectors, what Dorico
+  accepts without checking). Three rules for agents in AGENTS.md; a paragraph for client authors in docs/install.md.
 - Remote Control API checked against Steinberg's documentation on Dorico 6.2.51 (KNOWLEDGE LIVE-85 to LIVE-92):
   `dorico verify --launch` asks `getappinfo` with `info=version` and gets the version (it got `kUnhandledMessage`);
   `get_library_entities` reads the list Dorico really sends (`libraryentities`).

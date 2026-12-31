@@ -88,9 +88,13 @@ local function readJson(path)
   if not hs.fs.attributes(path) then return nil end
   return hs.json.read(path)
 end
+-- allow_tests: false in discover.json (a computer for production) wins over ready.json, as in ready.py is_ready
+local function testsAllowed()
+  return (readJson(os.getenv("HOME") .. "/.dorico-bridge/discover.json") or {}).allow_tests ~= false
+end
 local function readyOn()
   local t = readJson(readyPath)
-  return t ~= nil and t.ready == true
+  return t ~= nil and t.ready == true and testsAllowed()
 end
 local function setReady(flag)
   hs.json.write({ ready = flag, since = os.date("%Y-%m-%d %H:%M:%S"), by = "menu" }, readyPath, true, true)
@@ -521,7 +525,9 @@ if DORICO_BRIDGE_MENU then
       lab and { title = "Lab: this computer works for the test cluster (shared folder, updates, services)",
           checked = labOn(), fn = function() DORICO_BRIDGE_SET_LAB(not labOn()) end } or false,
       lab and { title = "Shared folder: " .. shareText(), disabled = true } or false,
-      lab and { title = "Ready for testing (a test queue may use Dorico here)", checked = readyOn(), fn = function()
+      lab and dc.allow_tests == false and { title = "Ready for testing: not on this computer (allow_tests: false in discover.json)",
+          disabled = true } or false,
+      lab and dc.allow_tests ~= false and { title = "Ready for testing (a test queue may use Dorico here)", checked = readyOn(), fn = function()
           local on = not readyOn()
           if on and not labOn() then DORICO_BRIDGE_SET_LAB(true) end
           setReady(on)

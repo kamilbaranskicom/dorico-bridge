@@ -617,7 +617,13 @@ function M.open(path, answers, launch)
     return s:find("Executing command: File.Open", 1, true) and 20 or 3
   end
   if launch ~= false and not (M.app() and win()) then
-    hs.execute("open " .. (M.userBusy() and "-g " or "") .. "-b " .. shq(M.bundle) .. " " .. shq(path))
+    -- A Dorico that runs takes the file itself, wherever its application is. 31.12.2026: a version started from the
+    -- version store (dorico-bridge dorico, ~/.dorico-bridge/dorico-versions) got none of the files, "open -b" started
+    -- the installed Dorico beside it and two ran at once. Not running: by bundle id, as before.
+    local running = M.app()
+    local appPath = running and running:path()
+    local how = (appPath and appPath ~= "") and ("-a " .. shq(appPath)) or ("-b " .. shq(M.bundle))
+    hs.execute("open " .. (M.userBusy() and "-g " or "") .. how .. " " .. shq(path))
   end
   local unknown, since, quiet, t_end = nil, 0, nil, now() + 180
   while now() < t_end do

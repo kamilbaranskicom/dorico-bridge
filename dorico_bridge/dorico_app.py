@@ -282,7 +282,7 @@ def _recent_snapshot(apps, hours=24):
     return None
 
 
-def install(installer, confirm=False, with_app=True, wait=True):
+def install(installer, confirm=False, with_app=True, wait=True, ready_off=True):
     """Run Steinberg's installer for a Dorico update. Refuses while Dorico runs; makes a snapshot first unless one
     of the installed version (with the application) is less than a day old; switches Ready for testing off so a
     test queue does not start Dorico half way; remembers what was installed before for verify."""
@@ -302,7 +302,8 @@ def install(installer, confirm=False, with_app=True, wait=True):
     snap = _recent_snapshot(before) or snapshot(with_app=with_app, note="before installing %s"
                                                   % os.path.basename(installer))
     was_ready = R.state().get("ready")
-    R.set_ready(False, by="dorico update")
+    if ready_off:               # False inside a job of the test queue (not resumable): see switch
+        R.set_ready(False, by="dorico update")
     _event("install", installer=installer, before=before, snapshot=snap["id"], ready_before=was_ready)
     code = _run_installer(installer, ext, wait)
     _event("installer finished", code=code)

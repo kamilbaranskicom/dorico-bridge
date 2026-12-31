@@ -190,6 +190,21 @@ class Versions(DoricoApp):
         r = DA.switch("6.2.51", confirm=True)
         self.assertTrue(r["moved_to"] and os.path.isdir(r["moved_to"]))
 
+    def test_switch_back_returns_the_application_that_was_moved_out_and_can_leave_ready_alone(self):
+        marker = os.path.join(self.apps, "Dorico 6.app", "Contents", "put-here-by-the-installer")
+        with open(marker, "w") as f:
+            f.write("x")
+        with mock.patch.object(DA, "_same_bundle", side_effect=lambda a, b: "installed-" in a and "6.2.40" in a):
+            R.set_ready(True, by="test")
+            with mock.patch.object(DA.shutil, "rmtree", side_effect=PermissionError("owned by root")):
+                up = DA.switch("6.2.51", confirm=True, ready_off=False)
+            self.assertTrue(R.state()["ready"])
+            self.assertTrue(up["moved_to"])                       # kept: the installer's bundle cannot be removed by the user
+            down = DA.switch("6.2.40", confirm=True, ready_off=False)
+        self.assertEqual(down["moved_back"], up["moved_to"])
+        self.assertTrue(os.path.exists(marker))                   # the very same bundle is back
+        self.assertEqual(DA.installations()[0]["build"], "6.2.40.6378")
+
 
 if __name__ == "__main__":
     unittest.main()

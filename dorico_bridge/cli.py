@@ -228,6 +228,7 @@ def main(argv=None):
     s.add_argument("--yes", action="store_true", help="install/rollback/fetch/switch: really do it")
     s.add_argument("--no-app", action="store_true", help="snapshot/install: keep only the settings, not a copy of the application")
     s.add_argument("--launch", action="store_true", help="verify: start Dorico and wait until it answers the Remote Control API")
+    s.add_argument("--keep-ready", action="store_true", help="switch: leave Ready for testing as it is (inside a job of the test queue)")
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("anonymize"); s.add_argument("src"); s.add_argument("dst"); s.add_argument("--title", default="Untitled Project")
     s = sub.add_parser("private-terms"); s.add_argument("action", choices=["add", "list", "path"]); s.add_argument("projects", nargs="*")
@@ -733,7 +734,8 @@ def main(argv=None):
                 if not a.target:
                     raise DA.AppError("%s needs %s" % (a.action, "the installer file" if a.action == "unpack" else "a version"))
                 out = (DA.unpack(a.target) if a.action == "unpack" else
-                       DA.fetch(a.target, confirm=a.yes) if a.action == "fetch" else DA.switch(a.target, confirm=a.yes))
+                       DA.fetch(a.target, confirm=a.yes) if a.action == "fetch" else
+                       DA.switch(a.target, confirm=a.yes, ready_off=not a.keep_ready))
             else:
                 out = DA.rollback(a.target, confirm=a.yes)
         except DA.AppError as e:

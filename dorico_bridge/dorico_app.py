@@ -637,11 +637,14 @@ def _same_bundle(a, b):
         return False
 
 
-def switch(version, confirm=False):
+def switch(version, confirm=False, ready_off=True):
     """macOS: make an unpacked version the installed Dorico, older or newer. The installed application is moved into
-    the version store (a copy the store already has is dropped instead), the wanted one is copied to its place. No
+    the version store (a copy the store already has is dropped instead), the wanted one is copied to its place; an
+    application that was moved out earlier (the one the installer had put there) is moved back as it is. No
     installer runs; no administrator is needed where the user may change the applications folder. The settings are
-    snapshotted first and Ready for testing goes off, as with install."""
+    snapshotted first and Ready for testing goes off, as with install. ready_off=False is for a job of the test queue
+    that exchanges versions itself: switching Ready off would stop that very job (and, 31.12.2026, a print job that
+    had just started: never switch Ready off while the queue works for someone else)."""
     if not MAC:
         raise AppError("switch exchanges macOS application bundles; on Windows run install with the wanted installer")
     if not confirm:
@@ -662,14 +665,25 @@ def switch(version, confirm=False):
         return {"ok": True, "unchanged": True, "installed": installations()}
     snap = snapshot(with_app=False, note="before switching to %s" % want["build"])
     was_ready = R.state().get("ready")
-    R.set_ready(False, by="dorico switch")
-    aside = None
+    if ready_off:
+        R.set_ready(False, by="dorico switch")
+    aside, moved_back = None, None
     try:
         if cur:
             aside = os.path.join(VERSIONS, cur.get("build") or "unknown", "installed-" + time.strftime("%Y%m%d-%H%M%S"), cur["name"])
             os.makedirs(os.path.dirname(aside))
             shutil.move(target, aside)            # the same volume: a rename, whoever owns the bundle
-        _copy_tree(want["path"], target)
+        for old in sorted(glob.glob(os.path.join(VERSIONS, want["build"], "installed-*", want["name"]))):
+            if _same_bundle(old, want["path"]):   # the very application that was installed before: back as it is
+                shutil.move(old, target)
+                moved_back = old
+                try:
+                    os.rmdir(os.path.dirname(old))
+                except OSError:
+                    pass
+                break
+        if not moved_back:
+            _copy_tree(want["path"], target)
     except (OSError, shutil.Error, subprocess.CalledProcessError) as e:
         if aside and os.path.isdir(aside) and not os.path.exists(target):
             try:
@@ -693,7 +707,7 @@ def switch(version, confirm=False):
     _event("switch", to=want["build"], was=(cur or {}).get("build"), moved_to=None if dropped else aside,
            snapshot=snap["id"], ready_before=was_ready, signature=ok)
     return {"ok": ok, "installed": installations(), "was": cur, "moved_to": None if dropped else aside,
-            "snapshot": snap["id"], "ready_was": was_ready, "complete": want.get("complete"),
+            "moved_back": moved_back, "snapshot": snap["id"], "ready_was": was_ready, "complete": want.get("complete"),
             "next": "dorico-bridge dorico verify --launch (then ready on, if it was on)"}
 
 

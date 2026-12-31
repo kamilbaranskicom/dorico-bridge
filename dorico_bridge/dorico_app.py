@@ -637,10 +637,37 @@ def _same_bundle(a, b):
         return False
 
 
+def _aside_names(build, name):
+    """Applications of this build that were moved out of the applications folder earlier."""
+    return sorted(glob.glob(os.path.join(VERSIONS, build, "installed-*", name)) +
+                  glob.glob(os.path.join(apps_dir(), ".%s.%s*.aside" % (name, build))))
+
+
+def _move_aside(target, cur):
+    """Move the installed application out of the way and say where it is: into the version store, or, when the user
+    may not do that, to a hidden name beside it. (Mac #2, 31.12.2026: the bundle the installer put there belongs to
+    root; a folder moves to another parent only with write permission in the folder itself, but it can be renamed
+    inside a folder the user may write, as /Applications is for administrators.)"""
+    build, stamp = cur.get("build") or "unknown", time.strftime("%Y%m%d-%H%M%S")
+    aside = os.path.join(VERSIONS, build, "installed-" + stamp, cur["name"])
+    os.makedirs(os.path.dirname(aside))
+    try:
+        os.rename(target, aside)
+        return aside
+    except OSError:
+        os.rmdir(os.path.dirname(aside))
+    beside = os.path.join(os.path.dirname(target), ".%s.%s.aside" % (cur["name"], build))
+    if os.path.exists(beside):
+        beside = beside[:-len(".aside")] + "." + stamp + ".aside"
+    os.rename(target, beside)
+    return beside
+
+
 def switch(version, confirm=False, ready_off=True):
     """macOS: make an unpacked version the installed Dorico, older or newer. The installed application is moved into
-    the version store (a copy the store already has is dropped instead), the wanted one is copied to its place; an
-    application that was moved out earlier (the one the installer had put there) is moved back as it is. No
+    the version store (a copy the store already has is dropped instead; a bundle the user may not move goes to a
+    hidden name beside it, see _move_aside), the wanted one is copied to its place; an application that was moved
+    out earlier (the one the installer had put there) is moved back as it is. No
     installer runs; no administrator is needed where the user may change the applications folder. The settings are
     snapshotted first and Ready for testing goes off, as with install. ready_off=False is for a job of the test queue
     that exchanges versions itself: switching Ready off would stop that very job (and, 31.12.2026, a print job that
@@ -670,25 +697,24 @@ def switch(version, confirm=False, ready_off=True):
     aside, moved_back = None, None
     try:
         if cur:
-            aside = os.path.join(VERSIONS, cur.get("build") or "unknown", "installed-" + time.strftime("%Y%m%d-%H%M%S"), cur["name"])
-            os.makedirs(os.path.dirname(aside))
-            shutil.move(target, aside)            # the same volume: a rename, whoever owns the bundle
-        for old in sorted(glob.glob(os.path.join(VERSIONS, want["build"], "installed-*", want["name"]))):
+            aside = _move_aside(target, cur)
+        for old in _aside_names(want["build"], want["name"]):
             if _same_bundle(old, want["path"]):   # the very application that was installed before: back as it is
-                shutil.move(old, target)
+                os.rename(old, target)
                 moved_back = old
-                try:
-                    os.rmdir(os.path.dirname(old))
-                except OSError:
-                    pass
+                if old.startswith(VERSIONS + os.sep):
+                    try:
+                        os.rmdir(os.path.dirname(old))
+                    except OSError:
+                        pass
                 break
         if not moved_back:
             _copy_tree(want["path"], target)
     except (OSError, shutil.Error, subprocess.CalledProcessError) as e:
         if aside and os.path.isdir(aside) and not os.path.exists(target):
             try:
-                shutil.move(aside, target)        # nothing half done is left behind
-            except (OSError, shutil.Error):
+                os.rename(aside, target)          # nothing half done is left behind
+            except OSError:
                 pass
         _event("switch failed", to=want["build"], error=str(e))
         raise AppError("the applications folder could not be changed (%s). macOS may want the program that runs this "
@@ -699,8 +725,9 @@ def switch(version, confirm=False, ready_off=True):
     if aside and os.path.isdir(kept) and _same_bundle(aside, kept):
         try:                                      # the store has this very bundle already
             shutil.rmtree(aside)
-            os.rmdir(os.path.dirname(aside))
             dropped = True
+            if aside.startswith(VERSIONS + os.sep):
+                os.rmdir(os.path.dirname(aside))
         except OSError:
             pass                                  # e.g. owned by root (put there by the installer): stays, once
     ok = _signature_ok(target) is not False

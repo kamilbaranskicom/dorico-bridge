@@ -205,6 +205,27 @@ class Versions(DoricoApp):
         self.assertTrue(os.path.exists(marker))                   # the very same bundle is back
         self.assertEqual(DA.installations()[0]["build"], "6.2.40.6378")
 
+    def test_a_bundle_that_cannot_leave_its_folder_is_renamed_beside_and_comes_back(self):
+        marker = os.path.join(self.apps, "Dorico 6.app", "Contents", "put-here-by-the-installer")
+        with open(marker, "w") as f:
+            f.write("x")
+        rename = os.rename
+
+        def no_other_parent(src, dst):                            # like a bundle owned by root on macOS
+            if os.path.dirname(src) != os.path.dirname(dst) and "put-here" in " ".join(os.listdir(os.path.join(src, "Contents"))):
+                raise PermissionError(13, "Permission denied")
+            return rename(src, dst)
+        with mock.patch.object(DA.os, "rename", side_effect=no_other_parent), \
+                mock.patch.object(DA, "_same_bundle", side_effect=lambda a, b: a.endswith(".aside")), \
+                mock.patch.object(DA.shutil, "rmtree", side_effect=PermissionError("owned by root")):
+            up = DA.switch("6.2.51", confirm=True, ready_off=False)
+            self.assertEqual(up["moved_to"], os.path.join(self.apps, ".Dorico 6.app.6.2.40.6378.aside"))
+            self.assertEqual([a["build"] for a in DA.installations()], ["6.2.51.6419"])    # the hidden one is no installation
+            down = DA.switch("6.2.40", confirm=True, ready_off=False)
+        self.assertEqual(down["moved_back"], up["moved_to"])
+        self.assertTrue(os.path.exists(marker))
+        self.assertEqual(os.listdir(self.apps), ["Dorico 6.app"])
+
 
 if __name__ == "__main__":
     unittest.main()

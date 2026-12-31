@@ -8,16 +8,30 @@ Updating Dorico on a computer without losing a working setup: `dorico-bridge dor
                            the Remote Control API; a good result is remembered as "known good"
     rollback [SNAPSHOT]    put the application and the settings of a snapshot back (the current ones are kept aside)
 
+Without the installer window, by scripts only (macOS; 31.12.2026, Mac #2: 6.2.40 <-> 6.2.50 <-> 6.2.51):
+    catalog                Steinberg's own list of Dorico installers (its downloads page): versions and addresses
+    fetch VERSION          download that installer from download.steinberg.net
+    unpack INSTALLER       take the application out of the installer into ~/.dorico-bridge/dorico-versions/<build>/
+                           (nothing is installed; package and application must be signed and notarized by Steinberg)
+    versions               the unpacked versions
+    switch VERSION         make an unpacked version the installed one: the installed application is moved into the
+                           version store, the wanted one copied to its place; older or newer alike
+The installers of 6.2.40, 6.2.50 and 6.2.51 differ only in the application: fonts, font metadata, examples and VST
+Sound content carry the same package versions, and the application unpacked from the 6.2.40 installer is identical,
+file by file, to the one that installer had put into /Applications. So for such updates the exchange of the
+application is the whole update. `unpack` says when an installer carries other components that differ from the
+installed ones ("other_components_differ"): then the application alone is not the whole update, run `install`.
+
 Why. A Dorico update can change what tools depend on but Dorico does not promise: the project file format,
 application.log, command names and their parameters (Steinberg, 23.12.2026: neither the file nor the log is a
 stable interface). It can also fail the plain way: an installer that stops half way, settings migrated badly,
 the Remote Control connection to allow again, a first-start dialog. So an update is: snapshot -> install ->
 verify -> (if anything is wrong) rollback, one computer at a time, a test computer first.
 
-What it never does: download installers (Steinberg Download Assistant / Activation Manager do that, with your
-account), type or store an administrator password (the installer asks for it itself), quit a running Dorico
-(unsaved work: you quit it), or touch projects. Install and rollback need an explicit yes (`--yes`, MCP
-`confirm=True`).
+What it never does: download anything but Steinberg's own installer from download.steinberg.net (`fetch`, with an
+explicit yes; content sold with an account stays with Steinberg Download Assistant), type or store an administrator password (the installer asks for it itself), quit a running Dorico
+(unsaved work: you quit it), or touch projects. Fetch, install, switch and rollback need an explicit yes (`--yes`,
+MCP `confirm=True`).
 
 Where things are (overridable for tests): applications DORICO_BRIDGE_APPS_DIR (macOS /Applications, Windows
 %ProgramFiles%\\Steinberg), settings DORICO_BRIDGE_DORICO_SETTINGS (os.pathsep-separated folders; default
@@ -468,6 +482,219 @@ def rollback(snapshot_id=None, confirm=False, settings=True, app=True):
     done["ok"] = not done["manual"]
     _event("rollback", **{k: v for k, v in done.items() if k != "aside"})
     return done
+
+# ------------------------------------------------------------------ versions side by side, exchanged by scripts (macOS)
+
+VERSIONS = os.path.join(BASE, "dorico-versions")
+INSTALLERS = os.path.join(BASE, "dorico-installers")
+DOWNLOADS_PAGE = "https://download.steinberg.net/downloads/software/dorico-6.html"
+DOWNLOAD_HOST = "https://download.steinberg.net/"
+
+
+def _vkey(v):
+    return [int(x) for x in re.findall(r"\d+", v or "")]
+
+
+def catalog(page=None):
+    """Steinberg's own list of Dorico installers for this system, from its downloads page: {version: address}."""
+    if page is None:
+        import urllib.request
+        with urllib.request.urlopen(DOWNLOADS_PAGE, timeout=60) as r:
+            page = r.read().decode("utf-8", "replace")
+    tail = r"_Installer_win64\.zip" if WIN else r"_Installer_mac\.dmg"
+    out = {}
+    for m in re.finditer(r"https://download\.steinberg\.net/[A-Za-z0-9_./-]+/Dorico_([0-9][0-9.]*)" + tail, page):
+        out.setdefault(m.group(1), m.group(0))
+    return dict(sorted(out.items(), key=lambda kv: _vkey(kv[0]), reverse=True))
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def fetch(version, confirm=False, folder=None):
+    """Download Steinberg's installer of one Dorico version (about 600 MB) from download.steinberg.net."""
+    if not confirm:
+        raise AppError("fetch needs an explicit yes (--yes / confirm=True): it downloads about 600 MB")
+    found = catalog()
+    url = found.get(version)
+    if not url:
+        raise AppError("Steinberg's page lists no installer for %s (it has: %s)" % (version, ", ".join(found)))
+    if not url.startswith(DOWNLOAD_HOST):
+        raise AppError("not an address at download.steinberg.net: %s" % url)
+    folder = folder or INSTALLERS
+    os.makedirs(folder, exist_ok=True)
+    dst = os.path.join(folder, os.path.basename(url))
+    if not os.path.exists(dst):
+        import urllib.request
+        with urllib.request.urlopen(url, timeout=120) as r, open(dst + ".part", "wb") as f:
+            shutil.copyfileobj(r, f, 1 << 20)
+        os.replace(dst + ".part", dst)
+    info = {"version": version, "url": url, "file": dst, "bytes": os.path.getsize(dst), "sha256": _sha256(dst),
+            "next": "dorico-bridge dorico unpack %s" % _q(dst)}
+    _event("fetch", version=version, url=url, file=dst, bytes=info["bytes"], sha256=info["sha256"])
+    return info
+
+
+def _receipt(package_id):
+    """Version of an installed macOS package, or None."""
+    try:
+        out = subprocess.run(["/usr/sbin/pkgutil", "--pkg-info", package_id], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"^version: (.+)$", out, re.M)
+    return m.group(1).strip() if m else None
+
+
+def versions():
+    """Unpacked versions, newest first: [{"build", "version", "name", "path", "complete", ...}]."""
+    out = []
+    for app in glob.glob(os.path.join(VERSIONS, "*", "Dorico*.app")):
+        a = _mac_app(app)
+        if not a:
+            continue
+        try:
+            with open(os.path.join(os.path.dirname(app), "version.json"), encoding="utf-8") as f:
+                a.update({k: v for k, v in json.load(f).items() if k not in a})
+        except (OSError, ValueError):
+            pass
+        out.append(a)
+    return sorted(out, key=lambda a: _vkey(a.get("build")), reverse=True)
+
+
+def unpack(installer):
+    """macOS: take the application out of Steinberg's installer into the version store. Nothing is installed and no
+    administrator is needed. The package and the unpacked application must be signed and notarized by Steinberg."""
+    if not MAC:
+        raise AppError("unpack reads macOS installers (.dmg with a .pkg inside, or the .pkg)")
+    installer = os.path.abspath(os.path.expanduser(installer))
+    if not os.path.isfile(installer):
+        raise AppError("no installer file: %s" % installer)
+    import tempfile
+    points, work = [], tempfile.mkdtemp(prefix="dorico-unpack-")
+    try:
+        pkg = installer
+        if installer.lower().endswith(".dmg"):
+            mount = subprocess.run(["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-plist", installer],
+                                   capture_output=True, check=True).stdout
+            points = [e.get("mount-point") for e in plistlib.loads(mount).get("system-entities", []) if e.get("mount-point")]
+            pkgs = [p for m in points for p in glob.glob(os.path.join(m, "*.pkg")) + glob.glob(os.path.join(m, "*", "*.pkg"))]
+            if not pkgs:
+                raise AppError("no .pkg inside %s" % os.path.basename(installer))
+            pkg = pkgs[0]
+        r = subprocess.run(["/usr/sbin/spctl", "-a", "-t", "install", "-vv", pkg], capture_output=True, text=True)
+        said = (r.stdout + r.stderr).strip()
+        if r.returncode != 0 or "Steinberg" not in said:
+            raise AppError("the package is not signed and notarized by Steinberg: %s" % said[:300])
+        x = os.path.join(work, "x")
+        subprocess.run(["/usr/sbin/pkgutil", "--expand-full", pkg, x], check=True, capture_output=True)
+        with open(os.path.join(x, "Distribution"), encoding="utf-8", errors="replace") as f:
+            parts = dict(re.findall(r"<pkg-ref id='([^']+)' version='([^']+)'", f.read()))
+        apps = glob.glob(os.path.join(x, "*.pkg", "Payload", "Dorico*.app"))
+        a = _mac_app(apps[0]) if apps else None
+        if not a or not a.get("build"):
+            raise AppError("no Dorico application inside %s" % os.path.basename(installer))
+        dst = os.path.join(VERSIONS, a["build"], a["name"])
+        if not os.path.isdir(dst):
+            _copy_tree(apps[0], dst)
+        if not _signature_ok(dst):
+            shutil.rmtree(dst, ignore_errors=True)
+            raise AppError("the code signature of the unpacked application is broken: not kept")
+        other = {}
+        for pid, ver in parts.items():
+            have = _receipt(pid)
+            if pid != a.get("bundle_id") and have != ver:
+                other[pid] = {"installer": ver, "installed": have}
+        info = {"version": a["version"], "build": a["build"], "name": a["name"], "path": dst, "installer": installer,
+                "signed": said.splitlines()[-1] if said else "", "components": parts, "other_components_differ": other,
+                "complete": not other, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+        with open(os.path.join(VERSIONS, a["build"], "version.json"), "w", encoding="utf-8") as f:
+            json.dump(info, f, ensure_ascii=False, indent=1)
+    finally:
+        for m in points:
+            subprocess.run(["/usr/bin/hdiutil", "detach", m, "-quiet"])
+        shutil.rmtree(work, ignore_errors=True)
+    info["next"] = ("dorico-bridge dorico switch %s --yes" % a["build"] if info["complete"] else
+                    "the installer also changes %s: the application alone is not the whole update; run "
+                    "dorico-bridge dorico install" % ", ".join(sorted(other)))
+    _event("unpack", build=a["build"], installer=installer, complete=info["complete"])
+    return info
+
+
+def _same_bundle(a, b):
+    """Two application bundles with the same seal (CodeResources lists a hash of every file) and the same executable."""
+    try:
+        for rel in (os.path.join("Contents", "_CodeSignature", "CodeResources"),
+                    os.path.join("Contents", "MacOS", os.path.splitext(os.path.basename(a))[0])):
+            if _sha256(os.path.join(a, rel)) != _sha256(os.path.join(b, rel)):
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def switch(version, confirm=False):
+    """macOS: make an unpacked version the installed Dorico, older or newer. The installed application is moved into
+    the version store (a copy the store already has is dropped instead), the wanted one is copied to its place. No
+    installer runs; no administrator is needed where the user may change the applications folder. The settings are
+    snapshotted first and Ready for testing goes off, as with install."""
+    if not MAC:
+        raise AppError("switch exchanges macOS application bundles; on Windows run install with the wanted installer")
+    if not confirm:
+        raise AppError("switch needs an explicit yes (--yes / confirm=True): it replaces the installed Dorico")
+    have = versions()
+    want = [v for v in have if version in (v["build"], v["version"]) or (v["build"] or "").startswith(version + ".")]
+    if len(want) != 1:
+        raise AppError("%s unpacked version matches %s (unpacked: %s); unpack its installer first"
+                       % ("no" if not want else "more than one", version, ", ".join(v["build"] for v in have) or "none"))
+    want = want[0]
+    pids = running()
+    if pids:
+        raise AppError("Dorico is running (pid %s): save your work and quit Dorico first; the bridge never quits it"
+                       % ", ".join(map(str, pids)))
+    target = os.path.join(apps_dir(), want["name"])
+    cur = next((a for a in installations() if a["path"] == target), None)
+    if cur and cur.get("build") == want["build"] and _same_bundle(target, want["path"]):
+        return {"ok": True, "unchanged": True, "installed": installations()}
+    snap = snapshot(with_app=False, note="before switching to %s" % want["build"])
+    was_ready = R.state().get("ready")
+    R.set_ready(False, by="dorico switch")
+    aside = None
+    try:
+        if cur:
+            aside = os.path.join(VERSIONS, cur.get("build") or "unknown", "installed-" + time.strftime("%Y%m%d-%H%M%S"), cur["name"])
+            os.makedirs(os.path.dirname(aside))
+            shutil.move(target, aside)            # the same volume: a rename, whoever owns the bundle
+        _copy_tree(want["path"], target)
+    except (OSError, shutil.Error, subprocess.CalledProcessError) as e:
+        if aside and os.path.isdir(aside) and not os.path.exists(target):
+            try:
+                shutil.move(aside, target)        # nothing half done is left behind
+            except (OSError, shutil.Error):
+                pass
+        _event("switch failed", to=want["build"], error=str(e))
+        raise AppError("the applications folder could not be changed (%s). macOS may want the program that runs this "
+                       "allowed under System Settings > Privacy & Security > App Management; or as administrator: "
+                       "sudo /usr/bin/ditto %s %s" % (e, _q(want["path"]), _q(target)))
+    dropped = False
+    kept = os.path.join(VERSIONS, (cur or {}).get("build") or "unknown", want["name"])
+    if aside and os.path.isdir(kept) and _same_bundle(aside, kept):
+        try:                                      # the store has this very bundle already
+            shutil.rmtree(aside)
+            os.rmdir(os.path.dirname(aside))
+            dropped = True
+        except OSError:
+            pass                                  # e.g. owned by root (put there by the installer): stays, once
+    ok = _signature_ok(target) is not False
+    _event("switch", to=want["build"], was=(cur or {}).get("build"), moved_to=None if dropped else aside,
+           snapshot=snap["id"], ready_before=was_ready, signature=ok)
+    return {"ok": ok, "installed": installations(), "was": cur, "moved_to": None if dropped else aside,
+            "snapshot": snap["id"], "ready_was": was_ready, "complete": want.get("complete"),
+            "next": "dorico-bridge dorico verify --launch (then ready on, if it was on)"}
 
 
 def _q(p):

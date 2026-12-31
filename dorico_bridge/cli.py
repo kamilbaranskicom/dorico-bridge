@@ -221,9 +221,11 @@ def main(argv=None):
     s = sub.add_parser("dorico", description="Update Dorico on this computer without losing a working setup: "
                        "snapshot (settings and the application) -> install (Steinberg's installer file) -> verify "
                        "(version, signature, settings; --launch: Dorico starts and answers) -> rollback if needed.")
-    s.add_argument("action", choices=["status", "snapshot", "install", "verify", "rollback", "list"])
-    s.add_argument("target", nargs="?", help="install: the installer (.dmg/.pkg/.exe/.msi); rollback/verify: a snapshot id")
-    s.add_argument("--yes", action="store_true", help="install/rollback: really do it")
+    s.add_argument("action", choices=["status", "snapshot", "install", "verify", "rollback", "list",
+                                      "catalog", "fetch", "unpack", "versions", "switch"])
+    s.add_argument("target", nargs="?", help="install/unpack: the installer (.dmg/.pkg/.exe/.msi); rollback/verify: a snapshot id; "
+                   "fetch/switch: a version (6.2.51)")
+    s.add_argument("--yes", action="store_true", help="install/rollback/fetch/switch: really do it")
     s.add_argument("--no-app", action="store_true", help="snapshot/install: keep only the settings, not a copy of the application")
     s.add_argument("--launch", action="store_true", help="verify: start Dorico and wait until it answers the Remote Control API")
     s.add_argument("--json", action="store_true")
@@ -723,6 +725,15 @@ def main(argv=None):
                 out = DA.install(a.target, confirm=a.yes, with_app=not a.no_app)
             elif a.action == "verify":
                 out = DA.verify(launch=a.launch, snapshot_id=a.target)
+            elif a.action == "catalog":
+                out = DA.catalog()
+            elif a.action == "versions":
+                out = DA.versions()
+            elif a.action in ("fetch", "unpack", "switch"):
+                if not a.target:
+                    raise DA.AppError("%s needs %s" % (a.action, "the installer file" if a.action == "unpack" else "a version"))
+                out = (DA.unpack(a.target) if a.action == "unpack" else
+                       DA.fetch(a.target, confirm=a.yes) if a.action == "fetch" else DA.switch(a.target, confirm=a.yes))
             else:
                 out = DA.rollback(a.target, confirm=a.yes)
         except DA.AppError as e:

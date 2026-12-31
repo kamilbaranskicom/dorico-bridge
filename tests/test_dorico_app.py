@@ -132,5 +132,64 @@ class DoricoApp(unittest.TestCase):
         self.assertEqual(DA.status()["known_good"]["versions"][0]["build"], "6.2.40.6378")
 
 
+class Versions(DoricoApp):
+    """catalog / versions / switch: the application exchanged without an installer (macOS)."""
+    def setUp(self):
+        super().setUp()
+        self.store = os.path.join(self.tmp, "home", "dorico-versions")
+        more = [mock.patch.object(DA, "VERSIONS", self.store), mock.patch.object(DA, "MAC", True),
+                mock.patch.object(DA, "_signature_ok", return_value=True),
+                mock.patch.object(DA, "_copy_tree", side_effect=lambda a, b: __import__("shutil").copytree(a, b, symlinks=True))]
+        for p in more:
+            p.start()
+        self.patches += more
+        for version, build in (("6.2.40", "6.2.40.6378"), ("6.2.51", "6.2.51.6419")):
+            fake_app(os.path.join(self.store, build), version, build)
+            seal = os.path.join(self.store, build, "Dorico 6.app", "Contents", "_CodeSignature")
+            os.makedirs(seal)
+            with open(os.path.join(seal, "CodeResources"), "w") as f:
+                f.write("seal " + build)
+        seal = os.path.join(self.apps, "Dorico 6.app", "Contents", "_CodeSignature")     # the installed 6.2.40 is the stored one
+        os.makedirs(seal)
+        with open(os.path.join(seal, "CodeResources"), "w") as f:
+            f.write("seal 6.2.40.6378")
+
+    def test_catalog_reads_steinbergs_page(self):
+        page = ('<a href="https://download.steinberg.net/automated_updates/sda_downloads/aa-11/Dorico_6.2.40_Installer_mac.dmg">'
+                '<a href="https://download.steinberg.net/automated_updates/sda_downloads/bb-22/Dorico_6.2.51_Installer_mac.dmg">'
+                '<a href="https://download.steinberg.net/automated_updates/sda_downloads/bb-22/Dorico_6.2.51_Installer_win64.zip">'
+                '<a href="https://elsewhere.example/Dorico_9.9_Installer_mac.dmg">')
+        got = DA.catalog(page)
+        self.assertEqual(list(got), ["6.2.51", "6.2.40"])
+        self.assertTrue(got["6.2.51"].endswith("bb-22/Dorico_6.2.51_Installer_mac.dmg"))
+
+    def test_switch_up_and_down_keeps_nothing_twice(self):
+        self.assertEqual([v["build"] for v in DA.versions()], ["6.2.51.6419", "6.2.40.6378"])
+        with self.assertRaises(DA.AppError):
+            DA.switch("6.2.51")                                   # no explicit yes
+        with self.assertRaises(DA.AppError):
+            DA.switch("6.3", confirm=True)                        # not unpacked
+        R.set_ready(True, by="test")
+        up = DA.switch("6.2.51", confirm=True)
+        self.assertTrue(up["ok"])
+        self.assertEqual(DA.installations()[0]["build"], "6.2.51.6419")
+        self.assertIsNone(up["moved_to"])                         # the store had the installed 6.2.40 already
+        self.assertFalse(R.state()["ready"])
+        self.assertTrue(DA.switch("6.2.51.6419", confirm=True).get("unchanged"))
+        down = DA.switch("6.2.40", confirm=True)
+        self.assertEqual(DA.installations()[0]["build"], "6.2.40.6378")
+        self.assertEqual(down["was"]["build"], "6.2.51.6419")
+        self.assertEqual(sorted(os.listdir(os.path.join(self.store, "6.2.51.6419"))), ["Dorico 6.app"])
+
+    def test_switch_refuses_while_dorico_runs_and_keeps_an_unknown_installed_bundle(self):
+        with mock.patch.object(DA, "running", return_value=[42]):
+            with self.assertRaises(DA.AppError):
+                DA.switch("6.2.51", confirm=True)
+        with open(os.path.join(self.apps, "Dorico 6.app", "Contents", "_CodeSignature", "CodeResources"), "w") as f:
+            f.write("another seal")                               # not the bundle the store has
+        r = DA.switch("6.2.51", confirm=True)
+        self.assertTrue(r["moved_to"] and os.path.isdir(r["moved_to"]))
+
+
 if __name__ == "__main__":
     unittest.main()

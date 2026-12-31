@@ -177,8 +177,8 @@ class RemoteControl:
             if message == "command" and (m or {}).get("message") != "response":
                 self.pushed.append(m)
                 continue
-            if m and m.get("message") in ("status", "selectionchanged", "optionschanged", "librarychanged") \
-                    and message != "getstatus":
+            if m and m.get("message") in ("status", "selectionchanged", "optionschanged", "librarychanged",
+                                           "playbackconfigurationchanged") and message != "getstatus":
                 self.pushed.append(m)
                 continue
             if message == "getstatus" and m and m.get("message") != "response" and "hasScore" not in m \

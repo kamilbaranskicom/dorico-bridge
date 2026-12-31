@@ -5,6 +5,8 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- Remote Control API: `playbackconfigurationchanged`, the fourth notification Dorico pushes, is put aside like
+  `optionschanged` and `librarychanged` and can no longer be taken for the reply to another request.
 - Lab switch (`dorico-bridge lab on|off|status`, `~/.dorico-bridge/lab.json`, menu item "Lab" above Ready for
   testing, 🔕 in the menu bar while off): is this computer part of the test cluster now? Off (a concert, a
   rehearsal): Ready is off, the dashboard process ends and does not start, services that read lab.json stand

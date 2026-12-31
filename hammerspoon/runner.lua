@@ -1009,9 +1009,10 @@ local function shareConf()
   local c = dConf()
   local url = c.share_url
   if type(url) ~= "string" or url == "" or type(c.share) ~= "string" then return nil end
-  local hostPart, mp = url:match("^smb://([^/]+)"), c.share:match("^(/Volumes/[^/]+)")
-  if not hostPart or not mp then return nil end
-  return { url = url, host = (hostPart:gsub("^.*@", ""):gsub(":%d+$", "")), mount = mp, probe = c.share }
+  local hostPart, shareName = url:match("^smb://([^/]+)/([^/]+)")
+  local mp = c.share:match("^(/Volumes/[^/]+)")
+  if not hostPart or not shareName or not mp then return nil end
+  return { url = url, host = (hostPart:gsub("^.*@", ""):gsub(":%d+$", "")), name = shareName, mount = mp, probe = c.share }
 end
 shareUp = function()
   if not shareConf() then return true end            -- not watched (no share_url): as before
@@ -1078,9 +1079,11 @@ local function shareWatch()
       end
       shareSt.fails = 0
       if not isMounted then
-        -- the same server mounted at another place (/Volumes/kb-1 next to a leftover folder): do not add one more
+        -- the same share mounted at another place (/Volumes/kb-1 next to a leftover folder): do not add one more.
+        -- Other shares of the same server (/Volumes/Web) are not it (Mac #1, 31.12.2026).
+        local same = (sc.host .. "/" .. sc.name .. " on "):lower()
         for line in mo:gmatch("[^\n]+") do
-          if line:find("@" .. sc.host .. "/", 1, true) and line:find("smbfs", 1, true) then
+          if line:lower():find(same, 1, true) and line:find("smbfs", 1, true) then
             shareSet("not mounted", "mounted elsewhere: " .. line:sub(1, 120))
             shareSt.busy = false
             return

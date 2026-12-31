@@ -16,6 +16,12 @@ Without the installer window, by scripts only (macOS; 31.12.2026, Mac #2: 6.2.40
     versions               the unpacked versions
     switch VERSION         make an unpacked version the installed one: the installed application is moved into the
                            version store, the wanted one copied to its place; older or newer alike
+`install --click-through [--accept-licence]`: the bridge presses the buttons of the macOS Installer itself (Continue,
+Install, Close, Keep; Agree only when told); the person gives the password or Touch ID. Mac #2, 31.12.2026: 6.2.40 ->
+6.2.51 this way. NOT a way back: the installer of an older version leaves a newer application alone ("PackageKit:
+Skipping component ... because the version 6.2.51 is already installed"), although it says it succeeded and the
+package receipt then names the old version. Going back needs the newer application out of the applications folder
+first (Finder, or an administrator), or the older version is started from the version store.
 The installers of 6.2.40, 6.2.50 and 6.2.51 differ only in the application: fonts, font metadata, examples and VST
 Sound content carry the same package versions, and the application unpacked from the 6.2.40 installer is identical,
 file by file, to the one that installer had put into /Applications. So for such updates the exchange of the
@@ -282,7 +288,8 @@ def _recent_snapshot(apps, hours=24):
     return None
 
 
-def install(installer, confirm=False, with_app=True, wait=True, ready_off=True):
+def install(installer, confirm=False, with_app=True, wait=True, ready_off=True, click_through=None, accept_license=False,
+            log=None):
     """Run Steinberg's installer for a Dorico update. Refuses while Dorico runs; makes a snapshot first unless one
     of the installed version (with the application) is less than a day old; switches Ready for testing off so a
     test queue does not start Dorico half way; remembers what was installed before for verify."""
@@ -305,20 +312,32 @@ def install(installer, confirm=False, with_app=True, wait=True, ready_off=True):
     if ready_off:               # False inside a job of the test queue (not resumable): see switch
         R.set_ready(False, by="dorico update")
     _event("install", installer=installer, before=before, snapshot=snap["id"], ready_before=was_ready)
-    code = _run_installer(installer, ext, wait)
-    _event("installer finished", code=code)
-    return {"installer": installer, "before": before, "snapshot": snap["id"], "exit": code,
+    # click_through: a dorico_bridge.live.Hammerspoon; the bridge then presses the Installer's buttons itself (macOS)
+    drive = {}
+    code = _run_installer(installer, ext, wait, (lambda: drive.update(drive_installer(click_through, accept_license, log=log)))
+                          if click_through is not None and MAC else None)
+    _event("installer finished", code=code, pressed=drive.get("pressed"), finished=drive.get("finished"))
+    return {"installer": installer, "before": before, "snapshot": snap["id"], "exit": code, "clicked": drive or None,
             "ready_was": was_ready,
             "next": "dorico-bridge dorico verify --launch (then ready on, if it was on)"}
 
 
-def _run_installer(installer, ext, wait):
+def _run_installer(installer, ext, wait, drive=None):
+    """drive: called once the Installer is open; it clicks through and returns when the Installer is gone."""
     if WIN:
         argv = ["msiexec", "/i", installer] if ext == ".msi" else [installer]
         return subprocess.run(argv).returncode if wait else subprocess.Popen(argv).pid and 0
+
+    def show(pkg):
+        if not drive:
+            # the macOS Installer asks for the administrator password itself; -W waits until it is closed
+            return subprocess.run(["/usr/bin/open", "-W", "-a", "Installer", pkg]).returncode
+        code = subprocess.run(["/usr/bin/open", "-a", "Installer", pkg]).returncode
+        time.sleep(4)
+        drive()
+        return code
     if ext == ".pkg":
-        # the macOS Installer asks for the administrator password itself; -W waits until it is closed
-        return subprocess.run(["/usr/bin/open", "-W", "-a", "Installer", installer]).returncode
+        return show(installer)
     mount = subprocess.run(["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-plist", installer],
                            capture_output=True, check=True).stdout
     points = [e.get("mount-point") for e in plistlib.loads(mount).get("system-entities", []) if e.get("mount-point")]
@@ -326,10 +345,96 @@ def _run_installer(installer, ext, wait):
         pkgs = [p for m in points for p in glob.glob(os.path.join(m, "*.pkg")) + glob.glob(os.path.join(m, "*", "*.pkg"))]
         if not pkgs:
             raise AppError("no .pkg inside %s" % os.path.basename(installer))
-        return subprocess.run(["/usr/bin/open", "-W", "-a", "Installer", pkgs[0]]).returncode
+        return show(pkgs[0])
     finally:
         for m in points:
             subprocess.run(["/usr/bin/hdiutil", "detach", m, "-quiet"])
+
+
+# ------------------------------------------------------------------ the macOS Installer clicked through by the bridge
+
+# Titles of the Installer's buttons, as macOS words them (English, Polish, German, French, Spanish, Italian).
+INSTALLER_BUTTONS = {
+    "agree": ["Agree", "Akceptuję", "Akzeptieren", "Accepter", "Acepto", "Accetta"],
+    "keep": ["Keep", "Pozostaw", "Zachowaj", "Behalten", "Conserver", "Conservar", "Conserva"],   # "Pozostaw": macOS 26, Polish
+    "install": ["Install", "Instaluj", "Zainstaluj", "Installieren", "Installer", "Instalar", "Installa"],
+    "next": ["Continue", "Dalej", "Fortfahren", "Continuer", "Continuar", "Continua"],
+    "close": ["Close", "Zamknij", "Schließen", "Fermer", "Cerrar", "Chiudi"],
+}
+_INSTALLER_STEP = """
+local ax = require("hs.axuielement")
+local app = hs.application.get("com.apple.installer")
+if not app then return hs.json.encode({gone = true}) end
+local found, titles = {}, {}
+local function walk(e, d)
+  if d > 14 then return end
+  if e:attributeValue("AXRole") == "AXButton" then
+    local t = e:attributeValue("AXTitle")
+    if type(t) == "string" and t ~= "" then
+      found[#found + 1] = {t = t, e = e, on = e:attributeValue("AXEnabled") ~= false}
+      titles[#titles + 1] = t .. (found[#found].on and "" or " (off)")
+    end
+  end
+  for _, c in ipairs(e:attributeValue("AXChildren") or {}) do walk(c, d + 1) end
+end
+walk(ax.applicationElement(app), 0)
+local order = %s
+for _, step in ipairs(order) do
+  for _, b in ipairs(found) do
+    if b.on then
+      for _, name in ipairs(step.names) do
+        if b.t == name and step.wait then
+          return hs.json.encode({pressed = "", waiting = step.kind, buttons = titles})
+        end
+        if b.t == name then
+          b.e:performAction("AXPress")
+          return hs.json.encode({pressed = step.kind, title = b.t, buttons = titles})
+        end
+      end
+    end
+  end
+end
+return hs.json.encode({pressed = "", buttons = titles})
+"""
+
+
+def drive_installer(hs, accept_license=False, timeout=1200, log=None):
+    """Click through the macOS Installer that is open (a package of Steinberg's): Continue, Install, Close, and Keep
+    when it asks about moving the installer to the Trash. Agree (the licence agreement) is pressed only with
+    accept_license=True: that is the user's decision, given for this installer. The password or Touch ID is asked by
+    macOS and given by the person at the computer; the bridge waits. hs: dorico_bridge.live.Hammerspoon.
+    Returns {"pressed": [...], "finished": the Installer is gone, "waited_s"}."""
+    names = lambda k: ",".join(json.dumps(n, ensure_ascii=False) for n in INSTALLER_BUTTONS[k])  # noqa: E731
+    order = "{" + ",".join(
+        ['{kind = "agree", names = {%s}%s}' % (names("agree"), "" if accept_license else ", wait = true")] +   # not agreed: nothing is pressed
+        ['{kind = "%s", names = {%s}}' % (k, names(k)) for k in ("keep", "install", "next", "close")]) + "}"
+    body = _INSTALLER_STEP % order
+    t0, pressed, last, quiet = time.time(), [], None, 0
+    while time.time() - t0 < timeout:
+        ok, text = hs.run(body, 40, dorico=False)
+        try:
+            r = json.loads((text or "").strip() or "{}") if ok else {"error": (text or "")[:200]}
+        except ValueError:
+            r = {"error": (text or "")[:200]}
+        if r.get("gone"):
+            return {"pressed": pressed, "finished": True, "waited_s": round(time.time() - t0)}
+        if r.get("pressed"):
+            if r["pressed"] == "install":         # it stays enabled while macOS asks for the password: once is enough
+                body = body.replace('{kind = "install", names = {', '{kind = "install", wait = true, names = {')
+            pressed.append([r["pressed"], r.get("title")])
+            quiet = 0
+            if log:
+                log("Installer: pressed %s (%s)" % (r.get("title"), r["pressed"]))
+            time.sleep(1.5)
+            continue
+        why = {"agree": "the licence agreement waits for the person: ", "install": "macOS asks for the password or Touch ID: "}
+        state = r.get("error") or (why.get(r.get("waiting"), "") + ", ".join(r.get("buttons") or []))
+        quiet += 1
+        if log and (state != last or quiet % 15 == 0):
+            log("Installer: waiting (%s)" % (state or "no buttons: installing, or the password is asked"))
+        last = state
+        time.sleep(2)
+    return {"pressed": pressed, "finished": False, "waited_s": round(time.time() - t0), "last": last}
 
 
 # ------------------------------------------------------------------ verify

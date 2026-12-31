@@ -229,6 +229,8 @@ def main(argv=None):
     s.add_argument("--no-app", action="store_true", help="snapshot/install: keep only the settings, not a copy of the application")
     s.add_argument("--launch", action="store_true", help="verify: start Dorico and wait until it answers the Remote Control API")
     s.add_argument("--keep-ready", action="store_true", help="switch: leave Ready for testing as it is (inside a job of the test queue)")
+    s.add_argument("--click-through", action="store_true", help="install (macOS): the bridge presses the Installer's buttons; you give the password or Touch ID")
+    s.add_argument("--accept-licence", action="store_true", help="install --click-through: also press Agree on the licence agreement (your decision)")
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("anonymize"); s.add_argument("src"); s.add_argument("dst"); s.add_argument("--title", default="Untitled Project")
     s = sub.add_parser("private-terms"); s.add_argument("action", choices=["add", "list", "path"]); s.add_argument("projects", nargs="*")
@@ -723,7 +725,13 @@ def main(argv=None):
             elif a.action == "install":
                 if not a.target:
                     raise DA.AppError("install needs the installer file")
-                out = DA.install(a.target, confirm=a.yes, with_app=not a.no_app)
+                hs = None
+                if a.click_through:
+                    from .live import Hammerspoon
+                    from .setup import HS_DIR, REPO_DIR
+                    hs = Hammerspoon(HS_DIR, module=os.path.join(REPO_DIR, "hammerspoon", "doricobridge.lua"), owner="dorico-bridge dorico install")
+                out = DA.install(a.target, confirm=a.yes, with_app=not a.no_app, ready_off=not a.keep_ready, click_through=hs,
+                                 accept_license=a.accept_licence, log=lambda m: print(m, file=sys.stderr, flush=True))
             elif a.action == "verify":
                 out = DA.verify(launch=a.launch, snapshot_id=a.target)
             elif a.action == "catalog":

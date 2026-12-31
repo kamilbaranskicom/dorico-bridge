@@ -75,6 +75,17 @@ class Verbs(unittest.TestCase):
             self.assertTrue(res["verbs"], q)
             self.assertEqual(res["verbs"][0]["id"], want, q)
 
+    def test_synonyms_and_new_verbs(self):
+        for q, want in [("sprawdź partyturę czy nie ma błędów", "score.audit"),
+                        ("zaktualizuj Dorico", "dorico.update")]:
+            res = find(q, atlas=False)
+            self.assertTrue(res["verbs"], q)
+            self.assertEqual(res["verbs"][0]["id"], want, q)
+        from dorico_bridge.find import score
+        harp = [[["harp", "pedal"], ["pedaly", "harfy"]]]       # one concept, two several-word alternatives
+        self.assertEqual(score(harp, "Edit.CalculateHarpPedal on a chord"), 1.0)
+        self.assertLess(score(harp, "sustain pedal line"), 0.6)    # "pedal" alone is half of "harp pedal"
+
     def test_findings_from_knowledge(self):
         rows = __import__("dorico_bridge.find", fromlist=["knowledge_rows"]).knowledge_rows()
         self.assertTrue(any(r["id"] == "LIVE-43" for r in rows))

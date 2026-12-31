@@ -45,19 +45,30 @@ def _match(q, h):
     return 0.0
 
 
+def _terms(q):
+    """A query word as alternatives, each a list of words: "x" -> [["x"]]; ["x", "y"] -> [["x"], ["y"]]; a concept
+    of query_alternatives ([["harp", "pedal"], ["pedaly", "harfy"]]) stays as it is."""
+    if isinstance(q, str):
+        return [[q]]
+    return [t if isinstance(t, (list, tuple)) else [t] for t in q]
+
+
 def score(query_words, *fields, weights=None):
+    """Mean over the query's words of the best match in the fields. A query word may carry alternatives (its
+    synonyms, query_alternatives); an alternative of several words ("harp pedal") counts by all its words, so one
+    of them alone ("pedal") is not enough."""
     if not query_words:
         return 0.0
     total = 0.0
     weights = weights or [1.0] * len(fields)
+    from .terms import split_ident             # "Edit.CalculateHarpPedal" -> calculate harp pedal
+    hay = [(words(split_ident(f)), wgt) for f, wgt in zip(fields, weights)]
+
+    def best_of(w):
+        return max([_match(w, h) * wgt for ws, wgt in hay for h in ws] or [0.0])
+
     for q in query_words:
-        best = 0.0
-        for f, wgt in zip(fields, weights):
-            for h in words(f):
-                m = _match(q, h) * wgt
-                if m > best:
-                    best = m
-        total += best
+        total += max(sum(best_of(w) for w in t) / len(t) for t in _terms(q))
     return total / len(query_words)
 
 
@@ -91,14 +102,39 @@ def known_words(query_words, vocabulary):
     return kept or query_words
 
 
-def intent_score(query_words, intents):
-    """0.8 when every word of a several-word intent is in the query, 0.6 for a one-word intent, else 0: a verb
-    whose intent the request names keeps its place even when the rest of the request is about the music
-    ("transpose the trumpet part", said in Polish, still finds transpose.score)."""
+def query_alternatives(query, vocabulary, single=False):
+    """One list per word or known phrase of the query: the word and its synonyms (terms.py, data/synonyms.json), so
+    "łuk" also matches "slur" and "pedały harfy" "harp pedal diagram". single=True keeps only one-word synonyms (for
+    intents: "part layout", a synonym of "partia", must not bring "layout"). Words that match nothing the bridge knows
+    are left out, as in known_words; all of them stay when none matches."""
+    from . import terms as T
+    alts = []
+    for label, terms in T.concepts(query):
+        if single:
+            alts.append(sorted({t[0] for t in terms if len(t) == 1} | set(words(label))))
+        else:
+            seen, ts = set(), []
+            for t in [list(t) for t in terms] + [words(label)]:
+                if t and tuple(t) not in seen:
+                    seen.add(tuple(t))
+                    ts.append(t)
+            alts.append(ts)
+    flat = lambda a: [w for t in _terms(a) for w in t]           # noqa: E731
+    kept = [a for a in alts if any(_match(q, h) for q in flat(a) for h in vocabulary)]
+    return kept or alts
+
+
+def intent_score(query_words, intents, own=None):
+    """0.8 when every word of a several-word intent is in the query (synonyms count), 0.6 for a one-word intent the
+    query itself says (`own`: its own words; a synonym is not enough there), else 0: a verb whose intent the request
+    names keeps its place even when the rest of the request is about the music ("transpose the trumpet part", said
+    in Polish, still finds transpose.score)."""
     best = 0.0
+    flat = [w for q in query_words for t in _terms(q) for w in t]
     for phrase in intents or []:
         pw = words(phrase)
-        if pw and all(any(_match(q, h) >= 0.8 for q in query_words) for h in pw):
+        pool = flat if len(pw) > 1 or own is None else own
+        if pw and all(any(_match(q, h) >= 0.8 for q in pool) for h in pw):
             best = max(best, 0.8 if len(pw) > 1 else 0.6)
     return best
 
@@ -118,14 +154,16 @@ def find(query, state="unknown", limit=8, atlas=True, atlas_dir=None):
         vocab.update(words(c["id"].replace(".", " ").replace("_", " ") + " " + c["title"]))
     for r in rows:
         vocab.update(words(r["text"]))
-    qw = known_words(words(query), vocab)
+    qw = query_alternatives(query, vocab)
+    qi = query_alternatives(query, vocab, single=True)
+    own = words(query)
     out = {"query": query, "state": state, "verbs": [], "capabilities": [], "knowledge": [], "options": [],
            "commands": [], "notes": []}
     used = set()
     for v in all_verbs:
         s = score(qw, v["id"].replace(".", " ").replace("_", " "), v["title"], " ".join(v.get("intent") or []),
                   v.get("notes", ""), weights=[1.0, 0.9, 1.0, 0.5])
-        s = max(s, intent_score(qw, v.get("intent")))
+        s = max(s, intent_score(qi, v.get("intent"), own))
         if s < 0.34:
             continue
         w = VB.ways(v, caps)

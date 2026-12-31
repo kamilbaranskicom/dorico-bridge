@@ -5,6 +5,11 @@ a minor version may change command-line options or MCP tool arguments.
 
 ## Unreleased
 
+- `find` uses the synonyms of `data/synonyms.json` (Polish and English) for verbs, capabilities and findings too, not
+  only for atlas options; identifiers in titles are split ("Edit.CalculateHarpPedal"), and a several-word synonym
+  counts only by all its words. New synonym groups: note/nuta, harp/harfa, harp pedals, "łuk" for slur.
+- New verbs `score.audit` (`dorico-bridge audit`, MCP `audit_score`) and `dorico.update` (`dorico-bridge dorico`,
+  MCP `dorico_app_*`, capability `setup.dorico_app`): both existed but `find` did not know them.
 - Fixed: "This project uses a playback template that is not installed" stopped every job when Accessibility could not read the
   text of the dialog. It is now known by its buttons too, and answered as before (Continue: the project stays as it is).
   A work copy whose "Don't Save" cannot be read is closed with Save (into that copy), instead of blocking the queue.

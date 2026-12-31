@@ -218,6 +218,19 @@ VERBS = [
     V("project.diff", "What changed between two versions of a project", ["diff", "compare versions", "compare files", "porównaj wersje",
       "porównaj pliki", "różnice", "co się zmieniło"], {"before": "", "after": ""}, "file.tree.diff", None, "read only",
       "dorico-bridge diff BEFORE AFTER"),
+    V("score.audit", "Check a score for mistakes without changing it: repeat structure, missing or unlinked dynamics, "
+      "notes out of range (with ottavas), lyrics, user library references the project does not store",
+      ["audit", "check the score", "score check", "proofread", "sprawdź partyturę", "korekta", "błędy w partyturze",
+       "kontrola partytury", "brakujące dynamiki"], {"project": "", "flow": "1"}, "file.audit", None, "read only",
+      "dorico-bridge audit PROJECT [--flow N] [--no-ranges] [--no-lyrics] [--json]   (MCP audit_score)"),
+    V("dorico.update", "Update the Dorico application on a computer, with a snapshot to roll back to",
+      ["update dorico", "new dorico version", "install dorico", "aktualizacja dorico", "zaktualizuj dorico",
+       "nowa wersja dorico",
+       "zainstaluj dorico", "rollback", "przywróć poprzednie dorico"], {"installer": "file from Steinberg"},
+      None, "setup.dorico_app", "dorico-bridge dorico verify [--launch]: version, signature, settings, Remote Control",
+      live_how="dorico-bridge dorico status | snapshot | install INSTALLER --yes | verify [--launch] | rollback "
+               "(MCP dorico_app_*); refuses while Dorico runs; install switches Ready for testing off by itself",
+      notes="updating Dorico on a computer is the owner's decision: ask first"),
 ]
 
 

@@ -161,6 +161,9 @@ BUILTIN = [
       "list that contribute refuses", "learn", "verified", "6.2.40", [], "privacy.anonymize / PrivateTerms"),
     C("setup.setup", "Check and set up this computer (Dorico, Remote Control, Hammerspoon hook, MCP config); update",
       "learn", "implemented", "", [], "setup.setup / setup.update"),
+    C("setup.dorico_app", "Update Dorico itself without losing a working setup: status, snapshot (settings and the "
+      "application), install from Steinberg's installer file, verify (version, signature, settings, Remote Control), "
+      "rollback", "learn", "implemented", "6.2.40", [], "dorico_app (CLI `dorico-bridge dorico`, MCP dorico_app_*)"),
     C("learn.menu_tree", "All menu items with enabled state and shortcuts", "learn", "verified", "6.2.40", [], "live.Hammerspoon.menu_tree"),
     C("learn.dialog", "Describe a dialog's controls and the options of each menu button", "learn", "verified", "6.2.40", [],
       "live.Hammerspoon.inspect_dialog"),

@@ -203,7 +203,10 @@
    "phrase mark",
    "luk frazowy",
    "luki frazowe",
-   "legato"
+   "legato",
+   "luk",
+   "luki",
+   "luku"
   ],
   [
    "hairpin",
@@ -853,6 +856,31 @@
    "each system",
    "kazdy system",
    "na kazdej linijce"
+  ],
+  [
+   "note",
+   "notes",
+   "nuta",
+   "nuty",
+   "nute",
+   "nutami",
+   "nucie"
+  ],
+  [
+   "harp",
+   "harps",
+   "harfa",
+   "harfy",
+   "harfie",
+   "harfe"
+  ],
+  [
+   "harp pedals",
+   "harp pedal diagram",
+   "pedal diagram",
+   "pedaly harfy",
+   "diagram pedalow",
+   "pedaly harfowe"
   ]
  ]
 }

@@ -20,6 +20,7 @@ verified way; check the result as the verb says.
 | `chords.visibility` | Show or hide chord symbols for a player | `file.chords.visibility` (verified) | `recipe.live_set_option` (implemented) | file: player chord setting |
 | `clef.set` | Clef change at the selection or caret | — | `live.command` (verified) | file: clef events in the saved copy |
 | `cues.add` | Cue regions in parts (e.g. a click track before entries) | `file.cues.add` (recipe) | — | file: cue regions; PDF of the parts |
+| `dorico.update` | Update the Dorico application on a computer, with a snapshot to roll back to | — | `setup.dorico_app` (implemented) | dorico-bridge dorico verify [--launch]: version, signature, settings, Remote Control |
 | `drums.from_midi` | Drum-set notation from MIDI drums | `file.drums.from_midi` (recipe) | — | file: notes; PDF |
 | `export.midi` | Export MIDI | — | `live.command` (verified) | the .mid file exists; notes and velocities as expected |
 | `export.pdf` | Export PDFs of layouts | — | `live.export_pdfs_to` (verified) | the PDF files exist and list the expected bars (text layer) |
@@ -55,6 +56,7 @@ verified way; check the result as the verb says.
 | `ranges.check` | Notes outside instrument ranges, with ranked fixes | `file.ranges.check` (verified) | — | read only |
 | `rehearsal.add` | Add rehearsal marks at bars (with a suffix such as ': VERSE 1') | `file.rehearsal.add` (verified) | `live.command` (verified) | file: rehearsal_marks() in the saved copy; Dorico round trip |
 | `rehearsal.suffix` | Rename a rehearsal mark (custom suffix, e.g. ': CHORUS 1') | `file.rehearsal.suffix` (verified) | `live.command` (verified) | file: mark suffix in the copy |
+| `score.audit` | Check a score for mistakes without changing it: repeat structure, missing or unlinked dynamics, notes out of range (with ottavas), lyrics, user library references the project does not store | `file.audit` (implemented) | — | read only |
 | `transpose.score` | Transpose a whole project by an interval | — | `live.transpose_score` (verified) | every note checked in the saved copy; ranges checked |
 | `view.galley_page` | Galley view or page view | — | `live.command` (verified) | look at the window; no status field tells the view |
 
@@ -129,6 +131,7 @@ verified way; check the result as the verb says.
 | `learn.options_ui` | learn | implemented | 6.2.40 | Search local Dorico UI labels (strings_en.qm) and manual topic links (helpconnections.json) |
 | `learn.record_commands` | learn | verified | 6.2.40 | Commands Dorico executed since a mark (learn by watching the user) |
 | `learn.session` | learn | implemented | 6.2.40 | Guided session: copy+open, user does one thing, then commands + tree diff -> draft FINDING.md |
+| `setup.dorico_app` | learn | implemented | 6.2.40 | Update Dorico itself without losing a working setup: status, snapshot (settings and the application), install from Steinberg's installer file, verify (version, signature, settings, Remote Control), rollback |
 | `setup.setup` | learn | implemented |  | Check and set up this computer (Dorico, Remote Control, Hammerspoon hook, MCP config); update |
 | `live.chords.erase_background` | live | verified | 6.2.40 | All chord symbols: Erase background (global or local to a layout) |
 | `live.close_all` | live | verified | 6.2.40 | Close projects (optionally discarding changes) |
